@@ -292,6 +292,10 @@ explícita en lugar de tramos:
   busy per frame: game thread ..., GX thread ..., render thread ...`). Si el
   juego va lento, el hilo que está ocupado casi todo lo que dura un cuadro es
   el que lo frena.
+- `patches/wiicompiled/aurora-readback-wait.patch` añade `AuroraReadbackWait`:
+  espera a que vuelva de la tarjeta gráfica una lectura de copias pedida en un
+  cuadro que ya terminó. El runtime la usa para las copias que el juego lee con
+  la CPU, como sus fotos (ver «Las fotos de la cámara»).
 - `patches/wiicompiled/foreign-game-translator.patch` hace que el traductor
   compile para `ForeignGame` (`MKW_TRANSLATED_GUEST_REGION 3`) todo juego que
   no sea *Mario Kart Wii*. Sin él, un ID desconocido como `RBIEE9` caía en PAL
@@ -347,6 +351,7 @@ git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/auro
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-interpolation-30fps.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-wide-picture.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
+git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
 
 # Desde harvest-moon-ap-recomp: el mapa de funciones y la capa.
 python3 tools/export_wiicompiled_map.py          # pone al día wiicompiled/RBIEE9-MAP.txt
@@ -503,6 +508,29 @@ guarda al arrancar y con él escoge cada archivo de `msglang`, `talk_la`, `event
 (`runtime/src/hle/foreign_game_natives.cpp`, macro `FOREIGN_GAME_NATIVE`) que contesta el mismo
 idioma. `tools/export_wiicompiled_layer.py` la copia a `natives.cpp` para que el traductor no la
 traduzca ni la meta dentro de quien la llama.
+
+### Las fotos de la cámara (2026-11-28)
+
+Las fotos de la cámara (la que Simon le regala al jugador al conocerlo) salían negras, igual que en
+Dolphin con «Store EFB Copies to Texture Only». El juego toma una foto en dos pasos. Mientras dibuja
+un cuadro (0x8024C71C) llama a 0x801DC000; si la lógica pidió una foto (la palabra en r13 - 0x6670,
+0x806B3FB0, vale 0, o 1 para hacer antes una pequeña), dibuja la pantalla en la esquina del EFB al
+tamaño de la foto, la copia con GXCopyTex en la imagen de la foto (0x805D78D4: 320x224, en RGBA8) y
+pone esa palabra en 2. En un cuadro siguiente la lógica ve el 2 y hace con la memoria de esa imagen
+el JPEG que guarda (0x801DC11C).
+
+El port deja en la tarjeta gráfica lo que copia GXCopyTex, porque casi siempre el juego solo vuelve
+a dibujar con ello, así que el JPEG salía de una memoria que nadie había escrito. Ahora
+`runtime/src/hle/animal_parade_photos.cpp` envuelve 0x801DC000: lo que se copia ahí se le pide de
+vuelta a la tarjeta gráfica (`AuroraReadbackCaptureCopies`) y, al terminar el cuadro, cuando ya está
+en la tarjeta, `GXCopyDisp` espera a que vuelva y lo escribe en la memoria principal
+(`gx_copies_to_ram.h`, con `AuroraReadbackWait`), antes de que la lógica del cuadro siguiente lo lea.
+Solo cuesta algo en el cuadro de una foto. Hace falta que Aurora pueda leer de la tarjeta gráfica
+(Direct3D 12, Vulkan o Metal con sus funciones completas, sin MSAA); si no puede, el registro lo dice
+y la foto sale negra como antes.
+
+En la nube, con Vulkan, se pidió una foto poniendo 0 en 0x806B3FB0: sin el arreglo la imagen de la
+foto seguía en ceros en la memoria, y con él guarda la pantalla.
 
 ### Qué sigue
 
@@ -803,6 +831,10 @@ instead of stretches:
   per frame: game thread ..., GX thread ..., render thread ...`). When the game
   runs slow, the thread that is busy for almost all of a frame is the one
   holding it back.
+- `patches/wiicompiled/aurora-readback-wait.patch` adds `AuroraReadbackWait`:
+  it waits for a readback of copies asked for in a frame that has ended to come
+  back from the graphics card. The runtime uses it for the copies the game reads
+  with the CPU, its photos among them (see "The camera's photos").
 - `patches/wiicompiled/foreign-game-translator.patch` makes the translator
   build every game that is not *Mario Kart Wii* for `ForeignGame`
   (`MKW_TRANSLATED_GUEST_REGION 3`). Without it, an unknown ID such as
@@ -859,6 +891,7 @@ git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aur
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-interpolation-30fps.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-wide-picture.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
+git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
 
 # From harvest-moon-ap-recomp: the function map and the layer.
 python3 tools/export_wiicompiled_map.py          # brings wiicompiled/RBIEE9-MAP.txt up to date
@@ -1010,6 +1043,29 @@ it. It uses the console's numbers, so it is now a native for this game
 (`runtime/src/hle/foreign_game_natives.cpp`, macro `FOREIGN_GAME_NATIVE`) that answers the same
 language. `tools/export_wiicompiled_layer.py` copies it into `natives.cpp` so the translator neither
 translates it nor inlines it into its callers.
+
+### The camera's photos (2026-11-28)
+
+The camera's photos (the camera Simon gives the player on meeting them) came out black, as in
+Dolphin with "Store EFB Copies to Texture Only". The game takes a photo in two steps. While it draws
+a frame (0x8024C71C) it calls 0x801DC000; when its logic asked for a photo (the word at
+r13 - 0x6670, 0x806B3FB0, is 0, or 1 to make a small one first), it draws the screen into the
+corner of the EFB at the photo's size, copies it with GXCopyTex into the photo's image (0x805D78D4:
+320x224, in RGBA8) and sets that word to 2. On a later frame the logic sees the 2 and makes the JPEG
+it keeps from that image's memory (0x801DC11C).
+
+The port keeps what GXCopyTex copies on the graphics card, since the game almost always only draws
+with it again, so the JPEG was made from memory nobody had written. Now
+`runtime/src/hle/animal_parade_photos.cpp` wraps 0x801DC000: what is copied there is asked back from
+the graphics card (`AuroraReadbackCaptureCopies`), and when the frame ends, once the card has it,
+`GXCopyDisp` waits for it to come back and writes it into main memory (`gx_copies_to_ram.h`, with
+`AuroraReadbackWait`), before the logic of the next frame reads it. It only costs anything on the
+frame of a photo. Aurora must be able to read from the graphics card (Direct3D 12, Vulkan or Metal
+with their full features, no MSAA); when it cannot, the log says so and the photo is black as
+before.
+
+In the cloud, with Vulkan, a photo was asked for by putting 0 at 0x806B3FB0: without the fix the
+photo's image stayed all zeros in memory, and with it it holds the screen.
 
 ### What comes next
 
