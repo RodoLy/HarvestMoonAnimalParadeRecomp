@@ -1,0 +1,121 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+index 3e3a1c1..d97b71a 100644
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -361,6 +361,15 @@ GXBool AuroraReadbackCaptureCopies(AuroraReadbackStream stream, const AuroraRead
+  */
+ GXBool AuroraReadbackGet(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count);
+ 
++/**
++ * Like AuroraReadbackGet, but first waits up to timeoutMicros for the capture holding the destinations (all from
++ * one capture) to come back, for data the game needs before it goes on (a copy it reads with the CPU). The frame
++ * that recorded the capture must have been ended already, or nothing can come back and the wait only runs out.
++ *
++ * Returns GX_TRUE when every destination was found and written.
++ */
++GXBool AuroraReadbackWait(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count, u32 timeoutMicros);
++
+ #if __cplusplus
+ }
+ #endif
+diff --git a/lib/dolphin/gx/GXAurora.cpp b/lib/dolphin/gx/GXAurora.cpp
+index d5fb061..974e729 100644
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -153,3 +153,7 @@ GXBool AuroraReadbackCaptureCopies(AuroraReadbackStream stream, const AuroraRead
+ GXBool AuroraReadbackGet(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count) {
+   return aurora::gx::readback::get(stream, dests, count);
+ }
++
++GXBool AuroraReadbackWait(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count, u32 timeoutMicros) {
++  return aurora::gx::readback::wait(stream, dests, count, timeoutMicros);
++}
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 0477e67..40ca3b5 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -843,6 +843,8 @@ uint32_t current_frame() noexcept { return g_frameIndex; }
+ 
+ void gpu_synchronize() { render_worker::synchronize(); }
+ 
++void wait_for_gpu(std::chrono::nanoseconds sleepDuration) { wait_for_gpu_progress(sleepDuration); }
++
+ void synchronize() { render_worker::synchronize(); }
+ 
+ void wait_draw_sync() {
+diff --git a/lib/gfx/frame.hpp b/lib/gfx/frame.hpp
+index 9e1152c..035dab3 100644
+--- a/lib/gfx/frame.hpp
++++ b/lib/gfx/frame.hpp
+@@ -3,6 +3,7 @@
+ #include "resources.hpp"
+ #include "frame_packet.hpp"
+ 
++#include <chrono>
+ #include <optional>
+ 
+ namespace aurora::gfx::detail {
+@@ -37,6 +38,9 @@ bool begin_frame();
+ void end_frame(EndFrameCallback callback);
+ uint32_t current_frame() noexcept;
+ void gpu_synchronize();
++// Waits up to sleepDuration for the GPU to finish more work, handling its finished work (mapped readback
++// buffers among it) meanwhile. For a thread that needs a result of a frame already ended.
++void wait_for_gpu(std::chrono::nanoseconds sleepDuration);
+ void after_present() noexcept;
+ float calculate_fps() noexcept;
+ } // namespace aurora::gfx
+diff --git a/lib/gx/readback.cpp b/lib/gx/readback.cpp
+index 43af581..d0f771d 100644
+--- a/lib/gx/readback.cpp
++++ b/lib/gx/readback.cpp
+@@ -3,6 +3,7 @@
+ #include "fifo.hpp"
+ #include "gx.hpp"
+ #include "../dolphin/vi/vi_internal.hpp"
++#include "../gfx/frame.hpp"
+ #include "../gfx/readback/copy_layout.hpp"
+ #include "../gfx/readback/readback.hpp"
+ #include "../gfx/recording.hpp"
+@@ -167,6 +168,29 @@ GXBool get(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count) {
+   return any;
+ }
+ 
++GXBool wait(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count, u32 timeoutMicros) {
++  ZoneScoped;
++  if (!supported() || dests == nullptr || count == 0) {
++    return undelivered(dests, count);
++  }
++  const auto deadline = Clock::now() + std::chrono::microseconds{timeoutMicros};
++  // Until the capture holding the destinations has come back, the stream's newest is an older one.
++  const auto arrived = [&] {
++    const auto packet = latest(stream);
++    return packet != nullptr && packet->find(dests[0].key) != nullptr;
++  };
++  while (!arrived()) {
++    if (Clock::now() >= deadline) {
++      return undelivered(dests, count);
++    }
++    // It comes back once the GPU has done the frame and its buffer is mapped, which the render
++    // worker notices while it handles events: let it.
++    gfx::wait_for_gpu(std::chrono::milliseconds{1});
++  }
++  get(stream, dests, count);
++  return std::all_of(dests, dests + count, [](const auto& dest) { return dest.found; }) ? GX_TRUE : GX_FALSE;
++}
++
+ void handle_capture_peeks(ByteReader& reader) {
+   ZoneScoped;
+   const auto header = read_header(reader);
+diff --git a/lib/gx/readback.hpp b/lib/gx/readback.hpp
+index 82ea1fb..9a6acae 100644
+--- a/lib/gx/readback.hpp
++++ b/lib/gx/readback.hpp
+@@ -14,6 +14,7 @@ GXBool capture_peeks(AuroraReadbackStream stream, const AuroraReadbackPeekReques
+                      GXAlphaReadMode alphaMode);
+ GXBool capture_copies(AuroraReadbackStream stream, const AuroraReadbackCopySrc* srcs, u32 count);
+ GXBool get(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count);
++GXBool wait(AuroraReadbackStream stream, AuroraReadbackDest* dests, u32 count, u32 timeoutMicros);
+ 
+ // Command processor: GX_AURORA_READBACK_CAPTURE_PEEKS and GX_AURORA_READBACK_CAPTURE_COPIES
+ void handle_capture_peeks(ByteReader& reader);

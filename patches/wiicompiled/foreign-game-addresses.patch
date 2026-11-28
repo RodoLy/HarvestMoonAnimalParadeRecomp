@@ -770,6 +770,28 @@ index 0000000..15ca9df
 +inline std::atomic<uint64_t> g_windowUpdates{0};
 +
 +} // namespace HangWatch
+diff --git a/runtime/include/gx_copies_to_ram.h b/runtime/include/gx_copies_to_ram.h
+new file mode 100644
+index 0000000..741828e
+--- /dev/null
++++ b/runtime/include/gx_copies_to_ram.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++// Copies the game reads with the CPU (hle/gx/gx_copy.cpp).
++//
++// The port keeps what GXCopyTex copies on the graphics card: almost always the game only draws with
++// it again. A game that reads a copy with its CPU instead (a photo it saves) would find main memory
++// as it was. The copies made between BeginEfbCopiesToRam and EndEfbCopiesToRam are written into main
++// memory when the frame they are made in ends, as the Wii's GPU did, before the game runs its next
++// frame. Called on the game thread, around the game function that makes them.
++//
++// Copias que el juego lee con la CPU. El port deja en la tarjeta grafica lo que copia GXCopyTex; las
++// copias hechas entre BeginEfbCopiesToRam y EndEfbCopiesToRam se escriben en la memoria principal al
++// terminar su cuadro, como lo hacia la GPU de la Wii, antes de que el juego siga con el siguiente.
++
++void BeginEfbCopiesToRam();
++void EndEfbCopiesToRam();
 diff --git a/runtime/include/hle_stubs.h b/runtime/include/hle_stubs.h
 index e3ba175..46585bb 100644
 --- a/runtime/include/hle_stubs.h
@@ -1429,6 +1451,50 @@ index 0000000..7309500
 +const bool kRegistered = (VI_HLE_SetCoveredScreenProbe(&AnimalParadeScreenCovered), true);
 +
 +} // namespace
+diff --git a/runtime/src/hle/animal_parade_photos.cpp b/runtime/src/hle/animal_parade_photos.cpp
+new file mode 100644
+index 0000000..fb5e594
+--- /dev/null
++++ b/runtime/src/hle/animal_parade_photos.cpp
+@@ -0,0 +1,38 @@
++// Photos for Harvest Moon: Animal Parade (RBIEE9): the pictures of the camera and of the photo studio.
++//
++// The game takes a picture in two steps. Its logic asks for one by setting the capture state, the
++// word at r13 - 0x6670 (0x806B3FB0), to 0 (1 also makes a small one first). While it draws the frame
++// (0x8024C71C) the game calls 0x801DC000 every frame; with the state at 0 or 1 it draws the screen
++// into the corner of the EFB at the picture's size and copies it with GXCopyTex into the picture's
++// image (0x805D78D4, 320x224; the small one 0x805D78EC, 160x112), then sets the state to 2. On a
++// following frame the logic finds the state at 2 and makes a JPEG of the picture from that image's
++// memory (0x801DC11C) for the album.
++//
++// The port keeps GXCopyTex's copies on the graphics card, so the JPEG was made from memory nobody had
++// written: every photo came out black (Dolphin does the same with "Store EFB Copies to Texture Only").
++// The copies 0x801DC000 makes are therefore written into main memory when the frame ends, as the
++// Wii's GPU did, before the logic of the next frame reads them (gx_copies_to_ram.h). It only costs
++// anything on the frame of a picture: the game waits once for the graphics card to send it back.
++//
++// Fotos de Animal Parade: la cámara y el estudio de fotos copian la pantalla con GXCopyTex en la imagen
++// de la foto y en un cuadro siguiente hacen un JPEG desde su memoria. El port deja esa copia en la
++// tarjeta gráfica y la foto salía negra; ahora la copia se escribe en la memoria al terminar el
++// cuadro, como en la Wii.
++
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "gx_copies_to_ram.h"
++#include "hle_stubs.h"
++
++#include <cstdint>
++
++namespace {
++constexpr uint32_t kCapturePhoto = 0x801DC000u;
++} // namespace
++
++extern "C" void AnimalParadeCapturePhoto(CpuContext* ctx) {
++    BeginEfbCopiesToRam();
++    GuestFunctions::BaseTranslation(kCapturePhoto)(ctx);
++    EndEfbCopiesToRam();
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801DC000, AnimalParadeCapturePhoto);
 diff --git a/runtime/src/hle/bluetooth/bt_usb_device.cpp b/runtime/src/hle/bluetooth/bt_usb_device.cpp
 index eab7934..7b04834 100644
 --- a/runtime/src/hle/bluetooth/bt_usb_device.cpp
@@ -6337,18 +6403,151 @@ index 0000000..5a0400e
 +
 +} // namespace RomanceAnyGender
 diff --git a/runtime/src/hle/gx/gx_copy.cpp b/runtime/src/hle/gx/gx_copy.cpp
-index 3dbdc8d..be45c92 100644
+index 3dbdc8d..3bf77c2 100644
 --- a/runtime/src/hle/gx/gx_copy.cpp
 +++ b/runtime/src/hle/gx/gx_copy.cpp
-@@ -1,6 +1,7 @@
+@@ -1,11 +1,15 @@
  // gx_copy.cpp - Framebuffer Copy Operations
  #include "gx_internal.h"
  
++#include "gx_copies_to_ram.h"
 +#include "gx_frame_trace.h"
  #include "settings_overlay.h"
  
  #include <dolphin/gx/GXAurora.h>
-@@ -59,6 +60,13 @@ void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size) {
+ 
+ #include <algorithm>
++#include <atomic>
++#include <chrono>
+ #include <map>
+ #include <mutex>
+ #include <vector>
+@@ -32,8 +36,124 @@ void RememberEfbCopyDestination(uint32_t addr, uint32_t size) {
+     g_largestEfbCopyDestination = std::max(g_largestEfbCopyDestination, size);
+ }
+ 
++bool EfbCopyDestinationLive(uint32_t addr) {
++    std::lock_guard<std::mutex> guard(g_efbCopyDestinationsMutex);
++    return g_efbCopyDestinations.count(CanonicalizeGxMainRamAddress(addr)) != 0;
++}
++
++// Copies the CPU reads (gx_copies_to_ram.h). Only the game thread uses these, except the flag the
++// capture leaves, which the GX worker may set.
++struct CopyToRam {
++    uint32_t addr = 0;
++    uint32_t size = 0;
++    uint64_t key = 0;
++};
++bool g_copiesToRamOpen = false;
++std::vector<CopyToRam> g_copiesMade;      // made while open, not captured yet
++std::vector<CopyToRam> g_copiesCaptured;  // captured, to write once their frame has ended
++AuroraReadbackStream g_copiesStream = 0;
++// Each capture's number goes into its keys, so the results of an older capture (the same copies,
++// the photo before) can never be taken for those of a newer one.
++uint32_t g_copiesCaptures = 0;
++std::atomic<bool> g_copiesCaptureAccepted{false};
++// How long a frame's copies may take to come back from the graphics card.
++constexpr uint32_t kCopiesWaitMicros = 2'000'000;
++
++void RememberCopyToRam(uint32_t addr, uint32_t size) {
++    if (size == 0) {
++        return;
++    }
++    for (auto& copy : g_copiesMade) {
++        if (copy.addr == addr) {
++            copy.size = size;
++            return;
++        }
++    }
++    g_copiesMade.push_back({addr, size, 0});
++}
++
++// After the frame has been handed to the graphics card (GXCopyDisp): waits for the copies captured in
++// it and writes them where the game reads them.
++void WriteEfbCopiesToRam() {
++    if (g_copiesCaptured.empty()) {
++        return;
++    }
++    const std::vector<CopyToRam> copies = std::move(g_copiesCaptured);
++    g_copiesCaptured.clear();
++    if (!g_copiesCaptureAccepted.load(std::memory_order_acquire)) {
++        static bool s_told = false;
++        if (!s_told) {
++            s_told = true;
++            RT_LOGF(RT_TAG_GX,
++                    "copies the game reads with the CPU cannot be read back from this graphics card (or with "
++                    "MSAA): they stay black in main memory\n");
++        }
++        return;
++    }
++    std::vector<AuroraReadbackDest> results;
++    results.reserve(copies.size());
++    for (const auto& copy : copies) {
++        results.push_back({copy.key, GuestToHostPtr(copy.addr, copy.size), copy.size, GX_FALSE});
++    }
++    const auto start = std::chrono::steady_clock::now();
++    const bool all = AuroraReadbackWait(g_copiesStream, results.data(), static_cast<u32>(results.size()),
++                                        kCopiesWaitMicros) != GX_FALSE;
++    const double waited =
++        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++    uint32_t written = 0;
++    for (size_t i = 0; i < copies.size(); ++i) {
++        if (results[i].found) {
++            // Main memory changed under any cache that read these bytes before.
++            GxGuestWrite::NotifyWrite(copies[i].addr, copies[i].size);
++            ++written;
++        }
++    }
++    static uint32_t s_reports = 0;
++    if (!all || s_reports < 20) {
++        ++s_reports;
++        RT_LOGF(RT_TAG_GX, "wrote %u of %zu copies the game reads into main memory (waited %.1f ms)\n", written,
++                copies.size(), waited);
++    }
++}
++
+ } // namespace
+ 
++void BeginEfbCopiesToRam() {
++    g_copiesToRamOpen = true;
++}
++
++void EndEfbCopiesToRam() {
++    g_copiesToRamOpen = false;
++    if (g_copiesMade.empty()) {
++        return;
++    }
++    if (g_copiesStream == 0) {
++        g_copiesStream = AuroraReadbackCreateStream();
++    }
++    ++g_copiesCaptures;
++    std::vector<AuroraReadbackCopySrc> sources;
++    for (auto& copy : g_copiesMade) {
++        // A copy the game flushed over since is gone from the graphics card: its memory is the game's.
++        if (!EfbCopyDestinationLive(copy.addr)) {
++            continue;
++        }
++        copy.key = static_cast<uint64_t>(g_copiesCaptures) << 32 | copy.addr;
++        sources.push_back({copy.key, GuestToHostPtr(copy.addr)});
++        g_copiesCaptured.push_back(copy);
++    }
++    g_copiesMade.clear();
++    if (sources.empty()) {
++        return;
++    }
++    // One capture for all of them, after the copies in the order of the GX work: a stream only keeps
++    // its newest capture.
++    GxWorker::Run([stream = g_copiesStream, sources] {
++        g_copiesCaptureAccepted.store(
++            AuroraReadbackCaptureCopies(stream, sources.data(), static_cast<u32>(sources.size())) != GX_FALSE,
++            std::memory_order_release);
++    });
++}
++
+ void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size) {
+     if (size == 0) {
+         return;
+@@ -59,6 +179,13 @@ void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size) {
          }
      }
  
@@ -6362,7 +6561,7 @@ index 3dbdc8d..be45c92 100644
      // Preserve FIFO ordering: the destroy command is emitted before any later
      // texture load that can consume the freshly flushed RAM bytes.
      for (const uint32_t copyAddr : retired) {
-@@ -123,6 +131,8 @@ PPC_NATIVE_OVERRIDE_VOID(8016fc24, GX__SetDispCopyGamma_8016fc24, (uint32_t g),
+@@ -123,6 +250,8 @@ PPC_NATIVE_OVERRIDE_VOID(8016fc24, GX__SetDispCopyGamma_8016fc24, (uint32_t g),
  // ============================================================================
  
  extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
@@ -6371,7 +6570,15 @@ index 3dbdc8d..be45c92 100644
      EnsureAuroraFrameActive();
      if (GxWorker::ShouldDefer()) {
          // The worker drains like the inline path; EndAuroraFrame joins it before the next frame.
-@@ -152,6 +162,13 @@ PPC_NATIVE_OVERRIDE_VOID(8016fc38, GX__CopyDisp_8016fc38, (uint32_t da, uint32_t
+@@ -146,12 +275,21 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
+     // Seal, pace to the VI retrace boundary (Aurora renders the sealed frame
+     // during the wait), and pre-warm the next frame.
+     VI_HLE_PresentFrame(/*presentedXfb=*/true, /*paceToRetrace=*/true);
++    // The frame is with the graphics card now: what it copied for the CPU can come back.
++    WriteEfbCopiesToRam();
+ }
+ 
+ PPC_NATIVE_OVERRIDE_VOID(8016fc38, GX__CopyDisp_8016fc38, (uint32_t da, uint32_t c), (da, c));
  
  
  extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
@@ -6385,6 +6592,22 @@ index 3dbdc8d..be45c92 100644
      // Begin the frame before going inline so a deferred begin reaches the worker first.
      EnsureAuroraFrameActive();
      GX_SYNC_INLINE();
+@@ -171,9 +309,12 @@ extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
+     // auto-downloaded, so guest reads see stale RAM; call aurora_flush_efb_copies_to_ram if a
+     // copy needs reading back.
+     GXCopyTex(GuestToHostPtr(da), (GXBool)c);
+-    RememberEfbCopyDestination(
+-        da, GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
+-                               g_texCopyState.dstFormat, GX_FALSE, 0));
++    const uint32_t copySize = GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
++                                                 g_texCopyState.dstFormat, GX_FALSE, 0);
++    RememberEfbCopyDestination(da, copySize);
++    if (g_copiesToRamOpen) {
++        RememberCopyToRam(da, copySize);
++    }
+     GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
+ }
+ PPC_NATIVE_OVERRIDE_VOID(8016fd74, GX__CopyTex_8016fd74, (uint32_t da, uint32_t c), (da, c));
 diff --git a/runtime/src/hle/gx/gx_dl.cpp b/runtime/src/hle/gx/gx_dl.cpp
 index daceeb7..ff5bc7c 100644
 --- a/runtime/src/hle/gx/gx_dl.cpp
