@@ -1182,10 +1182,77 @@ index 0000000..4a0cfbb
 +
 +} // namespace ThreadLoad
 diff --git a/runtime/src/abi_bridge.cpp b/runtime/src/abi_bridge.cpp
-index 55fe416..99fc9ef 100644
+index 55fe416..b31e19e 100644
 --- a/runtime/src/abi_bridge.cpp
 +++ b/runtime/src/abi_bridge.cpp
-@@ -332,6 +332,10 @@ void RegisterBulkTranslatedFunctions(const BulkTranslatedFunctionRecord* records
+@@ -4,6 +4,7 @@
+ #include <array>
+ #include <atomic>
+ #include <cstddef>
++#include <cstdint>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <iomanip>
+@@ -81,6 +82,23 @@ std::vector<HostEntryRef>& HostIndex() {
+     return index;
+ }
+ 
++// The translations under each address, for GuestFunctions::BaseTranslation and NextTranslation.
++// Natives call them every time they run (a wrapper calling the game's own function), and looking
++// through the whole registry for them cost the game thread a scan of every function per call.
++// Built with the other indices; read without the lock once the registry is frozen.
++struct TranslationsAt {
++    static constexpr size_t kNone = SIZE_MAX;
++    // Indices into Registry(): the first base translation, and the best of the translations (base
++    // or mod) a native at the address sits on top of.
++    size_t base = kNone;
++    size_t next = kNone;
++};
++
++std::unordered_map<uint32_t, TranslationsAt>& TranslationIndex() {
++    static std::unordered_map<uint32_t, TranslationsAt> index;
++    return index;
++}
++
+ std::atomic_bool& RegistryFrozen() {
+     static std::atomic_bool frozen{false};
+     return frozen;
+@@ -155,13 +173,16 @@ void RebuildIndicesLocked() {
+     auto& addressEntries = AddressEntries();
+     auto& rawDispatchEntries = DynamicRawDispatchEntries();
+     auto& hostIndex = HostIndex();
++    auto& translationIndex = TranslationIndex();
+ 
+     addrIndex.clear();
+     addressEntries.clear();
+     rawDispatchEntries.clear();
+     hostIndex.clear();
++    translationIndex.clear();
+     addrIndex.reserve(entries.size());
+     addressEntries.reserve(entries.size());
++    translationIndex.reserve(entries.size());
+ 
+     for (size_t i = 0; i < entries.size(); ++i) {
+         const auto& entry = entries[i];
+@@ -173,6 +194,17 @@ void RebuildIndicesLocked() {
+         if (entry.entryPoint) {
+             hostIndex.push_back({reinterpret_cast<uintptr_t>(entry.entryPoint), i});
+         }
++        // In registry order, so these are the ones BaseTranslation and NextTranslation find by
++        // looking through the registry before it is frozen.
++        if (entry.kind != FunctionKind::Native && entry.rawCpuInvoker) {
++            auto& at = translationIndex[entry.address];
++            if (entry.kind == FunctionKind::BaseTranslated && at.base == TranslationsAt::kNone) {
++                at.base = i;
++            }
++            if (at.next == TranslationsAt::kNone || IsBetterCandidate(entry, entries[at.next])) {
++                at.next = i;
++            }
++        }
+     }
+ 
+     std::sort(hostIndex.begin(), hostIndex.end(), [](const HostEntryRef& a, const HostEntryRef& b) {
+@@ -332,6 +364,10 @@ void RegisterBulkTranslatedFunctions(const BulkTranslatedFunctionRecord* records
  }
  
  void TranslatedFunctionRegistry::Register(TranslatedFunctionInfo info) {
@@ -1196,6 +1263,58 @@ index 55fe416..99fc9ef 100644
      std::lock_guard<std::mutex> lock(RegistryMutex());
      if (RegistryFrozen().load(std::memory_order_acquire)) {
          RT_LOG(RT_TAG_RUNTIME) << "ERROR: Attempted to register function after registry was finalized: 0x"
+@@ -441,14 +477,28 @@ namespace {
+     std::exit(EXIT_FAILURE);
+ }
+ 
++// One of the translations under an address once the registry is frozen, from TranslationIndex.
++const TranslatedFunctionInfo* FrozenTranslation(uint32_t address, size_t TranslationsAt::*which) {
++    const auto& index = TranslationIndex();
++    const auto it = index.find(address);
++    if (it == index.end() || it->second.*which == TranslationsAt::kNone) {
++        return nullptr;
++    }
++    return &Registry()[it->second.*which];
++}
++
+ } // namespace
+ 
+ GuestFunctions::Entry GuestFunctions::BaseTranslation(uint32_t address) {
+-    {
+-        std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
+-        if (!RegistryFrozen().load(std::memory_order_acquire)) {
+-            lock.lock();
++    if (RegistryFrozen().load(std::memory_order_acquire)) {
++        if (const auto* base = FrozenTranslation(address, &TranslationsAt::base)) {
++            return base->rawCpuInvoker;
+         }
++        ReportMissingGuestFunction(address);
++    }
++    {
++        // Before the game runs, while functions are still being registered.
++        std::lock_guard<std::mutex> lock(RegistryMutex());
+         for (const auto& entry : Registry()) {
+             if (entry.address == address && entry.kind == FunctionKind::BaseTranslated && entry.rawCpuInvoker) {
+                 return entry.rawCpuInvoker;
+@@ -459,11 +509,14 @@ GuestFunctions::Entry GuestFunctions::BaseTranslation(uint32_t address) {
+ }
+ 
+ GuestFunctions::Entry GuestFunctions::NextTranslation(uint32_t address) {
+-    {
+-        std::unique_lock<std::mutex> lock(RegistryMutex(), std::defer_lock);
+-        if (!RegistryFrozen().load(std::memory_order_acquire)) {
+-            lock.lock();
++    if (RegistryFrozen().load(std::memory_order_acquire)) {
++        if (const auto* next = FrozenTranslation(address, &TranslationsAt::next)) {
++            return next->rawCpuInvoker;
+         }
++        ReportMissingGuestFunction(address);
++    }
++    {
++        std::lock_guard<std::mutex> lock(RegistryMutex());
+         const TranslatedFunctionInfo* best = nullptr;
+         for (const auto& entry : Registry()) {
+             if (entry.address == address && entry.kind != FunctionKind::Native && entry.rawCpuInvoker &&
 diff --git a/runtime/src/dynamic_aspect.cpp b/runtime/src/dynamic_aspect.cpp
 index 67f94fb..1b53143 100644
 --- a/runtime/src/dynamic_aspect.cpp
