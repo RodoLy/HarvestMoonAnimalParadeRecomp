@@ -1,18 +1,20 @@
 diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
-index 0f2a02a..db3e744 100644
+index 0f2a02a..c6d5a19 100644
 --- a/include/aurora/aurora.h
 +++ b/include/aurora/aurora.h
-@@ -191,6 +191,16 @@ double aurora_get_display_refresh_rate();
+@@ -191,6 +191,18 @@ double aurora_get_display_refresh_rate();
  // False when the display is too slow to show interpolated frames, which are then dropped.
  bool aurora_display_shows_interpolation();
  
 +// Running totals, in nanoseconds since aurora started, of how the rendering spends its time: the
-+// render worker working on what it was handed (its waits for the graphics card included), and the
++// render worker working on what it was handed (its waits for the graphics card included), the
 +// thread that hands it frames waiting for it to make room (a free frame slot, a mapped staging
-+// buffer, a place in its queue). Two readings apart tell how loaded each one was in between.
++// buffer, a place in its queue), and the FIFO processor working through the GX commands it was
++// handed. Two readings apart tell how loaded each one was in between.
 +typedef struct {
 +  uint64_t renderBusyNanos;
 +  uint64_t producerWaitNanos;
++  uint64_t fifoBusyNanos;
 +} AuroraThreadLoad;
 +void aurora_get_thread_load(AuroraThreadLoad* load);
 +
@@ -45,11 +47,13 @@ index 0014f08..0477e67 100644
    while (true) {
      if (auto slot = g_stagingSlots.try_acquire()) {
 diff --git a/lib/gfx/render_worker.cpp b/lib/gfx/render_worker.cpp
-index 0cdb411..9d19207 100644
+index 0cdb411..34f50b6 100644
 --- a/lib/gfx/render_worker.cpp
 +++ b/lib/gfx/render_worker.cpp
-@@ -2,6 +2,8 @@
+@@ -1,7 +1,10 @@
+ #include "render_worker.hpp"
  
++#include "../gx/fifo.hpp"
  #include "../thread.hpp"
  
 +#include <aurora/aurora.h>
@@ -57,7 +61,7 @@ index 0cdb411..9d19207 100644
  #include <algorithm>
  #include <atomic>
  #include <chrono>
-@@ -19,6 +21,13 @@ std::atomic_bool g_running = false;
+@@ -19,6 +22,13 @@ std::atomic_bool g_running = false;
  std::atomic_size_t g_pendingItems = 0;
  std::thread::id g_workerThreadId;
  std::atomic<ProducerWaitCallback> g_producerWaitCallback = nullptr;
@@ -71,7 +75,7 @@ index 0cdb411..9d19207 100644
  
  void complete_sync(const std::shared_ptr<SyncState>& sync) {
    if (!sync) {
-@@ -47,7 +56,9 @@ void worker_main(std::stop_token token) {
+@@ -47,7 +57,9 @@ void worker_main(std::stop_token token) {
  
      if (item->work) {
        ZoneScopedN("QueueItem work");
@@ -81,7 +85,7 @@ index 0cdb411..9d19207 100644
      }
      complete_sync(item->sync);
      g_pendingItems.fetch_sub(1, std::memory_order_acq_rel);
-@@ -89,7 +100,12 @@ BoundedQueue::BoundedQueue(size_t capacity) : m_capacity(capacity) {}
+@@ -89,7 +101,12 @@ BoundedQueue::BoundedQueue(size_t capacity) : m_capacity(capacity) {}
  bool BoundedQueue::push(QueueItem item) {
    ZoneScoped;
    std::unique_lock lock{m_mutex};
@@ -95,7 +99,7 @@ index 0cdb411..9d19207 100644
    if (m_closed) {
      return false;
    }
-@@ -294,6 +310,14 @@ ProducerWaitCallback producer_wait_callback() noexcept {
+@@ -294,6 +311,14 @@ ProducerWaitCallback producer_wait_callback() noexcept {
    return g_producerWaitCallback.load(std::memory_order_acquire);
  }
  
@@ -110,7 +114,7 @@ index 0cdb411..9d19207 100644
  void service_producer_wait() noexcept {
    if (is_worker_thread()) {
      return;
-@@ -304,3 +328,11 @@ void service_producer_wait() noexcept {
+@@ -304,3 +329,12 @@ void service_producer_wait() noexcept {
  }
  
  } // namespace aurora::gfx::render_worker
@@ -121,6 +125,7 @@ index 0cdb411..9d19207 100644
 +  }
 +  load->renderBusyNanos = aurora::gfx::render_worker::busy_nanos();
 +  load->producerWaitNanos = aurora::gfx::render_worker::producer_wait_nanos();
++  load->fifoBusyNanos = aurora::gx::fifo::worker_busy_nanos();
 +}
 diff --git a/lib/gfx/render_worker.hpp b/lib/gfx/render_worker.hpp
 index 0181344..0218843 100644
@@ -139,3 +144,56 @@ index 0181344..0218843 100644
  // cv.wait(lock, pred), but the producer wait callback keeps running every millisecond.
  template <typename Pred>
  void wait_servicing(std::condition_variable& cv, std::unique_lock<std::mutex>& lock, Pred pred) {
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+index afe6328..18a7595 100644
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <cstring>
+ #include <limits>
+ #include <mutex>
+@@ -39,6 +40,7 @@ thread::Thread sWorkerThread;
+ std::atomic<DrawDoneCallback> sDrawDoneCallback{nullptr};
+ std::atomic<DrawSyncCallback> sDrawSyncCallback{nullptr};
+ std::atomic<uint16_t> sDrawSyncToken{0};
++std::atomic<uint64_t> sWorkerBusyNanos{0};
+ 
+ void dispatch_draw_sync(uint16_t token) {
+ 	sDrawSyncToken.store(token, std::memory_order_release);
+@@ -98,7 +100,10 @@ void worker_main(std::stop_token token) noexcept {
+     const uint64_t processed = sProcessed.load(std::memory_order_relaxed);
+     const uint64_t published = sPublished.load(std::memory_order_acquire);
+     if (published != processed) {
++      const auto start = std::chrono::steady_clock::now();
+       process_to(published, std::memory_order_release);
++      const auto busy = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
++      sWorkerBusyNanos.fetch_add(static_cast<uint64_t>(std::max<int64_t>(busy.count(), 0)), std::memory_order_relaxed);
+       continue;
+     }
+ 
+@@ -131,6 +136,8 @@ void stop_worker() {
+ 
+ ProcessingMode processing_mode() noexcept { return kProcessingMode; }
+ 
++uint64_t worker_busy_nanos() noexcept { return sWorkerBusyNanos.load(std::memory_order_relaxed); }
++
+ void init() {
+   stop_worker();
+ 
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+index 08d848c..3375db7 100644
+--- a/lib/gx/fifo.hpp
++++ b/lib/gx/fifo.hpp
+@@ -25,6 +25,8 @@ enum class ProcessingMode : uint8_t {
+   Thread
+ };
+ ProcessingMode processing_mode() noexcept;
++// The worker thread's time on the commands it was handed, in nanoseconds (aurora_get_thread_load).
++uint64_t worker_busy_nanos() noexcept;
+ 
+ void init();
+ void shutdown();

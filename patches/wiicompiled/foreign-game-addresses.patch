@@ -1150,35 +1150,55 @@ index ea5a12b..44efd6a 100644
  }
 diff --git a/runtime/include/thread_load.h b/runtime/include/thread_load.h
 new file mode 100644
-index 0000000..4a0cfbb
+index 0000000..4648d26
 --- /dev/null
 +++ b/runtime/include/thread_load.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,47 @@
 +#pragma once
 +
 +#include <chrono>
 +
-+// How busy the three threads that make a frame are, written to the log every 300 frames, so that a
++// How busy the four threads that make a frame are, written to the log every 300 frames, so that a
 +// log of a game that runs slow tells which one holds it back:
 +//   the game thread    runs the game itself and hands what it draws to the GX thread;
-+//   the GX thread      turns that into work for the graphics card (aurora's command processor);
++//   the GX thread      runs the game's GX calls, which write the commands of the GX FIFO;
++//   the FIFO thread    turns those commands into work for the graphics card (aurora's FIFO
++//                      processor);
 +//   the render thread  hands that work to the graphics card and shows the frame (aurora's render
 +//                      worker; its time includes waiting for the card).
 +// A thread's busy time is the time it was not waiting for one of the others or for the display. The
-+// one whose busy time per frame is close to the time a frame takes is the one to look at.
++// one whose busy time per frame is close to the time a frame takes is the one to look at. The line
++// also tells how long the game thread waited for the GX work (the GX thread catching up, or the
++// FIFO thread finishing what it was handed), time in which it could not go on with the game.
 +//
-+// Cuánto trabajan los tres hilos que hacen un cuadro, anotado en el registro cada 300 cuadros: el del
-+// juego, el de GX (convierte lo que dibuja el juego en trabajo para la tarjeta gráfica) y el de dibujo
-+// (se lo pasa a la tarjeta y muestra el cuadro). El que esté ocupado casi todo lo que dura un cuadro es
-+// el que frena el juego.
++// Cuánto trabajan los cuatro hilos que hacen un cuadro, anotado en el registro cada 300 cuadros: el
++// del juego, el de GX (corre las llamadas de GX del juego), el de la FIFO (convierte sus comandos en
++// trabajo para la tarjeta gráfica) y el de dibujo (se lo pasa a la tarjeta y muestra el cuadro). El que
++// esté ocupado casi todo lo que dura un cuadro es el que frena el juego. La línea dice también cuánto
++// esperó el hilo del juego al trabajo de GX.
 +namespace ThreadLoad {
 +
 +// The game thread waited (for the GX thread, the audio mix or the display).
 +void AddGameWait(std::chrono::steady_clock::duration wait) noexcept;
++// Of those waits, one for the GX work: the GX thread catching up, or the FIFO thread finishing what
++// it was handed.
++void AddGameGxWait(std::chrono::steady_clock::duration wait) noexcept;
 +// The GX thread had nothing to do.
 +void AddGxIdle(std::chrono::steady_clock::duration idle) noexcept;
 +// The game thread presented a frame; every 300 it writes the line ("[perf] ...").
 +void OnFramePresented() noexcept;
++
++// Counts the time until it goes out of scope as the game thread waiting for the GX work.
++class GxWaitScope {
++public:
++    GxWaitScope() noexcept : m_start(std::chrono::steady_clock::now()) {}
++    ~GxWaitScope() { AddGameGxWait(std::chrono::steady_clock::now() - m_start); }
++    GxWaitScope(const GxWaitScope&) = delete;
++    GxWaitScope& operator=(const GxWaitScope&) = delete;
++
++private:
++    std::chrono::steady_clock::time_point m_start;
++};
 +
 +} // namespace ThreadLoad
 diff --git a/runtime/src/abi_bridge.cpp b/runtime/src/abi_bridge.cpp
@@ -7294,6 +7314,33 @@ index 006ab47..3fa3d64 100644
          const GXAttr gxAttr = static_cast<GXAttr>(attr);
          if (IsMatrixIndexAttr(gxAttr)) {
              continue;
+diff --git a/runtime/src/hle/gx/gx_stubs.cpp b/runtime/src/hle/gx/gx_stubs.cpp
+index edbafdc..042de22 100644
+--- a/runtime/src/hle/gx/gx_stubs.cpp
++++ b/runtime/src/hle/gx/gx_stubs.cpp
+@@ -1,5 +1,7 @@
+ #include "gx_internal.h"
++#include "perf_stats.h"
+ #include "runtime_log.h"
++#include "thread_load.h"
+ 
+ extern "C" void __GXSetSUTexRegs();
+ 
+@@ -48,7 +50,13 @@ PPC_NATIVE_OVERRIDE_VOID(8016ed94, GX__FinishInterruptHandler_8016ed94, (), ());
+ extern "C" void GX__DrawDone_8016eab0() {
+     GX_SYNC_INLINE();
+     try { Memory::Write8(kGxDrawDoneFlagAddr, 0); } catch (...) {}
+-    GXDrawDone(); GX__FinishInterruptHandler_8016ed94();
++    {
++        // Aurora finishing what the GX thread handed it, which the game waits for like the rest.
++        PerfStats::WaitScope wait;
++        ThreadLoad::GxWaitScope gxWait;
++        GXDrawDone();
++    }
++    GX__FinishInterruptHandler_8016ed94();
+ }
+ PPC_NATIVE_OVERRIDE_VOID(8016eab0, GX__DrawDone_8016eab0, (), ());
+ 
 diff --git a/runtime/src/hle/gx/gx_tev.cpp b/runtime/src/hle/gx/gx_tev.cpp
 index 57ab64b..2f0250e 100644
 --- a/runtime/src/hle/gx/gx_tev.cpp
@@ -7600,7 +7647,7 @@ index 3a8c43b..1df0c2c 100644
      g_hleGxState.currentVtxFmt=(GXVtxFmt)vf; g_hleGxState.currentPrim=(GXPrimitive)t;
      g_hleGxState.vertsRemaining=nv; g_hleGxState.inBegin=nv!=0; g_hleGxState.auroraBeginCalled=false;
 diff --git a/runtime/src/hle/gx/gx_worker.cpp b/runtime/src/hle/gx/gx_worker.cpp
-index ac8983e..5a44cfd 100644
+index ac8983e..73c000f 100644
 --- a/runtime/src/hle/gx/gx_worker.cpp
 +++ b/runtime/src/hle/gx/gx_worker.cpp
 @@ -3,6 +3,7 @@
@@ -7611,7 +7658,15 @@ index ac8983e..5a44cfd 100644
  
  #include <dolphin/gx/GXAurora.h>
  
-@@ -191,8 +192,10 @@ void WorkerMain() {
+@@ -106,6 +107,7 @@ void WaitForTail(uint64_t minTail, bool service) {
+     if (g_tail.load(std::memory_order_acquire) >= minTail) {
+         return;
+     }
++    ThreadLoad::GxWaitScope gxWait;
+     Publish();
+     {
+         PerfStats::WaitScope wait;
+@@ -191,8 +193,10 @@ void WorkerMain() {
      uint64_t tail = g_tail.load(std::memory_order_relaxed);
      for (;;) {
          uint64_t head = g_head.load(std::memory_order_acquire);
@@ -7623,7 +7678,7 @@ index ac8983e..5a44cfd 100644
              while (head == tail) {
                  for (int spin = 0; spin < 64 && head == tail; ++spin) {
                      CpuRelax();
-@@ -215,8 +218,12 @@ void WorkerMain() {
+@@ -215,8 +219,12 @@ void WorkerMain() {
                  }
                  g_consumerWaiting.store(false, std::memory_order_relaxed);
              }
@@ -10000,10 +10055,10 @@ index 99f2abd..71347a4 100644
          const uint32_t mem1End = Memory::kMem1CachedBase + mem1Size;
 diff --git a/runtime/src/thread_load.cpp b/runtime/src/thread_load.cpp
 new file mode 100644
-index 0000000..9706b86
+index 0000000..3359bfe
 --- /dev/null
 +++ b/runtime/src/thread_load.cpp
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,98 @@
 +#include "thread_load.h"
 +
 +#include "runtime_log.h"
@@ -10021,6 +10076,7 @@ index 0000000..9706b86
 +constexpr uint32_t kReportFrames = 300;
 +
 +std::atomic<uint64_t> g_gameWaitNanos{0};
++std::atomic<uint64_t> g_gameGxWaitNanos{0};
 +std::atomic<uint64_t> g_gxIdleNanos{0};
 +
 +uint64_t Nanos(Clock::duration duration) noexcept {
@@ -10032,6 +10088,7 @@ index 0000000..9706b86
 +struct Totals {
 +    Clock::time_point at{};
 +    uint64_t gameWait = 0;
++    uint64_t gameGxWait = 0;
 +    uint64_t gxIdle = 0;
 +    AuroraThreadLoad aurora{};
 +};
@@ -10040,6 +10097,7 @@ index 0000000..9706b86
 +    Totals totals;
 +    totals.at = Clock::now();
 +    totals.gameWait = g_gameWaitNanos.load(std::memory_order_relaxed);
++    totals.gameGxWait = g_gameGxWaitNanos.load(std::memory_order_relaxed);
 +    totals.gxIdle = g_gxIdleNanos.load(std::memory_order_relaxed);
 +    aurora_get_thread_load(&totals.aurora);
 +    return totals;
@@ -10054,6 +10112,10 @@ index 0000000..9706b86
 +
 +void AddGameWait(Clock::duration wait) noexcept {
 +    g_gameWaitNanos.fetch_add(Nanos(wait), std::memory_order_relaxed);
++}
++
++void AddGameGxWait(Clock::duration wait) noexcept {
++    g_gameGxWaitNanos.fetch_add(Nanos(wait), std::memory_order_relaxed);
 +}
 +
 +void AddGxIdle(Clock::duration idle) noexcept {
@@ -10075,19 +10137,23 @@ index 0000000..9706b86
 +    const uint64_t wall = Nanos(now.at - s_before.at);
 +    const auto since = [](uint64_t current, uint64_t before) { return current >= before ? current - before : 0; };
 +    const uint64_t gameWait = since(now.gameWait, s_before.gameWait);
++    const uint64_t gameGxWait = since(now.gameGxWait, s_before.gameGxWait);
 +    const uint64_t gxIdle = since(now.gxIdle, s_before.gxIdle);
 +    const uint64_t gxWaitRender = since(now.aurora.producerWaitNanos, s_before.aurora.producerWaitNanos);
++    const uint64_t fifoBusy = since(now.aurora.fifoBusyNanos, s_before.aurora.fifoBusyNanos);
 +    const uint64_t renderBusy = since(now.aurora.renderBusyNanos, s_before.aurora.renderBusyNanos);
 +    // The GX thread is busy while it is neither idle nor waiting for the render thread to make room.
 +    const uint64_t gxAway = gxIdle + gxWaitRender;
 +
 +    const double frameMs = PerFrame(wall);
 +    RT_LOGF("perf",
-+            "last %u frames, %.1f ms each (%.1f FPS); busy per frame: game thread %.1f ms, GX thread %.1f ms "
-+            "(and %.1f ms waiting for the render thread), render thread %.1f ms\n",
++            "last %u frames, %.1f ms each (%.1f FPS); busy per frame: game thread %.1f ms (and %.1f ms waiting "
++            "for the GX work), GX thread %.1f ms (and %.1f ms waiting for the render thread), FIFO thread %.1f ms, "
++            "render thread %.1f ms\n",
 +            kReportFrames, frameMs, frameMs > 0.0 ? 1000.0 / frameMs : 0.0,
-+            PerFrame(wall > gameWait ? wall - gameWait : 0), PerFrame(wall > gxAway ? wall - gxAway : 0),
-+            PerFrame(gxWaitRender), PerFrame(renderBusy));
++            PerFrame(wall > gameWait ? wall - gameWait : 0), PerFrame(gameGxWait),
++            PerFrame(wall > gxAway ? wall - gxAway : 0), PerFrame(gxWaitRender), PerFrame(fifoBusy),
++            PerFrame(renderBusy));
 +}
 +
 +} // namespace ThreadLoad
