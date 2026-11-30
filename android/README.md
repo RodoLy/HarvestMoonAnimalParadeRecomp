@@ -12,6 +12,7 @@ code, so the app is put together there from their disc. The pieces:
 | `android/AndroidManifest.xml`, `android/res/` | The app: its name, icon, the two activities, Android 11 (API 30) and up. |
 | `android/java/.../SetupActivity.java` | What opens first: unpacks the game's files (`assets/game`) to `Game/` in the app's folder, writes `portable.txt` and the first `UserData/Config.toml`, and checks for the disc in `Disc/DATA`. Without it, it asks for the player's disc image with Android's file picker and unpacks it there once (`runtime/src/platform/android_disc.cpp`, with nod built for Android in CI). |
 | `android/java/.../GameActivity.java` | The game: SDL's activity with aurora's drawing surface. It tells the runtime where `Game/` is (`WIICOMPILED_GAME_DIR`). |
+| `android/java/.../HdTexturesActivity.java`, `android/res/xml/shortcuts.xml` | HD textures: the app's shortcut (a long press on its icon) opens it. HD textures on or off (`[video] texture_replacements`), a pack's .zip or folder copied with Android's picker into `UserData/texture_replacements/<its name>` (one without `tex1_` files is not kept), and each pack turned on or off (off, it waits in `UserData/texture_packs_off`). |
 | `tools/ApkPack/` | Puts the compiled game (`libmain.so`) and its files into the shell and signs the app (APK Signature Scheme v2), with no Java or Android SDK on the player's computer. |
 | `packaging/android/` | The add-on: `build-android.ps1`/`.cmd` (Windows), `build-android.sh` (Linux), the CMake flags, the NDK pruning, its README. |
 | `.github/workflows/package-android.yml` | Builds the shell and the add-ons, and checks them (Android's `apksigner` and `zipalign` on an app ApkPack made; the runtime and aurora compiled with the add-on's own NDK, offline). |
@@ -53,6 +54,8 @@ código del juego, así que la app se arma ahí desde su disco.
 - `android/`: la app (manifiesto, ícono, `SetupActivity` que desempaca los archivos del juego,
   revisa el disco y, si falta, pide la imagen del disco con el selector de archivos de Android y la
   desempaca una vez con nod; `GameActivity` que es la actividad de SDL con la superficie de aurora).
+  `HdTexturesActivity` (el atajo "Texturas HD" del ícono) enciende las texturas HD y copia a la app
+  el .zip o la carpeta de un pack que elige el jugador.
 - `tools/ApkPack/`: mete el juego compilado (`libmain.so`) y sus archivos en el cascarón y firma la
   app (esquema v2), sin Java ni el SDK de Android en la computadora del jugador.
 - `packaging/android/`: el complemento: `build-android.ps1`/`.cmd` (Windows), `build-android.sh`

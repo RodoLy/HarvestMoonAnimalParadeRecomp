@@ -36,7 +36,7 @@ menú **F10** dentro del juego.
 | **Imagen ancha** | *F10 > Graphics > Picture > Wide* llena una ventana panorámica: las cámaras 3D ven más a los lados, y los menús y textos conservan su forma en el centro. |
 | **Interpolación de cuadros** | El juego corre a 30 FPS; *F10 > Graphics > Frame interpolation* muestra 60, 120 o 180 FPS metiendo cuadros intermedios. La velocidad del juego no cambia. |
 | **Hasta 4K** | La *Resolución* en el launcher (o en *F10 > Graphics*) dibuja el juego a 720p, 960p, 1440p, 4K o al tamaño de la ventana en lugar de los 480p de la Wii. 4K le pide mucho a la tarjeta gráfica. |
-| **Texturas HD** | Los packs de texturas hechos para Dolphin toman el lugar de las texturas del juego: en Opciones del launcher, **Instalar un pack de texturas…** y eliges el `.zip` o `.7z` del pack. También se puede hacer a mano, y puedes guardar las texturas del juego para hacer un pack. En Android todavía no. [Ver abajo](#texturas-hd). |
+| **Texturas HD** | Los packs de texturas hechos para Dolphin toman el lugar de las texturas del juego: en Opciones del launcher, **Instalar un pack de texturas…** y eliges el `.zip` o `.7z` del pack. En Android, mantén presionado el ícono de la app > **Texturas HD**. También se puede hacer a mano, y puedes guardar las texturas del juego para hacer un pack. [Ver abajo](#texturas-hd). |
 | **Carga rápida** | Siempre activa: el cambio de zona (el fundido a negro, la carga y el letrero del lugar) va hasta ocho veces más rápido, lo que permita la PC, igual que las demás pantallas negras. Mientras la pantalla está en negro no se dibuja el mundo 3D de detrás, así que hasta una PC lenta pasa rápido. Mantener **Tab** (o la tecla o el botón del control que elijas) acelera todo (apagado de inicio; se activa en el launcher o en F10). |
 | **Cámara libre** | Un mod, apagado de inicio (launcher > Mods): al aire libre el stick derecho gira la cámara alrededor del personaje por completo y la inclina, R3 la regresa. [Ver abajo](#cámara-libre). |
 | **Amor para todos** | Un mod: cualquiera de los veinte candidatos, con la Diosa y el Rey de la Cosecha, se puede enamorar y casar sin importar el sexo del jugador. [Ver abajo](#amor-para-todos). |
@@ -125,8 +125,7 @@ japonés. El disco de EE. UU. solo trae el logo japonés y el inglés; el europe
 ## Texturas HD
 
 Los packs de texturas hechos para Dolphin para este juego (archivos `tex1_…`, `.png` o `.dds`)
-toman el lugar de las texturas del juego. Se ven la próxima vez que abras el juego. En Android
-todavía no.
+toman el lugar de las texturas del juego. Se ven la próxima vez que abras el juego.
 
 **Con el launcher (lo fácil).** Opciones > Texturas HD > **Instalar un pack de texturas…**, y eliges
 el `.zip` o `.7z` del pack tal como lo bajaste. El launcher lo descomprime en
@@ -150,6 +149,12 @@ Para quitar un pack, mueve o borra su carpeta.
 **Con RecompLauncher.** Tiene el ajuste **HD textures** y un botón **Open the HD textures folder**:
 copia ahí el pack a mano como arriba. (El launcher del juego, `Launcher.exe` en la carpeta del
 juego, también lo puede instalar desde el `.zip`; los dos usan el mismo `UserData`.)
+
+**En Android.** Mantén presionado el ícono de la app y elige **Texturas HD**. Ahí, **Elegir el .zip
+de un pack** (tal como lo bajaste) o **Elegir la carpeta de un pack** (si ya está descomprimido; un
+`.7z` hay que descomprimirlo antes) copia el pack a la app y enciende las Texturas HD. Cada pack
+instalado es un botón que lo activa o desactiva, y **Jugar** abre el juego. Abrir la app como
+siempre sigue entrando directo al juego.
 
 **Hacer un pack.** **Guardar las texturas del juego** (launcher > Opciones, o RecompLauncher) guarda
 cada textura que dibuja el juego en `UserData/Cache/texture_dumps`, en `.dds`, ya con el nombre que

@@ -36,7 +36,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Wide picture** | *F10 > Graphics > Picture > Wide* fills a widescreen window: the 3D cameras see more at the sides, and the menus and text keep their shape in the middle. |
 | **Frame interpolation** | The game runs at 30 FPS; *F10 > Graphics > Frame interpolation* shows 60, 120 or 180 FPS by inserting frames in between. The game's own speed does not change. |
 | **Up to 4K** | *Resolution* in the launcher (or *F10 > Graphics*) draws the game at 720p, 960p, 1440p, 4K or the window's own size instead of the Wii's 480p. 4K asks a lot of the graphics card. |
-| **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. It can also be done by hand, and you can save the game's textures to make a pack. Not on Android yet. [See below](#hd-textures). |
+| **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. On Android, long-press the app's icon > **HD textures**. It can also be done by hand, and you can save the game's textures to make a pack. [See below](#hd-textures). |
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
@@ -124,7 +124,7 @@ US disc only has the Japanese and the English logos; the European logo is not on
 ## HD textures
 
 Texture packs made for Dolphin for this game (files named `tex1_…`, `.png` or `.dds`) take the
-place of the game's own textures. They show the next time the game starts. Not on Android yet.
+place of the game's own textures. They show the next time the game starts.
 
 **With the launcher (the easy way).** Options > HD textures > **Install a texture pack…**, and
 choose the pack's `.zip` or `.7z` as you downloaded it. The launcher unpacks it into
@@ -147,6 +147,12 @@ To take a pack out, move or delete its folder.
 **With RecompLauncher.** It has the **HD textures** setting and an **Open the HD textures folder**
 button: copy the pack there by hand as above. (The game's launcher, `Launcher.exe` in the game's
 folder, can install it from the `.zip` instead; both use the same `UserData`.)
+
+**On Android.** Long-press the app's icon and choose **HD textures**. There, **Choose a pack's
+.zip** (as you downloaded it) or **Choose a pack's folder** (if it is unpacked; a `.7z` has to be
+unpacked first) copies the pack into the app and turns HD textures on. Each pack installed is a
+button that turns it on or off, and **Play** starts the game. Opening the app as always still goes
+straight to the game.
 
 **Making a pack.** **Save the game's textures** (launcher > Options, or RecompLauncher) saves each
 texture the game draws in `UserData/Cache/texture_dumps`, as `.dds`, already named the way its
