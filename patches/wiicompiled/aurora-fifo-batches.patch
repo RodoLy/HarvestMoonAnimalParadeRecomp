@@ -1,0 +1,34 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+index 5bf9460..01e9afb 100644
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -57,9 +57,9 @@ void GXCallDisplayList(const void* data, u32 nbytes) {
+     __GXSendFlushPrim();
+   }
+ 
+-  // Write display list contents to the FIFO
++  // Write display list contents to the FIFO; it is handed to the processor with the draws around it.
+   aurora::gx::fifo::write_data(data, nbytes);
+-  aurora::gx::fifo::publish();
++  aurora::gx::fifo::finish_draw();
+ }
+ 
+ }
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+index 18a7595..183678a 100644
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -27,7 +27,12 @@ uint32_t sDlWritePos = 0;
+ namespace {
+ constexpr Module Log{"aurora::gx::fifo"};
+ constexpr auto kProcessingMode = ProcessingMode::Thread;
+-constexpr uint32_t kDrawBatchSize = 1;
++// How many draws (or display lists) are written before the processor thread is handed them. Handing
++// it every draw woke it up for each one, thousands of times a frame in a busy scene, and a thread
++// woken that often spends much of its time (and the writer's) just going to sleep and waking up,
++// above all on Windows. Everything is handed over anyway when the writer waits for the processor
++// (drain) and at the copies and draw syncs that publish on their own.
++constexpr uint32_t kDrawBatchSize = 32;
+ 
+ bool sFrameActive = false;
+ uint32_t sPendingDraws = 0;
