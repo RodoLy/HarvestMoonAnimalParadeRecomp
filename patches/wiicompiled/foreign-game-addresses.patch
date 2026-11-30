@@ -6522,10 +6522,10 @@ index 0000000..5a0400e
 +
 +} // namespace RomanceAnyGender
 diff --git a/runtime/src/hle/gx/gx_copy.cpp b/runtime/src/hle/gx/gx_copy.cpp
-index 3dbdc8d..3bf77c2 100644
+index 3dbdc8d..7c020e4 100644
 --- a/runtime/src/hle/gx/gx_copy.cpp
 +++ b/runtime/src/hle/gx/gx_copy.cpp
-@@ -1,11 +1,15 @@
+@@ -1,11 +1,14 @@
  // gx_copy.cpp - Framebuffer Copy Operations
  #include "gx_internal.h"
  
@@ -6536,12 +6536,11 @@ index 3dbdc8d..3bf77c2 100644
  #include <dolphin/gx/GXAurora.h>
  
  #include <algorithm>
-+#include <atomic>
 +#include <chrono>
  #include <map>
  #include <mutex>
  #include <vector>
-@@ -32,8 +36,124 @@ void RememberEfbCopyDestination(uint32_t addr, uint32_t size) {
+@@ -32,8 +35,138 @@ void RememberEfbCopyDestination(uint32_t addr, uint32_t size) {
      g_largestEfbCopyDestination = std::max(g_largestEfbCopyDestination, size);
  }
  
@@ -6550,21 +6549,25 @@ index 3dbdc8d..3bf77c2 100644
 +    return g_efbCopyDestinations.count(CanonicalizeGxMainRamAddress(addr)) != 0;
 +}
 +
-+// Copies the CPU reads (gx_copies_to_ram.h). Only the game thread uses these, except the flag the
-+// capture leaves, which the GX worker may set.
++// Copies the CPU reads (gx_copies_to_ram.h). The game thread notes them as the game makes them; the
++// GX worker, which makes them on the graphics side, captures them after the copies and leaves what
++// it captured for the end of the frame.
 +struct CopyToRam {
 +    uint32_t addr = 0;
 +    uint32_t size = 0;
 +    uint64_t key = 0;
 +};
 +bool g_copiesToRamOpen = false;
-+std::vector<CopyToRam> g_copiesMade;      // made while open, not captured yet
-+std::vector<CopyToRam> g_copiesCaptured;  // captured, to write once their frame has ended
++std::vector<CopyToRam> g_copiesMade;  // made while open, not handed to the worker yet
 +AuroraReadbackStream g_copiesStream = 0;
 +// Each capture's number goes into its keys, so the results of an older capture (the same copies,
 +// the photo before) can never be taken for those of a newer one.
 +uint32_t g_copiesCaptures = 0;
-+std::atomic<bool> g_copiesCaptureAccepted{false};
++// Left by the worker's capture: the copies in it, to write once their frame has ended, and whether
++// the graphics card took it.
++std::mutex g_copiesCapturedMutex;
++std::vector<CopyToRam> g_copiesCaptured;
++bool g_copiesCaptureAccepted = false;
 +// How long a frame's copies may take to come back from the graphics card.
 +constexpr uint32_t kCopiesWaitMicros = 2'000'000;
 +
@@ -6584,12 +6587,18 @@ index 3dbdc8d..3bf77c2 100644
 +// After the frame has been handed to the graphics card (GXCopyDisp): waits for the copies captured in
 +// it and writes them where the game reads them.
 +void WriteEfbCopiesToRam() {
-+    if (g_copiesCaptured.empty()) {
-+        return;
++    std::vector<CopyToRam> copies;
++    bool accepted = false;
++    {
++        std::lock_guard<std::mutex> guard(g_copiesCapturedMutex);
++        if (g_copiesCaptured.empty()) {
++            return;
++        }
++        copies = std::move(g_copiesCaptured);
++        g_copiesCaptured.clear();
++        accepted = g_copiesCaptureAccepted;
 +    }
-+    const std::vector<CopyToRam> copies = std::move(g_copiesCaptured);
-+    g_copiesCaptured.clear();
-+    if (!g_copiesCaptureAccepted.load(std::memory_order_acquire)) {
++    if (!accepted) {
 +        static bool s_told = false;
 +        if (!s_told) {
 +            s_told = true;
@@ -6640,33 +6649,37 @@ index 3dbdc8d..3bf77c2 100644
 +        g_copiesStream = AuroraReadbackCreateStream();
 +    }
 +    ++g_copiesCaptures;
-+    std::vector<AuroraReadbackCopySrc> sources;
 +    for (auto& copy : g_copiesMade) {
-+        // A copy the game flushed over since is gone from the graphics card: its memory is the game's.
-+        if (!EfbCopyDestinationLive(copy.addr)) {
-+            continue;
-+        }
 +        copy.key = static_cast<uint64_t>(g_copiesCaptures) << 32 | copy.addr;
-+        sources.push_back({copy.key, GuestToHostPtr(copy.addr)});
-+        g_copiesCaptured.push_back(copy);
 +    }
-+    g_copiesMade.clear();
-+    if (sources.empty()) {
-+        return;
-+    }
-+    // One capture for all of them, after the copies in the order of the GX work: a stream only keeps
-+    // its newest capture.
-+    GxWorker::Run([stream = g_copiesStream, sources] {
-+        g_copiesCaptureAccepted.store(
-+            AuroraReadbackCaptureCopies(stream, sources.data(), static_cast<u32>(sources.size())) != GX_FALSE,
-+            std::memory_order_release);
++    // One capture for all of them, on the worker after the copies (it makes them): a stream only
++    // keeps its newest capture.
++    GxWorker::Run([stream = g_copiesStream, copies = std::move(g_copiesMade)] {
++        std::vector<CopyToRam> captured;
++        std::vector<AuroraReadbackCopySrc> sources;
++        for (const auto& copy : copies) {
++            // A copy the game flushed over since is gone from the graphics card: its memory is the game's.
++            if (EfbCopyDestinationLive(copy.addr)) {
++                captured.push_back(copy);
++                sources.push_back({copy.key, GuestToHostPtr(copy.addr)});
++            }
++        }
++        if (sources.empty()) {
++            return;
++        }
++        const bool accepted =
++            AuroraReadbackCaptureCopies(stream, sources.data(), static_cast<u32>(sources.size())) != GX_FALSE;
++        std::lock_guard<std::mutex> guard(g_copiesCapturedMutex);
++        g_copiesCaptured = std::move(captured);
++        g_copiesCaptureAccepted = accepted;
 +    });
++    g_copiesMade.clear();
 +}
 +
  void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size) {
      if (size == 0) {
          return;
-@@ -59,6 +179,13 @@ void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size) {
+@@ -59,6 +192,13 @@ void InvalidateEfbCopyDestinationsForRange(uint32_t addr, uint32_t size) {
          }
      }
  
@@ -6680,7 +6693,7 @@ index 3dbdc8d..3bf77c2 100644
      // Preserve FIFO ordering: the destroy command is emitted before any later
      // texture load that can consume the freshly flushed RAM bytes.
      for (const uint32_t copyAddr : retired) {
-@@ -123,6 +250,8 @@ PPC_NATIVE_OVERRIDE_VOID(8016fc24, GX__SetDispCopyGamma_8016fc24, (uint32_t g),
+@@ -123,6 +263,8 @@ PPC_NATIVE_OVERRIDE_VOID(8016fc24, GX__SetDispCopyGamma_8016fc24, (uint32_t g),
  // ============================================================================
  
  extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
@@ -6689,7 +6702,7 @@ index 3dbdc8d..3bf77c2 100644
      EnsureAuroraFrameActive();
      if (GxWorker::ShouldDefer()) {
          // The worker drains like the inline path; EndAuroraFrame joins it before the next frame.
-@@ -146,12 +275,21 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
+@@ -146,34 +288,47 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
      // Seal, pace to the VI retrace boundary (Aurora renders the sealed frame
      // during the wait), and pre-warm the next frame.
      VI_HLE_PresentFrame(/*presentedXfb=*/true, /*paceToRetrace=*/true);
@@ -6701,6 +6714,7 @@ index 3dbdc8d..3bf77c2 100644
  
  
  extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
+-    // Begin the frame before going inline so a deferred begin reaches the worker first.
 +    if (GxFrameTrace::Active()) {
 +        auto* cpu = TryGetCpuContext();
 +        GxFrameTrace::Note("CopyTex from (%u,%u %ux%u) to 0x%08X as %ux%u format 0x%02X mip=%u clear=%u lr=0x%08X",
@@ -6708,23 +6722,54 @@ index 3dbdc8d..3bf77c2 100644
 +                           g_texCopyState.srcHeight, da, g_texCopyState.dstWidth, g_texCopyState.dstHeight,
 +                           g_texCopyState.dstFormat, g_texCopyState.dstMipmap, c, cpu ? cpu->lr : 0u);
 +    }
-     // Begin the frame before going inline so a deferred begin reaches the worker first.
++    // Begin the frame first, so a deferred begin reaches the worker before the copy.
      EnsureAuroraFrameActive();
-     GX_SYNC_INLINE();
-@@ -171,9 +309,12 @@ extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
-     // auto-downloaded, so guest reads see stale RAM; call aurora_flush_efb_copies_to_ram if a
-     // copy needs reading back.
-     GXCopyTex(GuestToHostPtr(da), (GXBool)c);
+-    GX_SYNC_INLINE();
+-    // Match GX FIFO ordering: texture copies observe all prior draws.
+-    GXDrawDone();
+-    const uint16_t rawSrcLeft = g_texCopyState.srcLeft;
+-    const uint16_t rawSrcTop = g_texCopyState.srcTop;
+-    const uint16_t rawSrcWidth = g_texCopyState.srcWidth;
+-    const uint16_t rawSrcHeight = g_texCopyState.srcHeight;
+-
+-    // Keep the source in guest EFB coordinates. Aurora maps it to the scaled
+-    // EFB exactly once, matching Dolphin's ConvertEFBRectangle path.
+-    GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
+-    // EFB copies stay GPU-only except probe-sized ones (e.g. the 4x4 lens-flare depth probe),
+-    // which Aurora reads back asynchronously via efb_ram::schedule and land in guest RAM a frame
+-    // later. RISK: copies above the probe threshold, or on the offscreen list, are not
+-    // auto-downloaded, so guest reads see stale RAM; call aurora_flush_efb_copies_to_ram if a
+-    // copy needs reading back.
+-    GXCopyTex(GuestToHostPtr(da), (GXBool)c);
 -    RememberEfbCopyDestination(
 -        da, GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
 -                               g_texCopyState.dstFormat, GX_FALSE, 0));
-+    const uint32_t copySize = GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
-+                                                 g_texCopyState.dstFormat, GX_FALSE, 0);
-+    RememberEfbCopyDestination(da, copySize);
+-    GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
++    // The copy is recorded for the GX worker like a draw, with the source and destination the game
++    // set for it. Aurora keeps the order of the GX FIFO, so the copy sees every draw before it and
++    // none after it, as on the Wii. It used to run here instead, once the worker and Aurora had
++    // finished every draw before it, and that held the game thread back once per copy: a scene
++    // that makes many of them (twenty and more outdoors) ran the game, the worker and Aurora's FIFO
++    // processor one after another.
++    const TexCopyState copy = g_texCopyState;
++    const uint32_t copySize = GXGetTexBufferSize(copy.dstWidth, copy.dstHeight, copy.dstFormat, GX_FALSE, 0);
 +    if (g_copiesToRamOpen) {
 +        RememberCopyToRam(da, copySize);
 +    }
-     GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
++    GxWorker::Run([da, c, copy, copySize] {
++        // Keep the source in guest EFB coordinates. Aurora maps it to the scaled
++        // EFB exactly once, matching Dolphin's ConvertEFBRectangle path.
++        GXSetTexCopySrc(copy.srcLeft, copy.srcTop, copy.srcWidth, copy.srcHeight);
++        // EFB copies stay GPU-only except probe-sized ones (e.g. the 4x4 lens-flare depth probe),
++        // which Aurora reads back asynchronously via efb_ram::schedule and land in guest RAM a frame
++        // later. RISK: copies above the probe threshold, or on the offscreen list, are not
++        // auto-downloaded, so guest reads see stale RAM; call aurora_flush_efb_copies_to_ram if a
++        // copy needs reading back.
++        GXCopyTex(GuestToHostPtr(da), (GXBool)c);
++        // Here, in the order of the GX work, like the flushes that retire copies.
++        RememberEfbCopyDestination(da, copySize);
++        GXSetTexCopySrc(copy.srcLeft, copy.srcTop, copy.srcWidth, copy.srcHeight);
++    });
  }
  PPC_NATIVE_OVERRIDE_VOID(8016fd74, GX__CopyTex_8016fd74, (uint32_t da, uint32_t c), (da, c));
 diff --git a/runtime/src/hle/gx/gx_dl.cpp b/runtime/src/hle/gx/gx_dl.cpp
