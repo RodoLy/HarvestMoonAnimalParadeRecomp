@@ -10,6 +10,8 @@
 //   chooseDisc   ask for the disc image (zenity or kdialog on Linux, the Finder on macOS)
 //   openLog      open the newest UserData/Logs/.../console.log
 //   openFolder   open the folder of the HD textures (name "hd") or of the saved ones ("saved")
+//   installPack  ask for an HD texture pack (.zip or .7z) and unpack it into texture_replacements
+//   setPack      turn one HD texture pack on or off (launcher_core.cpp)
 //   update       download a newer version with update.sh, then stop so that it can be put in place
 //                (the script starts the launcher again, in a new tab)
 //   exit         stop; the program also stops a minute after the page was closed
@@ -372,6 +374,65 @@ bool ChooseDisc() {
     return true;
 }
 
+// An HD texture pack: chosen in a file window (a .zip or .7z, as it was downloaded) and unpacked into
+// texture_replacements in the background. macOS's tar reads both; on Linux bsdtar does, or else unzip
+// for a .zip and 7z for a .7z. The page hears how it went and gets the new list of packs.
+std::atomic<bool> g_installingPack{false};
+
+void InstallTexturePack() {
+    if (g_installingPack) return;
+    const std::string title = "HD texture pack (.zip, .7z)";
+    std::string chosen;
+#ifdef __APPLE__
+    chosen = RunAndRead("osascript -e " + Quoted("POSIX path of (choose file with prompt \"" + title + "\")") + " 2>/dev/null");
+#else
+    if (HasCommand("zenity")) {
+        chosen = RunAndRead("zenity --file-selection --title=" + Quoted(title) +
+                            " --file-filter='Texture packs | *.zip *.7z' --file-filter='All files | *' 2>/dev/null");
+    } else if (HasCommand("kdialog")) {
+        chosen = RunAndRead("kdialog --title " + Quoted(title) + " --getopenfilename \"$HOME\" '*.zip *.7z' 2>/dev/null");
+    } else {
+        PostToPage(ToastJson("noDiscWindow"));
+        return;
+    }
+#endif
+    if (chosen.empty()) return;
+    const fs::path archive = chosen;
+    const fs::path folder = NewTexturePackFolder(archive);
+    std::string command;
+#ifdef __APPLE__
+    command = "tar -xf " + Quoted(archive.string()) + " -C " + Quoted(folder.string());
+#else
+    const bool sevenZip = archive.extension() == ".7z" || archive.extension() == ".7Z";
+    if (HasCommand("bsdtar")) command = "bsdtar -xf " + Quoted(archive.string()) + " -C " + Quoted(folder.string());
+    else if (!sevenZip && HasCommand("unzip")) command = "unzip -q -o " + Quoted(archive.string()) + " -d " + Quoted(folder.string());
+    else if (sevenZip && HasCommand("7z")) command = "7z x -y -o" + Quoted(folder.string()) + " " + Quoted(archive.string());
+    else if (sevenZip && HasCommand("7zz")) command = "7zz x -y -o" + Quoted(folder.string()) + " " + Quoted(archive.string());
+    if (command.empty()) {
+        PostToPage(ToastJson("packNoTool"));
+        return;
+    }
+#endif
+    std::error_code error;
+    fs::create_directories(folder, error);
+    g_installingPack = true;
+    PostToPage(ToastJson("packInstalling"));
+    std::thread([command, folder] {
+        const bool unpacked = std::system((command + " >/dev/null 2>&1").c_str()) == 0;
+        const char* result = "packInstalled";
+        if (!unpacked) {
+            std::error_code ignored;
+            fs::remove_all(folder, ignored);
+            result = "packFailed";
+        } else if (!FinishTexturePack(folder)) {
+            result = "packNotPack";
+        }
+        g_installingPack = false;
+        PostToPage(CurrentState());
+        PostToPage(ToastJson(result));
+    }).detach();
+}
+
 void OnPageMessage(const std::string& json) {
     const auto message = ParseFlatJson(json);
     const auto found = message.find("cmd");
@@ -392,6 +453,8 @@ void OnPageMessage(const std::string& json) {
         const fs::path log = NewestLog();
         if (log.empty()) PostToPage(ToastJson("noLog"));
         else OpenWithSystem(log.string());
+    } else if (cmd == "installPack") {
+        InstallTexturePack();
     } else if (cmd == "openFolder") {
         const auto name = message.find("name");
         const fs::path folder = name == message.end() ? fs::path() : TextureFolder(name->second);

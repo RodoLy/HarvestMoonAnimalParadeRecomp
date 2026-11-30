@@ -674,7 +674,13 @@ std::string StateJson(const char* status, int controllers) {
         const std::string value = config.Get("mods", key).value_or("");
         json << ",\"" << key << "\":" << (value == "true" ? "true" : value == "false" ? "false" : "null");
     }
-    json << "}}";
+    json << "},\"packs\":[";
+    first = true;
+    for (const auto& [name, on] : TexturePacks()) {
+        json << (first ? "" : ",") << "{\"name\":" << JsonString(name) << ",\"on\":" << (on ? "true" : "false") << "}";
+        first = false;
+    }
+    json << "]}";
     return json.str();
 }
 
@@ -707,6 +713,79 @@ fs::path TextureFolder(const std::string& which) {
     return error ? fs::path() : folder;
 }
 
+// ---------------------------------------------------------------------------------------------
+// HD texture packs: each one a folder in texture_replacements (on) or in texture_packs_off (off,
+// where the game does not look).
+
+namespace {
+
+// Names go to the page as UTF-8 (C++17: u8string is a std::string).
+std::string PathToUtf8(const fs::path& path) { return path.u8string(); }
+fs::path Utf8ToPath(const std::string& text) { return fs::u8path(text); }
+
+fs::path PacksOn() { return UserData() / "texture_replacements"; }
+fs::path PacksOff() { return UserData() / "texture_packs_off"; }
+
+// A pack's name as the page sends it: one folder name, nothing that leads out of it.
+bool IsPackName(const std::string& name) {
+    return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\:") == std::string::npos;
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, bool>> TexturePacks() {
+    std::vector<std::pair<std::string, bool>> packs;
+    for (const bool on : {true, false}) {
+        std::error_code error;
+        for (const auto& entry : fs::directory_iterator(on ? PacksOn() : PacksOff(), error)) {
+            if (entry.is_directory(error)) packs.emplace_back(PathToUtf8(entry.path().filename()), on);
+        }
+    }
+    std::sort(packs.begin(), packs.end());
+    return packs;
+}
+
+bool SetTexturePackOn(const std::string& name, bool on) {
+    if (!IsPackName(name)) return false;
+    const fs::path from = (on ? PacksOff() : PacksOn()) / Utf8ToPath(name);
+    const fs::path to = (on ? PacksOn() : PacksOff()) / Utf8ToPath(name);
+    std::error_code error;
+    if (!fs::is_directory(from, error) || fs::exists(to, error)) return false;
+    fs::create_directories(to.parent_path(), error);
+    fs::rename(from, to, error);
+    return !error;
+}
+
+fs::path NewTexturePackFolder(const fs::path& archive) {
+    const std::string stem = PathToUtf8(archive.stem());
+    const std::string name = IsPackName(stem) ? stem : "pack";
+    std::error_code error;
+    fs::create_directories(PacksOn(), error);
+    for (int n = 1;; ++n) {
+        const std::string candidate = n == 1 ? name : name + " (" + std::to_string(n) + ")";
+        const fs::path on = PacksOn() / Utf8ToPath(candidate), off = PacksOff() / Utf8ToPath(candidate);
+        if (!fs::exists(on, error) && !fs::exists(off, error)) return on;
+    }
+}
+
+bool FinishTexturePack(const fs::path& folder) {
+    std::error_code error;
+    bool found = false;
+    for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        const std::string file = PathToUtf8(it->path().filename());
+        if (file.rfind("tex1_", 0) == 0) { found = true; break; }
+    }
+    if (!found) {
+        fs::remove_all(folder, error);
+        return false;
+    }
+    // Installed: HD textures on, so it shows the next time the game starts.
+    ConfigFile config = ConfigFile::Load();
+    config.Set("video", "texture_replacements", "true");
+    config.Save();
+    return true;
+}
+
 fs::path NewestLog() {
     fs::path newest;
     fs::file_time_type newestTime{};
@@ -734,6 +813,9 @@ bool HandleSettingsMessage(const std::map<std::string, std::string>& message, bo
             config.Set(option.section, option.key, ConfigValue(option, Field(message, "value")));
             config.Save();
         }
+    } else if (cmd == "setPack") {
+        // An HD texture pack on or off; the page then gets the packs as they are now.
+        SetTexturePackOn(Field(message, "name"), Field(message, "value") == "true");
     } else if (cmd == "setKey") {
         const std::string scancode = Field(message, "scancode");
         if (!scancode.empty()) SetKey(Field(message, "action"), ToInt(scancode, -1));

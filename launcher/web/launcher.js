@@ -3,7 +3,7 @@
 // (see "Without the program" at the end), which is how the design can be looked at and tried.
 //
 // Messages to the program:   { cmd: 'hello' | 'prepare' | 'play' | 'cancel' | 'chooseDisc' |
-//                               'openLog' | 'openFolder' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
+//                               'openLog' | 'openFolder' | 'installPack' | 'setPack' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
 //                               'setKey' | 'setPad' | 'setKeyboard' | 'resetControls' | 'setMod' |
 //                               'update', ... }
 // Messages from the program: { type: 'state', ... }      everything the page shows about the game
@@ -42,6 +42,12 @@ const T = {
     prepared: 'El juego está listo.', opening: 'Abriendo el juego…', gameStarted: 'El juego está abierto. Ya puedes cerrar esta pestaña.', noDiscWindow: 'No hay una ventana para elegir archivos (zenity o kdialog). Corre ./play.sh --disc <imagen> una vez.',
     hintMove: 'Elegir', hintChange: 'Cambiar', f10: 'Menú en el juego',
     optionsNote: 'Dentro del juego, F10 abre estas mismas opciones y más (controles, sonido).',
+    hdSection: 'Texturas HD',
+    installPack: 'Instalar un pack de texturas…', installPackHint: 'Elige el pack tal como lo bajaste (.zip o .7z, hecho para Dolphin). Se descomprime solo, aparece abajo y se encienden las Texturas HD. Se ve la próxima vez que abras el juego.',
+    packHint: 'Un pack instalado. Enter o ◀ ▶ lo activan o desactivan; desactivado se queda guardado para después. Se aplica al abrir el juego.',
+    packInstalling: 'Instalando el pack de texturas… (los grandes tardan un poco)', packInstalled: 'Pack de texturas instalado. Se verá al abrir el juego.',
+    packNotPack: 'Ese archivo no trae texturas para Dolphin (tex1_…): no se instaló.', packFailed: 'No se pudo descomprimir el pack. ¿Es un .zip o .7z completo?',
+    packNoTool: 'Para descomprimir hace falta bsdtar, unzip (.zip) o 7z (.7z).',
     openHdTextures: 'Abrir la carpeta de las texturas HD', openHdTexturesHint: 'UserData\\texture_replacements: pon aquí el pack de texturas tal como viene (puede tener carpetas dentro) y enciende Texturas HD.',
     openSavedTextures: 'Abrir las texturas guardadas', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: las texturas que el juego guardó con Guardar las texturas del juego.',
     noMods: 'No hay mods.', modNext: 'Se aplica la próxima vez que abras el juego.', modNoSettings: 'Este mod no tiene ajustes.', cheatNoSettings: 'Este truco no tiene ajustes.', noCheats: 'No hay trucos.', modKeys: (setting) => !setting ? 'Enter o ◀ ▶ lo activan o desactivan.' : setting.yesNo ? 'Enter lo activa o desactiva; ◀ ▶ cambian su ajuste.' : 'Enter lo activa o desactiva; ◀ ▶ cambian la velocidad.', yes: 'Sí', no: 'No', noManifest: 'sin manifiesto',
@@ -101,6 +107,12 @@ const T = {
     prepared: 'The game is ready.', opening: 'Opening the game…', gameStarted: 'The game is open. You can close this tab now.', noDiscWindow: 'There is no window to choose files with (zenity or kdialog). Run ./play.sh --disc <image> once.',
     hintMove: 'Select', hintChange: 'Change', f10: 'Menu in the game',
     optionsNote: 'Inside the game, F10 opens these same options and more (controls, sound).',
+    hdSection: 'HD textures',
+    installPack: 'Install a texture pack…', installPackHint: 'Choose the pack as you downloaded it (.zip or .7z, made for Dolphin). It is unpacked for you, shows up below and HD textures turn on. It shows the next time the game starts.',
+    packHint: 'An installed pack. Enter or ◀ ▶ turn it on and off; turned off, it stays for later. It applies when the game starts.',
+    packInstalling: 'Installing the texture pack… (big ones take a while)', packInstalled: 'Texture pack installed. It shows when the game starts.',
+    packNotPack: 'That file has no Dolphin textures (tex1_…) in it: it was not installed.', packFailed: 'The pack could not be unpacked. Is it a whole .zip or .7z?',
+    packNoTool: 'Unpacking needs bsdtar, unzip (.zip) or 7z (.7z).',
     openHdTextures: 'Open the HD textures folder', openHdTexturesHint: 'UserData\\texture_replacements: put the texture pack here as it comes (it can have folders inside) and turn on HD textures.',
     openSavedTextures: 'Open the saved textures', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: the textures the game saved with Save the game\'s textures.',
     noMods: 'There are no mods.', modNext: 'It applies the next time the game starts.', modNoSettings: 'This mod has no settings.', cheatNoSettings: 'This cheat has no settings.', noCheats: 'There are no cheats.', modKeys: (setting) => !setting ? 'Enter or ◀ ▶ turn it on or off.' : setting.yesNo ? 'Enter turns it on or off; ◀ ▶ change its setting.' : 'Enter turns it on or off; ◀ ▶ change the speed.', yes: 'Yes', no: 'No', noManifest: 'no manifest',
@@ -342,6 +354,7 @@ const state = {
   controls: { keyboard: true, keys: {}, pad: {}, fastForwardKey: 43, fastForwardButton: 'disabled' },
   capture: null,         // the button waiting for a key or a controller button: { action, until }
   mods: MODS, modsOn: {}, modSettings: {},
+  packs: [],             // the HD texture packs installed: { name, on }
   version: 'dev',
   // A newer version on GitHub: { version, status: 'available' | 'downloading' | 'failed', fraction, error }.
   // Not looked for when RecompLauncher started the launcher (it updates the game itself).
@@ -473,7 +486,23 @@ function rows() {
       { label: st === 'preparing' ? w.cancel : w.exit, value: 'Esc', tone: 'key', hint: w.exitHint, activate: escape }];
   }
   if (state.tab === TAB.options) {
-    return [...OPTS.filter((o) => o.key !== 'language' && !o.controls).map((o) => optionRow(o, o.textures ? '' : ' ' + w.optionsNote)),
+    // The HD textures together at the end: the two options, installing a pack, each pack installed
+    // (Enter or the arrows turn it on and off) and the two folders.
+    const packRow = (p) => {
+      const toggle = () => {
+        p.on = !p.on;
+        send({ cmd: 'setPack', name: p.name, value: p.on });
+        // A pack turned on shows only with HD textures on.
+        if (p.on && !state.options.hdTextures) { state.options.hdTextures = 1; send({ cmd: 'setOption', key: 'hdTextures', value: true }); }
+      };
+      return { label: p.name, value: p.on ? w.on : w.off, tone: p.on ? 'on' : 'off', arrows: true, hint: w.packHint,
+        change: toggle, activate: toggle };
+    };
+    return [...OPTS.filter((o) => o.key !== 'language' && !o.controls && !o.textures).map((o) => optionRow(o, ' ' + w.optionsNote)),
+      { section: w.hdSection },
+      ...OPTS.filter((o) => o.textures).map((o) => optionRow(o, '')),
+      { label: w.installPack, value: 'Enter', tone: 'key', hint: w.installPackHint, activate: () => send({ cmd: 'installPack' }) },
+      ...state.packs.map(packRow),
       { label: w.openHdTextures, hint: w.openHdTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'hd' }) },
       { label: w.openSavedTextures, hint: w.openSavedTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'saved' }) }];
   }
@@ -827,7 +856,7 @@ function render() {
     if (tab === TAB.controls) html += deviceBar();
     html += '<div class="abs wheel" style="left:56px;top:' + top + 'px;width:1136px;height:' + visible() + 'px;overflow:hidden">' +
       '<div id="list" style="display:flex;flex-direction:column;gap:6px;padding:6px;box-sizing:content-box;width:1124px">' +
-      list.map((r, i) => (r.update ? updateRow(r, i, i === sel) : r.play ? playRow(r, i, i === sel) : tab === TAB.controls ? controlsRow(r, i, i === sel) : normalRow(r, i, i === sel))).join('') + '</div></div>';
+      list.map((r, i) => (r.update ? updateRow(r, i, i === sel) : r.play ? playRow(r, i, i === sel) : tab === TAB.controls || r.section ? controlsRow(r, i, i === sel) : normalRow(r, i, i === sel))).join('') + '</div></div>';
   }
   if (!list.length) {
     html += '<div class="abs" style="left:62px;top:122px;width:1124px;height:340px;box-sizing:border-box;border-radius:6px;border:3px dashed #c9a83a;display:grid;place-items:center;font-size:25px;letter-spacing:.06em;color:#8a6a2a">' + (tab === TAB.cheats ? w.noCheats : w.noMods) + '</div>';
@@ -1134,6 +1163,7 @@ function receive(message) {
     for (const key of ['status', 'hasDisc', 'discId', 'error', 'controllers', 'version', 'controls', 'recompLauncher', 'whatsNewFor']) if (key in message) state[key] = message[key];
     if (message.mods) state.modsOn = message.mods;
     if (message.modSettings) state.modSettings = message.modSettings;
+    if (message.packs) state.packs = message.packs;
 
     if (message.options) {
       for (const o of OPTS) {

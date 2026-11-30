@@ -12,6 +12,8 @@
 #pragma once
 
 #include <filesystem>
+#include <utility>
+#include <vector>
 #include <map>
 #include <string>
 
@@ -76,6 +78,18 @@ fs::path NewestLog();
 // comes) or of the game's saved textures ("saved": UserData/Cache/texture_dumps), made if it is
 // not there yet. Empty for another name, or if it could not be made.
 fs::path TextureFolder(const std::string& which);
+
+// HD texture packs: each one a folder in UserData/texture_replacements (on) or in
+// UserData/texture_packs_off (off: the game does not look there). Their names (UTF-8), sorted.
+std::vector<std::pair<std::string, bool>> TexturePacks();
+// Moves the pack `name` between the two folders. False for a name that is not a pack there.
+bool SetTexturePackOn(const std::string& name, bool on);
+// Where a pack chosen as `archive` (a .zip or .7z) goes: texture_replacements/<its name>, with
+// " (2)" and so on when that name is taken.
+fs::path NewTexturePackFolder(const fs::path& archive);
+// After unpacking into `folder`: false (and the folder gone) when it has no tex1_ files, so it was
+// not a texture pack; true, and HD textures on, when it is one.
+bool FinishTexturePack(const fs::path& folder);
 
 // ---------------------------------------------------------------------------------------------
 // The page's settings messages: setOption, setKey, setPad, setKeyboard, setMod, setModSetting,

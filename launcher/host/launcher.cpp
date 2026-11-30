@@ -9,6 +9,8 @@
 //   chooseDisc   ask for the disc image, remember it in UserData\disc.txt, and prepare
 //   openLog      open the newest UserData\Logs\...\console.log
 //   openFolder   open the folder of the HD textures (name "hd") or of the saved ones ("saved")
+//   installPack  ask for an HD texture pack (.zip or .7z) and unpack it into texture_replacements
+//   setPack      turn one HD texture pack on or off (launcher_core.cpp)
 //   setOption    write one setting to UserData\Config.toml
 //   setKey       bind a keyboard key to a button (UserData\keyboard_bindings.dat), to fast-forward or
 //                to the free camera ([mods] in Config.toml)
@@ -423,6 +425,56 @@ bool ChooseDisc() {
     return true;
 }
 
+// An HD texture pack: chosen in a file window (a .zip or .7z, as it was downloaded) and unpacked
+// with Windows' own tar.exe into texture_replacements, in the background. The page hears how it went
+// and gets the new list of packs.
+std::atomic<bool> g_installingPack{false};
+
+void InstallTexturePack() {
+    if (g_installingPack) return;
+    wchar_t file[MAX_PATH * 4] = L"";
+    OPENFILENAMEW dialog{sizeof(dialog)};
+    dialog.hwndOwner = g_window;
+    dialog.lpstrFilter = L"Texture pack (*.zip;*.7z)\0*.zip;*.7z\0All files\0*.*\0";
+    dialog.lpstrFile = file;
+    dialog.nMaxFile = static_cast<DWORD>(std::size(file));
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&dialog)) return;
+    const fs::path archive = file;
+    const fs::path folder = NewTexturePackFolder(archive);
+    std::error_code error;
+    fs::create_directories(folder, error);
+    g_installingPack = true;
+    PostToPage(ToastJson("packInstalling"));
+    std::thread([archive, folder] {
+        wchar_t system[MAX_PATH] = L"";
+        GetSystemDirectoryW(system, MAX_PATH);
+        std::wstring command = L"\"" + std::wstring(system) + L"\\tar.exe\" -xf \"" + archive.wstring() +
+                               L"\" -C \"" + folder.wstring() + L"\"";
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        DWORD exitCode = 1;
+        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                           &startup, &process)) {
+            WaitForSingleObject(process.hProcess, INFINITE);
+            GetExitCodeProcess(process.hProcess, &exitCode);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+        const char* result = "packInstalled";
+        if (exitCode != 0) {
+            std::error_code ignored;
+            fs::remove_all(folder, ignored);
+            result = "packFailed";
+        } else if (!FinishTexturePack(folder)) {
+            result = "packNotPack";
+        }
+        g_installingPack = false;
+        PostToPage(CurrentState());
+        PostToPage(ToastJson(result));
+    }).detach();
+}
+
 void OpenNewestLog() {
     const fs::path newest = NewestLog();
     if (newest.empty()) { PostToPage(ToastJson("noLog")); return; }
@@ -447,6 +499,8 @@ void OnPageMessage(const std::wstring& json) {
         CancelPreparation();
     } else if (cmd == "openLog") {
         OpenNewestLog();
+    } else if (cmd == "installPack") {
+        InstallTexturePack();
     } else if (cmd == "openFolder") {
         const fs::path folder = TextureFolder(field("name"));
         if (!folder.empty()) ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
