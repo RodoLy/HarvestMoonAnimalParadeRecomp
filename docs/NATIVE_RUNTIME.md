@@ -286,16 +286,20 @@ explícita en lugar de tramos:
   al centro antes de que el cuadro llegue a la tarjeta gráfica. Así un cuadro
   de diálogo no sale con huecos aunque el juego haga sus copias en otro orden.
 - `patches/wiicompiled/aurora-thread-load.patch` lleva la cuenta de cuánto
-  trabaja el hilo que le pasa los cuadros a la tarjeta gráfica y de cuánto lo
-  espera el hilo de GX. El runtime la junta con la del hilo del juego y la
-  anota en el registro cada 300 cuadros (`[perf] last 300 frames, ... ms each;
-  busy per frame: game thread ..., GX thread ..., render thread ...`). Si el
-  juego va lento, el hilo que está ocupado casi todo lo que dura un cuadro es
-  el que lo frena.
+  trabajan el hilo que le pasa los cuadros a la tarjeta gráfica y el
+  procesador de la FIFO de GX, y de cuánto espera el hilo de GX al primero. El
+  runtime la junta con la del hilo del juego y la anota en el registro cada
+  300 cuadros (`[perf] last 300 frames, ... ms each; busy per frame: game
+  thread ... (and ... waiting for the GX work), GX thread ..., FIFO thread ...,
+  render thread ...`). Si el juego va lento, el hilo que está ocupado casi todo
+  lo que dura un cuadro es el que lo frena.
 - `patches/wiicompiled/aurora-readback-wait.patch` añade `AuroraReadbackWait`:
   espera a que vuelva de la tarjeta gráfica una lectura de copias pedida en un
   cuadro que ya terminó. El runtime la usa para las copias que el juego lee con
   la CPU, como sus fotos (ver «Las fotos de la cámara»).
+- `patches/wiicompiled/aurora-fifo-batches.patch` le pasa la FIFO de GX a su
+  procesador en tandas de 32 dibujos, en lugar de despertarlo después de cada
+  uno (ver «Los tirones afuera»).
 - `patches/wiicompiled/foreign-game-translator.patch` hace que el traductor
   compile para `ForeignGame` (`MKW_TRANSLATED_GUEST_REGION 3`) todo juego que
   no sea *Mario Kart Wii*. Sin él, un ID desconocido como `RBIEE9` caía en PAL
@@ -352,6 +356,7 @@ git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/auro
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-wide-picture.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
+git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
 
 # Desde harvest-moon-ap-recomp: el mapa de funciones y la capa.
 python3 tools/export_wiicompiled_map.py          # pone al día wiicompiled/RBIEE9-MAP.txt
@@ -531,6 +536,40 @@ y la foto sale negra como antes.
 
 En la nube, con Vulkan, se pidió una foto poniendo 0 en 0x806B3FB0: sin el arreglo la imagen de la
 foto seguía en ceros en la memoria, y con él guarda la pantalla.
+
+### Los tirones afuera (2026-11-29)
+
+En una laptop con Snapdragon X el juego iba a 30 cuadros por segundo dentro de las casas y bajaba a
+unos 20 en la granja y en el pueblo, donde dibuja unas 2,200 cosas por cuadro en lugar de 250 a 500.
+Las líneas `[perf]` de su registro daban al hilo del juego unos 31 ms por cuadro y al de GX unos 25,
+en cuadros de 50 ms: que un cuadro durara casi lo que los dos juntos quería decir que no trabajaban a
+la vez. En la nube, en la granja, se contó qué detenía al hilo del juego:
+
+- Afuera el juego hace 23 copias de la imagen por cuadro con GXCopyTex (la escena y los pasos de su
+  brillo y su desenfoque). Cada copia esperaba en el hilo del juego a que el hilo de GX y el
+  procesador de la FIFO de Aurora terminaran todo lo dibujado antes, así que los hilos trabajaban por
+  turnos 23 veces por cuadro. Ahora la copia se le pasa al hilo de GX como un dibujo más
+  (`GX__CopyTex` en `runtime/src/hle/gx/gx_copy.cpp`). Aurora respeta el orden de la FIFO de GX, así
+  que la copia sigue viendo todo lo dibujado antes y nada de lo de después, como en la Wii. Las
+  esperas del hilo del juego por el de GX bajaron de 25 a 2 por cuadro. Las copias que la CPU lee (las
+  fotos) se capturan ahora en el hilo de GX, después de las copias; en la nube, con Vulkan, la imagen
+  de una foto sigue llegando a la memoria.
+- Aurora despertaba a su procesador de la FIFO después de cada dibujo y de cada lista de dibujo, más de
+  2,000 veces por cuadro. Un hilo despertado tan seguido se pasa buena parte del tiempo (y se lo hace
+  pasar al que le escribe) durmiéndose y despertando, sobre todo en Windows. Ahora se lo pasa en tandas
+  de 32 (`patches/wiicompiled/aurora-fifo-batches.patch`): en la granja pasó de 46 despertares por
+  cuadro a 10.
+- Las nativas que envuelven una función del juego (los mods, la pantalla de carga, las fotos) buscaban
+  esa función recorriendo la lista entera de funciones traducidas cada vez que corrían: unas 190 veces
+  por cuadro en la granja, una décima parte del hilo del juego. Ahora `GuestFunctions::BaseTranslation`
+  y `NextTranslation` la buscan en un índice que se arma al cerrar la lista
+  (`runtime/src/abi_bridge.cpp`).
+
+En la nube el cuadro lo frena el dibujo por software (llvmpipe), así que ahí no se ve cuánto sube la
+velocidad, pero en la misma escena el hilo del juego pasó de trabajar 33 a 51 ms por cuadro a 22 a 29.
+La línea `[perf]` dice ahora también cuánto trabaja el procesador de la FIFO y cuánto esperó el hilo
+del juego al trabajo de GX (`game thread ... (and ... waiting for the GX work), GX thread ..., FIFO
+thread ..., render thread ...`), para ver en el próximo registro cuál de los cuatro queda frenando.
 
 ### Qué sigue
 
@@ -825,16 +864,20 @@ instead of stretches:
   does not come out with holes even when the game makes its copies in another
   order.
 - `patches/wiicompiled/aurora-thread-load.patch` keeps count of how much the
-  thread that hands frames to the graphics card works, and of how long the GX
-  thread waits for it. The runtime adds the game thread's count and writes the
-  three to the log every 300 frames (`[perf] last 300 frames, ... ms each; busy
-  per frame: game thread ..., GX thread ..., render thread ...`). When the game
-  runs slow, the thread that is busy for almost all of a frame is the one
+  thread that hands frames to the graphics card and the GX FIFO's processor
+  work, and of how long the GX thread waits for the first. The runtime adds the
+  game thread's count and writes them to the log every 300 frames (`[perf] last
+  300 frames, ... ms each; busy per frame: game thread ... (and ... waiting for
+  the GX work), GX thread ..., FIFO thread ..., render thread ...`). When the
+  game runs slow, the thread that is busy for almost all of a frame is the one
   holding it back.
 - `patches/wiicompiled/aurora-readback-wait.patch` adds `AuroraReadbackWait`:
   it waits for a readback of copies asked for in a frame that has ended to come
   back from the graphics card. The runtime uses it for the copies the game reads
   with the CPU, its photos among them (see "The camera's photos").
+- `patches/wiicompiled/aurora-fifo-batches.patch` hands the GX FIFO to its
+  processor 32 draws at a time, instead of waking it after every one (see "The
+  slowdowns outdoors").
 - `patches/wiicompiled/foreign-game-translator.patch` makes the translator
   build every game that is not *Mario Kart Wii* for `ForeignGame`
   (`MKW_TRANSLATED_GUEST_REGION 3`). Without it, an unknown ID such as
@@ -892,6 +935,7 @@ git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aur
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-wide-picture.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
+git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
 
 # From harvest-moon-ap-recomp: the function map and the layer.
 python3 tools/export_wiicompiled_map.py          # brings wiicompiled/RBIEE9-MAP.txt up to date
@@ -1066,6 +1110,39 @@ before.
 
 In the cloud, with Vulkan, a photo was asked for by putting 0 at 0x806B3FB0: without the fix the
 photo's image stayed all zeros in memory, and with it it holds the screen.
+
+### The slowdowns outdoors (2026-11-29)
+
+On a laptop with a Snapdragon X the game ran at 30 frames a second inside the houses and fell to about
+20 on the farm and in the village, where it draws about 2,200 things a frame instead of 250 to 500.
+The `[perf]` lines of its log gave the game thread about 31 ms a frame and the GX thread about 25, in
+frames of 50 ms: a frame taking almost as long as both together meant they were not working at the
+same time. In the cloud, on the farm, what held the game thread back was counted:
+
+- Outdoors the game makes 23 copies of the picture a frame with GXCopyTex (the scene and the steps of
+  its glow and blur). Each copy waited on the game thread for the GX thread and Aurora's FIFO
+  processor to finish everything drawn before it, so the threads took turns 23 times a frame. The copy
+  is now handed to the GX thread like one more draw (`GX__CopyTex` in
+  `runtime/src/hle/gx/gx_copy.cpp`). Aurora keeps the order of the GX FIFO, so the copy still sees
+  everything drawn before it and nothing after, as on the Wii. The game thread's waits for the GX
+  thread went from 25 a frame to 2. The copies the CPU reads (the photos) are now captured on the GX
+  thread, after the copies; in the cloud, with Vulkan, a photo's image still reaches memory.
+- Aurora woke its FIFO processor after every draw and every display list, more than 2,000 times a
+  frame. A thread woken that often spends much of its time (and makes the one writing to it spend
+  some) going to sleep and waking up, above all on Windows. It is now handed 32 at a time
+  (`patches/wiicompiled/aurora-fifo-batches.patch`): on the farm it went from 46 wake-ups a frame to
+  10.
+- The natives that wrap one of the game's functions (the mods, the loading screen, the photos) looked
+  that function up by going through the whole list of translated functions every time they ran: about
+  190 times a frame on the farm, a tenth of the game thread. `GuestFunctions::BaseTranslation` and
+  `NextTranslation` now look it up in an index built when the list is closed
+  (`runtime/src/abi_bridge.cpp`).
+
+In the cloud the frame is held back by the software rendering (llvmpipe), so how much faster it gets
+does not show there, but in the same scene the game thread went from 33 to 51 ms of work a frame to 22
+to 29. The `[perf]` line now also tells how much the FIFO processor works and how long the game thread
+waited for the GX work (`game thread ... (and ... waiting for the GX work), GX thread ..., FIFO thread
+..., render thread ...`), so the next log shows which of the four is left holding it back.
 
 ### What comes next
 
