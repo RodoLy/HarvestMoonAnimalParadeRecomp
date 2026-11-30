@@ -41,12 +41,14 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-public class HdTexturesActivity extends Activity {
+public class HdTexturesActivity extends Activity implements View.OnClickListener {
     private static final int CHOOSE_ZIP = 1;
     private static final int CHOOSE_FOLDER = 2;
 
@@ -55,6 +57,7 @@ public class HdTexturesActivity extends Activity {
     private Button mToggle;
     private Button mChooseZip;
     private Button mChooseFolder;
+    private Button mPlay;
     private boolean mCopying;
 
     private static String say(String english, String spanish) {
@@ -92,20 +95,17 @@ public class HdTexturesActivity extends Activity {
                 + "lugar de las texturas del juego. Elige el .zip del pack tal como lo bajaste, o su carpeta si "
                 + "ya está descomprimido (un .7z hay que descomprimirlo antes). Se ve la próxima vez que abras "
                 + "el juego."), 15);
-        mToggle = button("", v -> setHdTextures(!hdTexturesOn()));
-        mChooseZip = button(say("Choose a pack's .zip", "Elegir el .zip de un pack"), v -> chooseZip());
-        mChooseFolder = button(say("Choose a pack's folder", "Elegir la carpeta de un pack"), v -> chooseFolder());
+        mToggle = button("");
+        mChooseZip = button(say("Choose a pack's .zip", "Elegir el .zip de un pack"));
+        mChooseFolder = button(say("Choose a pack's folder", "Elegir la carpeta de un pack"));
         mStatus = text("", 15);
         TextView packsTitle = text(say("Packs installed (tap to turn on or off)",
                                        "Packs instalados (toca para activar o desactivar)"), 17);
         mPacks = new LinearLayout(this);
         mPacks.setOrientation(LinearLayout.VERTICAL);
-        Button play = button(say("Play", "Jugar"), v -> {
-            startActivity(new Intent(this, SetupActivity.class));
-            finish();
-        });
+        mPlay = button(say("Play", "Jugar"));
 
-        for (View view : new View[] {title, help, mToggle, mChooseZip, mChooseFolder, mStatus, packsTitle, mPacks, play}) {
+        for (View view : new View[] {title, help, mToggle, mChooseZip, mChooseFolder, mStatus, packsTitle, mPacks, mPlay}) {
             layout.addView(view);
         }
         ScrollView scroll = new ScrollView(this);
@@ -127,12 +127,30 @@ public class HdTexturesActivity extends Activity {
         return view;
     }
 
-    private Button button(String label, View.OnClickListener onClick) {
+    // Every button comes here (onClick). A pack's button has the pack's name as its tag.
+    private Button button(String label) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setOnClickListener(onClick);
+        button.setOnClickListener(this);
         return button;
+    }
+
+    @Override
+    public void onClick(View view) {
+        if (view == mToggle) {
+            setHdTextures(!hdTexturesOn());
+        } else if (view == mChooseZip) {
+            chooseZip();
+        } else if (view == mChooseFolder) {
+            chooseFolder();
+        } else if (view == mPlay) {
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+        } else if (view.getTag() instanceof String) {
+            String name = (String) view.getTag();
+            setPackOn(name, !new File(packsOn(), name).isDirectory());
+        }
     }
 
     /** The switch, the packs, and the buttons as they are now. */
@@ -147,10 +165,9 @@ public class HdTexturesActivity extends Activity {
             mPacks.addView(text(say("None yet.", "Todavía ninguno."), 15));
         }
         for (String[] pack : packs) {
-            final String name = pack[0];
-            final boolean packOn = "on".equals(pack[1]);
-            Button row = button(name + ": " + (packOn ? say("On", "Activado") : say("Off", "Desactivado")),
-                                v -> setPackOn(name, !packOn));
+            boolean packOn = "on".equals(pack[1]);
+            Button row = button(pack[0] + ": " + (packOn ? say("On", "Activado") : say("Off", "Desactivado")));
+            row.setTag(pack[0]);
             row.setEnabled(!mCopying);
             mPacks.addView(row);
         }
@@ -231,14 +248,21 @@ public class HdTexturesActivity extends Activity {
             return packs;
         }
         for (String state : new String[] {"on", "off"}) {
-            File[] folders = ("on".equals(state) ? packsOn() : packsOff()).listFiles(File::isDirectory);
+            File[] folders = ("on".equals(state) ? packsOn() : packsOff()).listFiles();
             if (folders != null) {
                 for (File folder : folders) {
-                    packs.add(new String[] {folder.getName(), state});
+                    if (folder.isDirectory()) {
+                        packs.add(new String[] {folder.getName(), state});
+                    }
                 }
             }
         }
-        packs.sort((a, b) -> a[0].compareToIgnoreCase(b[0]));
+        Collections.sort(packs, new Comparator<String[]>() {
+            @Override
+            public int compare(String[] a, String[] b) {
+                return a[0].compareToIgnoreCase(b[0]);
+            }
+        });
         return packs;
     }
 
@@ -281,43 +305,61 @@ public class HdTexturesActivity extends Activity {
         mCopying = true;
         mStatus.setText(say("Copying the pack…", "Copiando el pack…"));
         refresh();
-        new Thread(() -> {
-            String message;
-            try {
-                int[] files = {0};
-                long[] lastSaid = {0};
-                Runnable said = () -> {
-                    long now = System.currentTimeMillis();
-                    if (now - lastSaid[0] > 1000) {
-                        lastSaid[0] = now;
-                        final int count = files[0];
-                        runOnUiThread(() -> mStatus.setText(say("Copying the pack… ", "Copiando el pack… ") + count
-                                + say(" files", " archivos")));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String message;
+                boolean installed = false;
+                try {
+                    int[] files = {0};
+                    File pack = zip ? copyZip(chosen, files) : copyFolder(chosen, files);
+                    if (!hasTextures(pack)) {
+                        delete(pack);
+                        message = say("That has no Dolphin textures (tex1_…) in it: it was not installed.",
+                                      "Eso no trae texturas para Dolphin (tex1_…): no se instaló.");
+                    } else {
+                        installed = true;
+                        message = say("Pack installed: ", "Pack instalado: ") + pack.getName() + " (" + files[0]
+                                + say(" files). It shows when the game starts.", " archivos). Se verá al abrir el juego.");
                     }
-                };
-                File pack = zip ? copyZip(chosen, files, said) : copyFolder(chosen, files, said);
-                if (!hasTextures(pack)) {
-                    delete(pack);
-                    message = say("That has no Dolphin textures (tex1_…) in it: it was not installed.",
-                                  "Eso no trae texturas para Dolphin (tex1_…): no se instaló.");
-                } else {
-                    message = say("Pack installed: ", "Pack instalado: ") + pack.getName() + " (" + files[0]
-                            + say(" files). It shows when the game starts.", " archivos). Se verá al abrir el juego.");
-                    runOnUiThread(() -> setHdTextures(true));
+                } catch (IOException | RuntimeException e) {
+                    message = say("The pack could not be copied: ", "No se pudo copiar el pack: ") + e.getMessage();
                 }
-            } catch (IOException | RuntimeException e) {
-                message = say("The pack could not be copied: ", "No se pudo copiar el pack: ") + e.getMessage();
+                final String done = message;
+                final boolean turnOn = installed;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        mCopying = false;
+                        if (turnOn) {
+                            setHdTextures(true);  // a pack installed shows only with HD textures on
+                        }
+                        mStatus.setText(done);
+                        refresh();
+                    }
+                });
             }
-            final String done = message;
-            runOnUiThread(() -> {
-                mCopying = false;
-                mStatus.setText(done);
-                refresh();
-            });
         }, "copy-textures").start();
     }
 
-    private File copyZip(Uri zip, int[] files, Runnable said) throws IOException {
+    private long mLastSaid;
+
+    /** How the copy goes, on the screen at most once a second (called from the copy's thread). */
+    private void copied(final int files) {
+        long now = System.currentTimeMillis();
+        if (now - mLastSaid < 1000) {
+            return;
+        }
+        mLastSaid = now;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                mStatus.setText(say("Copying the pack… ", "Copiando el pack… ") + files + say(" files", " archivos"));
+            }
+        });
+    }
+
+    private File copyZip(Uri zip, int[] files) throws IOException {
         ContentResolver resolver = getContentResolver();
         String name = displayName(resolver, zip, "pack.zip");
         if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
@@ -341,7 +383,7 @@ public class HdTexturesActivity extends Activity {
                     copy(entries, out);
                 }
                 files[0]++;
-                said.run();
+                copied(files[0]);
             }
         } catch (IOException | RuntimeException e) {
             delete(pack);  // no half pack
@@ -350,12 +392,12 @@ public class HdTexturesActivity extends Activity {
         return pack;
     }
 
-    private File copyFolder(Uri tree, int[] files, Runnable said) throws IOException {
+    private File copyFolder(Uri tree, int[] files) throws IOException {
         ContentResolver resolver = getContentResolver();
         String root = DocumentsContract.getTreeDocumentId(tree);
         File pack = newPackFolder(displayName(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, root), "pack"));
         try {
-            copyChildren(resolver, tree, root, pack, files, said);
+            copyChildren(resolver, tree, root, pack, files);
         } catch (IOException | RuntimeException e) {
             delete(pack);
             throw e;
@@ -363,7 +405,7 @@ public class HdTexturesActivity extends Activity {
         return pack;
     }
 
-    private void copyChildren(ContentResolver resolver, Uri tree, String parent, File into, int[] files, Runnable said)
+    private void copyChildren(ContentResolver resolver, Uri tree, String parent, File into, int[] files)
             throws IOException {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
         String[] columns = {
@@ -381,7 +423,7 @@ public class HdTexturesActivity extends Activity {
                 File target = new File(into, name);
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
                     target.mkdirs();
-                    copyChildren(resolver, tree, id, target, files, said);
+                    copyChildren(resolver, tree, id, target, files);
                     continue;
                 }
                 try (InputStream in = resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id));
@@ -392,7 +434,7 @@ public class HdTexturesActivity extends Activity {
                     copy(in, out);
                 }
                 files[0]++;
-                said.run();
+                copied(files[0]);
             }
         }
     }
