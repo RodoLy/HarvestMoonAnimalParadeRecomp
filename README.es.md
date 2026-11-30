@@ -36,7 +36,7 @@ menú **F10** dentro del juego.
 | **Imagen ancha** | *F10 > Graphics > Picture > Wide* llena una ventana panorámica: las cámaras 3D ven más a los lados, y los menús y textos conservan su forma en el centro. |
 | **Interpolación de cuadros** | El juego corre a 30 FPS; *F10 > Graphics > Frame interpolation* muestra 60, 120 o 180 FPS metiendo cuadros intermedios. La velocidad del juego no cambia. |
 | **Hasta 4K** | La *Resolución* en el launcher (o en *F10 > Graphics*) dibuja el juego a 720p, 960p, 1440p, 4K o al tamaño de la ventana en lugar de los 480p de la Wii. 4K le pide mucho a la tarjeta gráfica. |
-| **Texturas HD** | Los packs de texturas hechos para Dolphin (archivos `tex1_…`, `.png` o `.dds`) toman el lugar de las texturas del juego. En Opciones del launcher, **Instalar un pack de texturas…** toma el `.zip` o `.7z` del pack tal como lo bajaste, lo descomprime en `UserData/texture_replacements` y enciende las Texturas HD; cada pack instalado aparece ahí y se puede activar o desactivar. (Copiar un pack a mano a esa carpeta, con **Abrir la carpeta de las texturas HD**, también funciona.) Para hacer un pack, **Guardar las texturas del juego** guarda cada textura que dibuja el juego con el nombre que lleva su reemplazo, en `UserData/Cache/texture_dumps` (ocupa mucho espacio). Las dos se aplican al abrir el juego, y también están en RecompLauncher. |
+| **Texturas HD** | Los packs de texturas hechos para Dolphin toman el lugar de las texturas del juego: en Opciones del launcher, **Instalar un pack de texturas…** y eliges el `.zip` o `.7z` del pack. También se puede hacer a mano, y puedes guardar las texturas del juego para hacer un pack. En Android todavía no. [Ver abajo](#texturas-hd). |
 | **Carga rápida** | Siempre activa: el cambio de zona (el fundido a negro, la carga y el letrero del lugar) va hasta ocho veces más rápido, lo que permita la PC, igual que las demás pantallas negras. Mientras la pantalla está en negro no se dibuja el mundo 3D de detrás, así que hasta una PC lenta pasa rápido. Mantener **Tab** (o la tecla o el botón del control que elijas) acelera todo (apagado de inicio; se activa en el launcher o en F10). |
 | **Cámara libre** | Un mod, apagado de inicio (launcher > Mods): al aire libre el stick derecho gira la cámara alrededor del personaje por completo y la inclina, R3 la regresa. [Ver abajo](#cámara-libre). |
 | **Amor para todos** | Un mod: cualquiera de los veinte candidatos, con la Diosa y el Rey de la Cosecha, se puede enamorar y casar sin importar el sexo del jugador. [Ver abajo](#amor-para-todos). |
@@ -121,6 +121,41 @@ juego después de cambiarlo.
 
 Problema conocido: en cualquier idioma que no sea inglés, la pantalla de título muestra el logo
 japonés. El disco de EE. UU. solo trae el logo japonés y el inglés; el europeo no viene.
+
+## Texturas HD
+
+Los packs de texturas hechos para Dolphin para este juego (archivos `tex1_…`, `.png` o `.dds`)
+toman el lugar de las texturas del juego. Se ven la próxima vez que abras el juego. En Android
+todavía no.
+
+**Con el launcher (lo fácil).** Opciones > Texturas HD > **Instalar un pack de texturas…**, y eliges
+el `.zip` o `.7z` del pack tal como lo bajaste. El launcher lo descomprime en
+`UserData/texture_replacements/<nombre del pack>` y enciende las **Texturas HD**. Cada pack
+instalado aparece debajo: Enter o ◀ ▶ lo activan o desactivan (desactivado, espera en
+`UserData/texture_packs_off`).
+
+**A mano.**
+
+1. Descomprime el pack que bajaste (en Windows, clic derecho > Extraer todo; un `.7z` necesita
+   7-Zip).
+2. Abre la carpeta `UserData/texture_replacements` de la carpeta del juego (la abre **Abrir la
+   carpeta de las texturas HD** del launcher; si no está, créala).
+3. Copia ahí la carpeta del pack tal como viene: no importa qué carpetas traiga dentro, el juego
+   busca en todas los archivos `tex1_…`.
+4. Enciende las **Texturas HD** (launcher > Opciones, o en RecompLauncher), o escribe
+   `texture_replacements = true` debajo de `[video]` en `UserData/Config.toml`.
+
+Para quitar un pack, mueve o borra su carpeta.
+
+**Con RecompLauncher.** Tiene el ajuste **HD textures** y un botón **Open the HD textures folder**:
+copia ahí el pack a mano como arriba. (El launcher del juego, `Launcher.exe` en la carpeta del
+juego, también lo puede instalar desde el `.zip`; los dos usan el mismo `UserData`.)
+
+**Hacer un pack.** **Guardar las texturas del juego** (launcher > Opciones, o RecompLauncher) guarda
+cada textura que dibuja el juego en `UserData/Cache/texture_dumps`, en `.dds`, ya con el nombre que
+tiene que llevar su reemplazo. Edita las que quieras, conserva el nombre (`.png` o `.dds`) y ponlas
+en una carpeta de `texture_replacements`. Guardar ocupa mucho espacio (cerca de 1 GB por minuto de
+juego) y hace el juego un poco más lento, así que apágalo cuando tengas lo que necesitas.
 
 ## Jugar en Windows
 

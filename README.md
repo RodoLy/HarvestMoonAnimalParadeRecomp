@@ -36,7 +36,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Wide picture** | *F10 > Graphics > Picture > Wide* fills a widescreen window: the 3D cameras see more at the sides, and the menus and text keep their shape in the middle. |
 | **Frame interpolation** | The game runs at 30 FPS; *F10 > Graphics > Frame interpolation* shows 60, 120 or 180 FPS by inserting frames in between. The game's own speed does not change. |
 | **Up to 4K** | *Resolution* in the launcher (or *F10 > Graphics*) draws the game at 720p, 960p, 1440p, 4K or the window's own size instead of the Wii's 480p. 4K asks a lot of the graphics card. |
-| **HD textures** | Texture packs made for Dolphin (`tex1_…` files, `.png` or `.dds`) take the place of the game's own textures. In the launcher's Options, **Install a texture pack…** takes the pack's `.zip` or `.7z` as you downloaded it, unpacks it into `UserData/texture_replacements` and turns HD textures on; each pack installed is listed there and can be turned on and off. (Copying a pack into that folder by hand, with **Open the HD textures folder**, works too.) To make a pack, **Save the game's textures** saves each texture the game draws under the name its replacement takes, in `UserData/Cache/texture_dumps` (it takes a lot of space). Both apply when the game starts, and are in RecompLauncher too. |
+| **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. It can also be done by hand, and you can save the game's textures to make a pack. Not on Android yet. [See below](#hd-textures). |
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
@@ -120,6 +120,39 @@ changing it.
 
 Known issue: in any language other than English the title screen shows the Japanese logo. The
 US disc only has the Japanese and the English logos; the European logo is not on it.
+
+## HD textures
+
+Texture packs made for Dolphin for this game (files named `tex1_…`, `.png` or `.dds`) take the
+place of the game's own textures. They show the next time the game starts. Not on Android yet.
+
+**With the launcher (the easy way).** Options > HD textures > **Install a texture pack…**, and
+choose the pack's `.zip` or `.7z` as you downloaded it. The launcher unpacks it into
+`UserData/texture_replacements/<the pack's name>` and turns **HD textures** on. Each pack
+installed shows up under it: Enter or ◀ ▶ turn it on and off (off, it waits in
+`UserData/texture_packs_off`).
+
+**By hand.**
+
+1. Unpack the pack you downloaded (on Windows, right-click > Extract All; a `.7z` needs 7-Zip).
+2. Open the folder `UserData/texture_replacements` in the game's folder (the launcher's **Open the
+   HD textures folder** opens it; make it if it is not there).
+3. Copy the pack's folder into it, as it comes: the folders inside it do not matter, the game
+   looks through all of them for the `tex1_…` files.
+4. Turn on **HD textures** (launcher > Options, or in RecompLauncher), or write
+   `texture_replacements = true` under `[video]` in `UserData/Config.toml`.
+
+To take a pack out, move or delete its folder.
+
+**With RecompLauncher.** It has the **HD textures** setting and an **Open the HD textures folder**
+button: copy the pack there by hand as above. (The game's launcher, `Launcher.exe` in the game's
+folder, can install it from the `.zip` instead; both use the same `UserData`.)
+
+**Making a pack.** **Save the game's textures** (launcher > Options, or RecompLauncher) saves each
+texture the game draws in `UserData/Cache/texture_dumps`, as `.dds`, already named the way its
+replacement has to be named. Edit the ones you want, keep the name (`.png` or `.dds`), and put
+them in a folder of `texture_replacements`. Saving takes a lot of space (about 1 GB in a minute of
+play) and makes the game a little slower, so turn it off when you have what you need.
 
 ## Play on Windows
 
