@@ -9,6 +9,7 @@
 //   play         prepare (quick when nothing changed), then start Game/AnimalParade
 //   chooseDisc   ask for the disc image (zenity or kdialog on Linux, the Finder on macOS)
 //   openLog      open the newest UserData/Logs/.../console.log
+//   openFolder   open the folder of the HD textures (name "hd") or of the saved ones ("saved")
 //   update       download a newer version with update.sh, then stop so that it can be put in place
 //                (the script starts the launcher again, in a new tab)
 //   exit         stop; the program also stops a minute after the page was closed
@@ -391,6 +392,10 @@ void OnPageMessage(const std::string& json) {
         const fs::path log = NewestLog();
         if (log.empty()) PostToPage(ToastJson("noLog"));
         else OpenWithSystem(log.string());
+    } else if (cmd == "openFolder") {
+        const auto name = message.find("name");
+        const fs::path folder = name == message.end() ? fs::path() : TextureFolder(name->second);
+        if (!folder.empty()) OpenWithSystem(folder.string());
     } else if (cmd == "update") {
         const auto version = message.find("version");
         if (!g_prep.running && version != message.end()) StartUpdate(version->second);

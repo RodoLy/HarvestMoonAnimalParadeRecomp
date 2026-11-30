@@ -72,6 +72,10 @@ std::string ToastJson(const char* key);
 
 // The newest UserData/Logs/.../console.log, or an empty path.
 fs::path NewestLog();
+// The folder of the HD textures ("hd": UserData/texture_replacements, where a pack goes as it
+// comes) or of the game's saved textures ("saved": UserData/Cache/texture_dumps), made if it is
+// not there yet. Empty for another name, or if it could not be made.
+fs::path TextureFolder(const std::string& which);
 
 // ---------------------------------------------------------------------------------------------
 // The page's settings messages: setOption, setKey, setPad, setKeyboard, setMod, setModSetting,

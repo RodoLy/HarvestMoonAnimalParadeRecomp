@@ -8,6 +8,7 @@
 //   cancel       stop the preparation
 //   chooseDisc   ask for the disc image, remember it in UserData\disc.txt, and prepare
 //   openLog      open the newest UserData\Logs\...\console.log
+//   openFolder   open the folder of the HD textures (name "hd") or of the saved ones ("saved")
 //   setOption    write one setting to UserData\Config.toml
 //   setKey       bind a keyboard key to a button (UserData\keyboard_bindings.dat), to fast-forward or
 //                to the free camera ([mods] in Config.toml)
@@ -446,6 +447,9 @@ void OnPageMessage(const std::wstring& json) {
         CancelPreparation();
     } else if (cmd == "openLog") {
         OpenNewestLog();
+    } else if (cmd == "openFolder") {
+        const fs::path folder = TextureFolder(field("name"));
+        if (!folder.empty()) ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (HandleSettingsMessage(message, sendState)) {
         if (sendState) PostToPage(CurrentState());
     } else if (cmd == "update") {

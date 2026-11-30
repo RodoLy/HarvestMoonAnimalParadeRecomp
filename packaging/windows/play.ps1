@@ -346,6 +346,12 @@ if (Test-Path -LiteralPath $config -PathType Leaf) {
 }
 # UTF-8 without the byte order mark that Windows PowerShell's Set-Content would put first.
 [IO.File]::WriteAllText($config, $text, (New-Object Text.UTF8Encoding $false))
+# The folders of the HD textures: the pack goes in texture_replacements, and the game saves its own
+# textures in Cache\texture_dumps (video/texture_replacements and texture_dumps in Config.toml).
+# Made now so that the launcher and RecompLauncher can open them before the game ever ran.
+foreach ($folder in @('texture_replacements', 'Cache\texture_dumps')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $userData $folder) | Out-Null
+}
 
 Write-Host ''
 Write-Host "Done / Listo: $(Join-Path $game 'AnimalParade.exe')" -ForegroundColor Green

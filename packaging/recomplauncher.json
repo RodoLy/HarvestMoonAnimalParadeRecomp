@@ -179,6 +179,54 @@
       }
     },
     {
+      "id": "hd_textures",
+      "label": "HD textures",
+      "help": "Uses a texture pack made for Dolphin (tex1_... files, .png or .dds). Put the pack as it comes, folders and all, in the HD textures folder (Open the HD textures folder). It applies when the game starts.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/texture_replacements": "false",
+            "video/texture_dumps": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/texture_replacements": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "video/texture_replacements": "false"
+      }
+    },
+    {
+      "id": "save_textures",
+      "label": "Save the game's textures",
+      "help": "To make a pack: the game saves each texture it draws (.dds), under the name its replacement takes (Open the saved textures). Edit the ones you want, save them as .png or .dds with the same name and put them in the HD textures folder. It takes a lot of space (about 1 GB in a minute). It also turns on HD textures, and makes the game a little slower.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/texture_dumps": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/texture_replacements": "true",
+            "video/texture_dumps": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "video/texture_dumps": "false"
+      }
+    },
+    {
       "id": "controller_buttons",
       "label": "Controller buttons",
       "help": "Your controller's buttons for the Wii Remote and the Nunchuk; the Nunchuk stick is the left stick. Press a box, then a button on your controller. Keys are set in the game's F10 menu.",
@@ -684,6 +732,16 @@
       {
         "path": "{install}/UserData/NAND/title/00010000/52424945/data"
       }
+    ],
+    "hd_textures": [
+      {
+        "path": "{install}/UserData/texture_replacements"
+      }
+    ],
+    "saved_textures": [
+      {
+        "path": "{install}/UserData/Cache/texture_dumps"
+      }
     ]
   },
   "actions": [
@@ -692,6 +750,18 @@
       "label": "Open the logs",
       "help": "The game's logs, to send with a report.",
       "open": "logs"
+    },
+    {
+      "id": "open_hd_textures",
+      "label": "Open the HD textures folder",
+      "help": "Put a Dolphin texture pack here as it comes (it can have folders inside), then turn on HD textures.",
+      "open": "hd_textures"
+    },
+    {
+      "id": "open_saved_textures",
+      "label": "Open the saved textures",
+      "help": "The textures the game saved with Save the game's textures.",
+      "open": "saved_textures"
     }
   ]
 }

@@ -389,6 +389,10 @@ if [[ -f "$config" ]]; then
 else
     printf '[paths]\ndvd_root = "%s"\n' "$escaped" > "$config"
 fi
+# The folders of the HD textures: the pack goes in texture_replacements, and the game saves its own
+# textures in Cache/texture_dumps (video/texture_replacements and texture_dumps in Config.toml).
+# Made now so that the launcher and RecompLauncher can open them before the game ever ran.
+mkdir -p "$user_data/texture_replacements" "$user_data/Cache/texture_dumps"
 
 echo
 echo "Done / Listo: $game/AnimalParade"

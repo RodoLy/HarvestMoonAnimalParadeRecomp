@@ -3,7 +3,7 @@
 // (see "Without the program" at the end), which is how the design can be looked at and tried.
 //
 // Messages to the program:   { cmd: 'hello' | 'prepare' | 'play' | 'cancel' | 'chooseDisc' |
-//                               'openLog' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
+//                               'openLog' | 'openFolder' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
 //                               'setKey' | 'setPad' | 'setKeyboard' | 'resetControls' | 'setMod' |
 //                               'update', ... }
 // Messages from the program: { type: 'state', ... }      everything the page shows about the game
@@ -42,6 +42,8 @@ const T = {
     prepared: 'El juego está listo.', opening: 'Abriendo el juego…', gameStarted: 'El juego está abierto. Ya puedes cerrar esta pestaña.', noDiscWindow: 'No hay una ventana para elegir archivos (zenity o kdialog). Corre ./play.sh --disc <imagen> una vez.',
     hintMove: 'Elegir', hintChange: 'Cambiar', f10: 'Menú en el juego',
     optionsNote: 'Dentro del juego, F10 abre estas mismas opciones y más (controles, sonido).',
+    openHdTextures: 'Abrir la carpeta de las texturas HD', openHdTexturesHint: 'UserData\\texture_replacements: pon aquí el pack de texturas tal como viene (puede tener carpetas dentro) y enciende Texturas HD.',
+    openSavedTextures: 'Abrir las texturas guardadas', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: las texturas que el juego guardó con Guardar las texturas del juego.',
     noMods: 'No hay mods.', modNext: 'Se aplica la próxima vez que abras el juego.', modNoSettings: 'Este mod no tiene ajustes.', cheatNoSettings: 'Este truco no tiene ajustes.', noCheats: 'No hay trucos.', modKeys: (setting) => !setting ? 'Enter o ◀ ▶ lo activan o desactivan.' : setting.yesNo ? 'Enter lo activa o desactiva; ◀ ▶ cambian su ajuste.' : 'Enter lo activa o desactiva; ◀ ▶ cambian la velocidad.', yes: 'Sí', no: 'No', noManifest: 'sin manifiesto',
     noDescription: 'Este mod no trae descripción.', noManifestHint: 'Un mod sin mod.json: se carga, pero no dice qué hace.',
     keyboard: 'Teclado', keyboardHint: 'Con Sí, el teclado maneja el Wii Remote y el Nunchuk con las teclas de abajo, y el mouse es el puntero. Con No, se juega solo con un control o un Wii Remote real.',
@@ -99,6 +101,8 @@ const T = {
     prepared: 'The game is ready.', opening: 'Opening the game…', gameStarted: 'The game is open. You can close this tab now.', noDiscWindow: 'There is no window to choose files with (zenity or kdialog). Run ./play.sh --disc <image> once.',
     hintMove: 'Select', hintChange: 'Change', f10: 'Menu in the game',
     optionsNote: 'Inside the game, F10 opens these same options and more (controls, sound).',
+    openHdTextures: 'Open the HD textures folder', openHdTexturesHint: 'UserData\\texture_replacements: put the texture pack here as it comes (it can have folders inside) and turn on HD textures.',
+    openSavedTextures: 'Open the saved textures', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: the textures the game saved with Save the game\'s textures.',
     noMods: 'There are no mods.', modNext: 'It applies the next time the game starts.', modNoSettings: 'This mod has no settings.', cheatNoSettings: 'This cheat has no settings.', noCheats: 'There are no cheats.', modKeys: (setting) => !setting ? 'Enter or ◀ ▶ turn it on or off.' : setting.yesNo ? 'Enter turns it on or off; ◀ ▶ change its setting.' : 'Enter turns it on or off; ◀ ▶ change the speed.', yes: 'Yes', no: 'No', noManifest: 'no manifest',
     noDescription: 'This mod has no description.', noManifestHint: 'A mod without mod.json: it loads, but does not say what it does.',
     keyboard: 'Keyboard', keyboardHint: 'With Yes, the keyboard plays the Wii Remote and Nunchuk with the keys below, and the mouse is the pointer. With No, the game is played only with a controller or a real Wii Remote.',
@@ -160,6 +164,15 @@ const OPTS = [
       en: 'Holding its key (Tab to begin with) or its button fast-forwards everything; change them in Controls. Fast loading is always on.' } },
   { key: 'showFps', es: 'Mostrar FPS', en: 'Show FPS', flag: true, settings: [false, true],
     hint: { es: 'Muestra los cuadros por segundo en una esquina.', en: 'Shows the frames per second in a corner.' } },
+  // HD textures ([video] texture_replacements and texture_dumps in Config.toml). Not in F10: the
+  // game reads them when it starts. Saving only works while HD textures are on, so turning saving
+  // on turns them on too, and turning them off turns saving off (optionRow).
+  { key: 'hdTextures', textures: true, es: 'Texturas HD', en: 'HD textures', flag: true, settings: [false, true],
+    hint: { es: 'Usa un pack de texturas hecho para Dolphin (archivos tex1_…, .png o .dds). Pon el pack tal como viene, con sus carpetas, en la carpeta de las texturas HD (abajo). Se aplica al abrir el juego.',
+      en: 'Uses a texture pack made for Dolphin (tex1_… files, .png or .dds). Put the pack as it comes, folders and all, in the HD textures folder (below). It applies when the game starts.' } },
+  { key: 'saveTextures', textures: true, es: 'Guardar las texturas del juego', en: 'Save the game\'s textures', flag: true, settings: [false, true],
+    hint: { es: 'Para hacer un pack: el juego guarda cada textura que dibuja (.dds), con el nombre que lleva su reemplazo. Edita las que quieras, guárdalas como .png o .dds con el mismo nombre y ponlas en la carpeta de las texturas HD. Ocupa mucho espacio (cerca de 1 GB en un minuto). Enciende también Texturas HD y hace el juego un poco más lento.',
+      en: 'To make a pack: the game saves each texture it draws (.dds), under the name its replacement takes. Edit the ones you want, save them as .png or .dds with the same name and put them in the HD textures folder. It takes a lot of space (about 1 GB in a minute). It also turns on HD textures, and makes the game a little slower.' } },
   { key: 'checkUpdates', es: 'Buscar versiones nuevas', en: 'Look for new versions', flag: true, yesNo: true, settings: [false, true],
     hint: { es: 'Al abrir el launcher, pregunta a GitHub si salió una versión nueva y la ofrece en Juego. Solo lee la lista pública de versiones.',
       en: 'When the launcher opens, it asks GitHub whether a new version is out and offers it in Game. It only reads the public list of versions.' } },
@@ -322,7 +335,7 @@ const state = {
   status: 'notPrepared', // 'ready' | 'notPrepared' | 'preparing' | 'failed'
   hasDisc: false, discId: 'RBIEE9', error: '',
   stage: 0, fraction: 0, // the preparation: which step (0 extract, 1 translate, 2 compile) and how far, 0..1
-  options: { picture: 0, interpolation: 0, resolution: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
+  options: { picture: 0, interpolation: 0, resolution: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
   controllers: 0,        // how many controllers the system sees (the program counts them)
   pads: [],              // the names of the controllers the page itself sees (the Gamepad API)
   input: 'keys',         // what was used last to move around the page: 'keys' or 'pad'
@@ -412,6 +425,12 @@ function optionRow(o, note) {
     const next = (v + step + n) % n;
     state.options[o.key] = next;
     send({ cmd: 'setOption', key: o.key, value: o.settings[next] });
+    // The game only saves its textures while HD textures are on.
+    const other = o.key === 'saveTextures' && next ? 'hdTextures' : o.key === 'hdTextures' && !next ? 'saveTextures' : null;
+    if (other && state.options[other] !== next) {
+      state.options[other] = next;
+      send({ cmd: 'setOption', key: other, value: !!next });
+    }
   };
   const value = o.flag ? (v ? (o.yesNo ? w.yes : w.on) : (o.yesNo ? w.no : w.off)) : o.values[state.lang][v];
   return { label: o[state.lang], hint: o.hint[state.lang] + note, arrows: true, value,
@@ -454,7 +473,9 @@ function rows() {
       { label: st === 'preparing' ? w.cancel : w.exit, value: 'Esc', tone: 'key', hint: w.exitHint, activate: escape }];
   }
   if (state.tab === TAB.options) {
-    return OPTS.filter((o) => o.key !== 'language' && !o.controls).map((o) => optionRow(o, ' ' + w.optionsNote));
+    return [...OPTS.filter((o) => o.key !== 'language' && !o.controls).map((o) => optionRow(o, o.textures ? '' : ' ' + w.optionsNote)),
+      { label: w.openHdTextures, hint: w.openHdTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'hd' }) },
+      { label: w.openSavedTextures, hint: w.openSavedTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'saved' }) }];
   }
   if (state.tab === TAB.controls) {
     // In sections: General, then the Wii Remote's and the Nunchuk's buttons (each with its key and

@@ -238,6 +238,12 @@ const Option kOptions[] = {
     {"language", "console", "language", Option::Text, "english"},
     {"fastForward", "speed", "hold_to_fast_forward", Option::Bool, "false", "hold_tab_to_fast_forward"},
     {"showFps", "video", "show_fps", Option::Bool, "false"},
+    // HD textures: a Dolphin texture pack in UserData/texture_replacements takes the place of the
+    // game's own textures; and the game's textures saved in UserData/Cache/texture_dumps, under the
+    // names their replacements take (the game only saves while HD textures are on). Aurora reads
+    // both when the game starts.
+    {"hdTextures", "video", "texture_replacements", Option::Bool, "false"},
+    {"saveTextures", "video", "texture_dumps", Option::Bool, "false"},
     // Real Wii Remotes, as the game's F10 menu keeps them (runtime_config.h).
     {"wiiRemotes", "controller", "wii_remotes", Option::Bool, "false"},
     {"wiiAutoPair", "controller", "wii_auto_pair", Option::Bool, "true"},
@@ -690,6 +696,16 @@ std::string UpdateJson(double fraction, const std::string& error) {
 }
 
 std::string ToastJson(const char* key) { return std::string("{\"type\":\"toast\",\"key\":\"") + key + "\"}"; }
+
+fs::path TextureFolder(const std::string& which) {
+    fs::path folder;
+    if (which == "hd") folder = UserData() / "texture_replacements";
+    else if (which == "saved") folder = UserData() / "Cache" / "texture_dumps";
+    else return {};
+    std::error_code error;
+    fs::create_directories(folder, error);
+    return error ? fs::path() : folder;
+}
 
 fs::path NewestLog() {
     fs::path newest;

@@ -33,6 +33,12 @@ What it says:
   1440p or 4K), Frame interpolation and Fullscreen, the same lines of `[video]` in
   `UserData\Config.toml` as the launcher's Options tab. They start as the original game: 4:3 at
   480p, which looks blurry on a big screen until Resolution goes up.
+- **HD textures:** HD textures (`texture_replacements`) and Save the game's textures
+  (`texture_dumps`), both in `[video]` and off at first. Saving turns HD textures on too, since the
+  game only saves while they are on, and turning HD textures off turns saving off. Two buttons open
+  their folders, `UserData\texture_replacements` (where a Dolphin pack goes as it comes) and
+  `UserData\Cache\texture_dumps`; the preparation makes both, so they are there before the game
+  ever ran.
 - **Controls:** the controller's buttons for each Wii Remote and Nunchuk button (A, B, 1, 2, +, −,
   Nunchuk Z and C, the D-pad), up to two each: press a box, then a button on the controller. They are
   the lines of `[controller]` in `UserData\Config.toml`, written by the names RecompLauncher shows
@@ -90,6 +96,12 @@ Lo que dice:
   960p, 1440p o 4K), Interpolación de cuadros y Pantalla completa, las mismas líneas de `[video]` en
   `UserData\Config.toml` que la pestaña Opciones del launcher. Empiezan como el juego original: 4:3 a
   480p, que se ve borroso en una pantalla grande hasta que se sube la Resolución.
+- **Texturas HD:** Texturas HD (`texture_replacements`) y Guardar las texturas del juego
+  (`texture_dumps`), las dos en `[video]` y apagadas al principio. Guardar enciende también las
+  Texturas HD, porque el juego solo guarda mientras están encendidas, y apagar las Texturas HD apaga
+  el guardado. Dos botones abren sus carpetas, `UserData\texture_replacements` (donde va un pack de
+  Dolphin tal como viene) y `UserData\Cache\texture_dumps`; la preparación hace las dos, así que
+  están ahí antes de que el juego se abra por primera vez.
 - **Controles:** los botones del control para cada botón del Wii Remote y del Nunchuk (A, B, 1, 2,
   +, −, Z y C del Nunchuk, la cruceta), hasta dos cada uno: se toca una casilla y luego un botón del
   control. Son las líneas de `[controller]` en `UserData\Config.toml`, escritas con los nombres que
