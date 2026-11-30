@@ -182,6 +182,17 @@ Write-Host "Disc / Disco: $discRoot"
 
 # ---------------------------------------------------------------- the build
 
+# A .zip keeps each file's time without its time zone. The package is zipped on a computer on UTC,
+# so unzipped west of it (the Americas) its files are dated hours ahead, and Ninja, seeing them newer
+# than what it just wrote, stops with "build.ninja still dirty after 100 tries". Anything dated
+# ahead of now gets now (the disc and UserData are not the package's).
+$now = Get-Date
+foreach ($folder in Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -notin @('UserData', 'Disc') }) {
+    Get-ChildItem -LiteralPath $folder.FullName -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt $now } |
+        ForEach-Object { try { $_.LastWriteTime = $now } catch { } }
+}
+
 # CMake, Ninja and clang do not all quote paths the same way; WiiCompiled gives an unusual folder
 # name a plain alias. Long paths are the other risk, so the package is best unzipped near the drive.
 $workspace = Get-MkwBuildSafePath $workspace 'workspace' 'runtime\CMakeLists.txt'
