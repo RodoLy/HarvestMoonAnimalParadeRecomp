@@ -276,8 +276,9 @@ public class SetupActivity extends Activity {
         }
     }
 
-    // portable.txt, and Config.toml with the disc's folder the first time.
-    private static void writeFirstSettings(File root) throws IOException {
+    // portable.txt, and Config.toml with the disc's folder the first time (also before HD textures
+    // are turned on in HdTexturesActivity, if the game never ran).
+    static void writeFirstSettings(File root) throws IOException {
         File portable = new File(root, "portable.txt");
         if (!portable.isFile()) {
             writeText(portable, "Harvest Moon: Animal Parade keeps its user data in UserData.\n");

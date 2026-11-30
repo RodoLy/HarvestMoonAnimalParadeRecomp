@@ -41,7 +41,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A long press on the icon offers "HD textures" (res/xml/shortcuts.xml). -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- HD textures: turn them on, copy a pack the player chooses, turn each pack on or off. -->
+        <activity
+            android:name=".HdTexturesActivity"
+            android:exported="true"
+            android:label="@string/hd_textures"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- The game (SDL's activity, with aurora's drawing surface). -->
         <activity

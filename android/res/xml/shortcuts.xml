@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What a long press on the app's icon offers: the HD textures screen (HdTexturesActivity).
+  Lo que ofrece mantener presionado el ícono de la app: la pantalla de las texturas HD.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="hd_textures"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/hd_textures"
+        android:shortcutLongLabel="@string/hd_textures_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.hmaprecomp.animalparade"
+            android:targetClass="io.github.hmaprecomp.animalparade.HdTexturesActivity" />
+    </shortcut>
+</shortcuts>

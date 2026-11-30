@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Las palabras que muestra Android para el atajo de la app. -->
+<resources>
+    <string name="hd_textures">Texturas HD</string>
+    <string name="hd_textures_long">Texturas HD: instalar un pack</string>
+</resources>
