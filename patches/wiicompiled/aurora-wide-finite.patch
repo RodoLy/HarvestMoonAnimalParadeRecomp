@@ -1,0 +1,35 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -514,12 +514,16 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
+   const bool matrixPerVertex = state.vtxDesc[GX_VA_PNMTXIDX] == GX_DIRECT;
+   const auto& array = state.arrays[GX_VA_POS];
+ 
++  // Far but finite starting values: aurora is built with -ffast-math, which lets the compiler assume
++  // there are no infinities, and on ARM64 it turned these into a garbage number (2.3e28) that made a
++  // small flat draw - the clock's windmill - look as if it covered the frame and stretched it aside.
++  constexpr float kFar = 1e30f;
+   OrthoDrawExtent extent{
+       .known = true,
+-      .left = std::numeric_limits<float>::infinity(),
+-      .right = -std::numeric_limits<float>::infinity(),
+-      .bottom = std::numeric_limits<float>::infinity(),
+-      .top = -std::numeric_limits<float>::infinity(),
++      .left = kFar,
++      .right = -kFar,
++      .bottom = kFar,
++      .top = -kFar,
+   };
+   for (u16 i = 0; i < vtxCount; ++i) {
+     const u8* vertex = vertices + static_cast<size_t>(i) * vtxStride;
+@@ -571,7 +575,9 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
+ }
+ 
+ static bool ortho_draw_fills_width(const OrthoDrawExtent& extent, u16 vtxCount) noexcept {
+-  const bool fills = extent.known && extent.left <= -WidePictureFullWidth && extent.right >= WidePictureFullWidth;
++  // Every vertex was checked to lie within -1.1..1.1, so an extent outside that is not a real one.
++  const bool fills = extent.known && extent.left <= -WidePictureFullWidth && extent.right >= WidePictureFullWidth &&
++                     extent.left >= -1.1f && extent.right <= 1.1f;
+   if (fills) {
+     static int s_reported = 0;
+     if (s_reported < 30) {

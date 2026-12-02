@@ -1,0 +1,43 @@
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -91,6 +91,18 @@ std::array<u32, 3> copy_filter_taps() noexcept {
+   };
+ }
+ 
++// The copy filter as the user wants it. With "disable copy filter", the vertical filter's taps all
++// go to the middle row, as Dolphin does: no blur between rows, and a game that uses the taps to
++// darken or brighten the picture still gets that. It applies to texture copies too (Dolphin's VRAM
++// copies), since games build glow and blur from them.
++std::array<u32, 3> user_copy_filter_taps() noexcept {
++  auto filter = copy_filter_taps();
++  if (aurora::g_config.disableCopyFilter) {
++    filter = {0, filter[0] + filter[1] + filter[2], 0};
++  }
++  return filter;
++}
++
+ u16 num_xfb_lines(u16 efbHeight, u32 iScale) noexcept {
+   if (efbHeight == 0 || iScale == 0) {
+     return efbHeight;
+@@ -137,10 +149,7 @@ void copy_disp(GXBool clear, u32 copyControl) noexcept {
+     texture = gfx::new_render_texture(dstWidth, dstHeight, GX_TF_RGBA8, "Display Copy");
+   }
+ 
+-  auto filter = copy_filter_taps();
+-  if (g_config.disableCopyFilter) {
+-    filter = {0, filter[0] + filter[1] + filter[2], 0};
+-  }
++  const auto filter = user_copy_filter_taps();
+   const auto clearColor = clear && g_gxState.colorUpdate;
+   const auto clearAlpha = clear && g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
+   const auto clearDepth = clear && g_gxState.depthUpdate;
+@@ -182,7 +191,7 @@ void copy_tex(const void* dest, GXBool clear, u32 copyControl) noexcept {
+   gfx::resolve_pass_into(copy.handle, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor,
+                          clear_depth_value(), texCopyFmt, g_gxState.pixelFmt,
+                          {
+-                             .copyFilter = copy_filter_taps(),
++                             .copyFilter = user_copy_filter_taps(),
+                              .copyFilterRowStride = static_cast<float>(rect.height) / std::max(src.height, 1),
+                              .clampTop = (copyControl & GX_CLAMP_TOP) != 0,
+                              .clampBottom = (copyControl & GX_CLAMP_BOTTOM) != 0,

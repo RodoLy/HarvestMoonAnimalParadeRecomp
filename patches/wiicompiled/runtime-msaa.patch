@@ -1,0 +1,125 @@
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -50,6 +50,8 @@ struct RuntimeUserConfig {
+     std::optional<bool> disableCopyFilter;
+     std::optional<bool> textureReplacements;
+     std::optional<bool> textureDumps;
++    // Multisample anti-aliasing: 1 (off) or 4 samples per pixel, the counts WebGPU allows.
++    std::optional<uint32_t> msaa;
+     std::optional<bool> showFps;
+     // [input] touch_controls: the on-screen controller (hle/input/touch_controls.h). true, false,
+     // or "auto" (on a touch screen: Android).
+@@ -547,6 +549,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
+     config.fastForwardButton = FindConfigValue<std::string>(document, "speed", "fast_forward_button");
+     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
+     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
++    if (auto value = FindConfigUint(document, "video", "msaa");
++        value && (*value == 1 || *value == 4)) {
++        config.msaa = *value;
++    }
+     if (auto value = FindConfigUint(document, "video", "disabled_post_processing_paths");
+         value && (*value & ~0x10u) == 0) {
+         config.disabledPostProcessingPaths = *value & 0x10u;
+@@ -769,6 +775,14 @@ inline bool SetDisableCopyFilter(bool value) {
+     return WriteSetting("video", "disable_copy_filter", value ? "true" : "false");
+ }
+ 
++inline bool SetMsaa(uint32_t value) {
++    if (value != 1 && value != 4) {
++        return false;
++    }
++    Mutable().msaa = value;
++    return WriteSetting("video", "msaa", std::to_string(value));
++}
++
+ inline bool SetLanguage(std::string value) {
+     if (!IsSupportedLanguage(value)) {
+         return false;
+@@ -1173,6 +1187,10 @@ inline bool TextureDumps(bool fallback = false) {
+     return Get().textureDumps.value_or(fallback);
+ }
+ 
++inline uint32_t Msaa(uint32_t fallback = 1) {
++    return Get().msaa.value_or(fallback);
++}
++
+ inline uint32_t DisabledPostProcessingPaths(uint32_t fallback = 0) {
+     return Get().disabledPostProcessingPaths.value_or(fallback) & 0x10u;
+ }
+@@ -1282,6 +1300,9 @@ inline void LogLoadedConfig() {
+             if (config.textureDumps) {
+                 std::cout << " texture_dumps=" << (*config.textureDumps ? "true" : "false");
+             }
++            if (config.msaa) {
++                std::cout << " msaa=" << *config.msaa;
++            }
+             if (config.audioVolume) {
+                 std::cout << " audio_volume=" << *config.audioVolume;
+             }
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1492,6 +1492,8 @@ int RuntimeMain(int argc, char** argv) {
+         auroraConfig.allowJoystickBackgroundEvents = !g_headless;
+         auroraConfig.startHidden = g_headless;
+         auroraConfig.disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
++        // Multisample anti-aliasing, like Dolphin's MSAA (1 = off).
++        auroraConfig.msaa = RuntimeConfigFile::Msaa(1);
+         // Dolphin-style custom textures. Aurora indexes <userPath>/texture_replacements
+         // once during aurora_initialize, so both knobs only take effect on the next launch.
+         // Dumps name each unmatched texture the way its replacement would have to be named,
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1287,6 +1287,42 @@ void DrawGraphicsApiChoice() {
+     }
+ }
+ 
++// Multisample anti-aliasing ([video] msaa). Aurora sizes its frame buffers and pipelines for the
++// sample count when it starts, so the choice is saved and applies after a restart. WebGPU only
++// allows 1 or 4 samples.
++void DrawMsaaChoice() {
++    struct Choice {
++        const char* label;
++        uint32_t samples;
++    };
++    static constexpr std::array<Choice, 2> kChoices{{
++        {"Off", 1},
++        {"4x", 4},
++    }};
++    static int selected = RuntimeConfigFile::Msaa(1) == 4 ? 1 : 0;
++    static const int atLaunch = selected;
++
++    if (ImGui::BeginCombo("Anti-aliasing (MSAA)", kChoices[static_cast<size_t>(selected)].label)) {
++        for (size_t i = 0; i < kChoices.size(); ++i) {
++            const bool isSelected = static_cast<int>(i) == selected;
++            if (ImGui::Selectable(kChoices[i].label, isSelected) && !isSelected) {
++                if (RuntimeConfigFile::SetMsaa(kChoices[i].samples)) {
++                    selected = static_cast<int>(i);
++                }
++            }
++            if (isSelected) {
++                ImGui::SetItemDefaultFocus();
++            }
++        }
++        ImGui::EndCombo();
++    }
++    if (selected != atLaunch) {
++        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "Restart the game to apply this change.");
++    } else {
++        ImGui::TextDisabled("Requires restarting the game.");
++    }
++}
++
+ // The game's language, as the console reports it (SCGetLanguage, in hle/sc.cpp). The game reads it
+ // while it starts, so the choice is saved to Config.toml and applies after a restart. Each name is
+ // written in its own language, so a player can find theirs.
+@@ -1505,6 +1541,7 @@ void DrawGraphicsSettings() {
+     ImGui::Separator();
+     ImGui::Text("Graphics API in use: %s", GraphicsApiDisplayName());
+     DrawGraphicsApiChoice();
++    DrawMsaaChoice();
+ }
+ 
+ void DrawFpsOverlay() {
