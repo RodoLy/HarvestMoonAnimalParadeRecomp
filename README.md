@@ -190,14 +190,17 @@ desktop mode). macOS needs Apple's command line tools (`xcode-select --install`)
 1. From [Releases](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/releases), download
    the APK (`HarvestMoonAnimalParade-Android.apk`) and install it. Android 11 or newer, 64-bit,
    with Vulkan; a Nintendo Switch with switchroot Android counts.
-2. Open it and choose your disc image (.iso, .rvz, .wbfs, .wia or .ciso). The app unpacks it once,
-   which takes a few minutes and about 5 GB, and starts the game. The APK carries the game's code
-   translated to ARM64 and none of the disc's files: those come from your disc.
+2. Open it: it starts with the same launcher as on a computer (settings, mods, cheats and texture
+   packs), worked by touch or with a controller. **Choose the disc** asks for your disc image (.iso,
+   .rvz, .wbfs, .wia or .ciso); the app unpacks it once, which takes a few minutes and about 5 GB,
+   and starts the game. The APK carries the game's code translated to ARM64 and none of the disc's
+   files: those come from your disc.
 
 Without a controller the screen shows a Wii Classic Controller: the sticks at the sides, the
-D-pad, A B X Y, L and R, and − HOME +. A finger anywhere else is the Wii Remote pointer, and ≡
-opens the F10 menu. With a controller connected the drawing hides after ten seconds without a
-touch, and `touch_controls = false` under `[input]` in `UserData/Config.toml` turns it off.
+D-pad, A B X Y, L and R, and − HOME +. A finger anywhere else is the Wii Remote pointer. The F10 menu opens with ≡, Android's Back, a
+controller's Guide button or both sticks pressed in, and is bigger on a phone and works with a
+controller too. **Touch controls** in the launcher's Options: Automatic (hidden while a controller
+is in use, back with a touch), Always or Never.
 
 ![The on-screen Classic Controller](docs/images/android-touch-controls.jpg)
 

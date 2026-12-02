@@ -249,6 +249,9 @@ const Option kOptions[] = {
     {"wiiRemotes", "controller", "wii_remotes", Option::Bool, "false"},
     {"wiiAutoPair", "controller", "wii_auto_pair", Option::Bool, "true"},
     {"wiiSensorBar", "controller", "wii_sensor_bar", Option::Text, "below"},
+    // The on-screen controller (Android): "auto" shows it on a touch screen and hides it while a
+    // controller is in use, "true" always, "false" never (hle/input/touch_controls.h).
+    {"touchControls", "input", "touch_controls", Option::Text, "auto"},
     // The launcher's own: whether it asks GitHub for a newer version when it opens.
     {"checkUpdates", "launcher", "check_updates", Option::Bool, "true"},
 };

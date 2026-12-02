@@ -9,10 +9,10 @@ code, so the app is put together there from their disc. The pieces:
 
 | Where | What |
 | --- | --- |
-| `android/AndroidManifest.xml`, `android/res/` | The app: its name, icon, the two activities, Android 11 (API 30) and up. |
-| `android/java/.../SetupActivity.java` | What opens first: unpacks the game's files (`assets/game`) to `Game/` in the app's folder, writes `portable.txt` and the first `UserData/Config.toml`, and checks for the disc in `Disc/DATA`. Without it, it asks for the player's disc image with Android's file picker and unpacks it there once (`runtime/src/platform/android_disc.cpp`, with nod built for Android in CI). |
+| `android/AndroidManifest.xml`, `android/res/` | The app: its name, icon, its three screens, Android 11 (API 30) and up. |
+| `android/java/.../LauncherActivity.java`, `launcher/host/launcher_android.cpp` | What opens first: the launcher, the same page as on a computer (`launcher/web`, in the app as `assets/launcher`) in a WebView, with the same settings, mods, cheats and texture packs, kept by the same code (`launcher_core.cpp`, as `liblauncher.so`). It is worked by touch or with a controller (its buttons reach the page through Java, not the WebView's Gamepad API). Its texture pack install unpacks a pack's .zip chosen with Android's picker into `UserData/texture_replacements/<its name>`. "Play" goes on to `SetupActivity`, and the launcher closes first, so nothing of it keeps a controller while the game runs. |
+| `android/java/.../SetupActivity.java` | Between the launcher and the game: unpacks the game's files (`assets/game`) to `Game/` in the app's folder, writes `portable.txt` and the first `UserData/Config.toml`, and checks for the disc in `Disc/DATA`. Without it, it asks for the player's disc image with Android's file picker and unpacks it there once (`runtime/src/platform/android_disc.cpp`, with nod built for Android in CI). |
 | `android/java/.../GameActivity.java` | The game: SDL's activity with aurora's drawing surface. It tells the runtime where `Game/` is (`WIICOMPILED_GAME_DIR`). |
-| `android/java/.../HdTexturesActivity.java`, `android/res/xml/shortcuts.xml` | HD textures: the app's shortcut (a long press on its icon) opens it. HD textures on or off (`[video] texture_replacements`), a pack's .zip or folder copied with Android's picker into `UserData/texture_replacements/<its name>` (one without `tex1_` files is not kept), and each pack turned on or off (off, it waits in `UserData/texture_packs_off`). |
 | `tools/ApkPack/` | Puts the compiled game (`libmain.so`) and its files into the shell and signs the app (APK Signature Scheme v2), with no Java or Android SDK on the player's computer. |
 | `packaging/android/` | The add-on: `build-android.ps1`/`.cmd` (Windows), `build-android.sh` (Linux), the CMake flags, the NDK pruning, its README. |
 | `.github/workflows/package-android.yml` | Builds the shell and the add-ons, and checks them (Android's `apksigner` and `zipalign` on an app ApkPack made; the runtime and aurora compiled with the add-on's own NDK, offline). |
@@ -32,7 +32,7 @@ by the player or by `build-android` with adb) and `portable.txt`.
 It is drawn as a Wii Classic Controller and read as one more GameCube pad, so the game gets it as
 its Wii Remote and Nunchuk, the same as a controller: left stick = Nunchuk stick, right stick = the
 C-stick (the free camera, or the D-pad), D-pad, a b x y = A B 1 2, L R = Nunchuk Z C, - HOME +.
-A finger anywhere else is the pointer and presses A. The three-line button opens the settings.
+A finger anywhere else is the pointer and presses A. The three-line button opens the settings, as do Android's back button, a controller's Guide button and both sticks pressed in at once. With `"auto"` it hides while a controller is in use (a touch brings it back); with `true` it always shows. The launcher's Options has it as *Touch controls: Automatic, Always, Never*.
 
 To try it on a computer, set `touch_controls = true`: the mouse then plays the finger (a mouse
 button bound to a control in the keyboard settings still presses that control as well).
@@ -54,8 +54,10 @@ código del juego, así que la app se arma ahí desde su disco.
 - `android/`: la app (manifiesto, ícono, `SetupActivity` que desempaca los archivos del juego,
   revisa el disco y, si falta, pide la imagen del disco con el selector de archivos de Android y la
   desempaca una vez con nod; `GameActivity` que es la actividad de SDL con la superficie de aurora).
-  `HdTexturesActivity` (el atajo "Texturas HD" del ícono) enciende las texturas HD y copia a la app
-  el .zip o la carpeta de un pack que elige el jugador.
+  `LauncherActivity` es lo primero que se abre: el launcher, la misma página que en la computadora,
+  con los mismos ajustes, mods, trucos y packs de texturas (`launcher_core.cpp` como
+  `liblauncher.so`). Se maneja tocando la pantalla o con un control, y se cierra antes de abrir el
+  juego para no quedarse con el control.
 - `tools/ApkPack/`: mete el juego compilado (`libmain.so`) y sus archivos en el cascarón y firma la
   app (esquema v2), sin Java ni el SDK de Android en la computadora del jugador.
 - `packaging/android/`: el complemento: `build-android.ps1`/`.cmd` (Windows), `build-android.sh`
@@ -75,7 +77,10 @@ La carpeta de la app en el dispositivo es `Android/data/io.github.hmaprecomp.ani
 `false`. Se dibuja como un control Classic de Wii y se lee como un control de GameCube más: stick
 izquierdo = stick del Nunchuk, stick derecho = el C-stick (la cámara libre o la cruceta), cruceta,
 a b x y = A B 1 2, L R = Z C del Nunchuk, - HOME +. Un dedo en cualquier otro lugar es el puntero y
-presiona A. El botón de tres rayas abre la configuración.
+presiona A. El botón de tres rayas abre la configuración, igual que el botón Atrás de Android, el
+botón Guía de un control y los dos sticks presionados a la vez. Con `"auto"` se esconde mientras se
+usa un control (al tocar la pantalla vuelve); con `true` siempre se ve. En Opciones del launcher es
+*Controles táctiles: Automático, Siempre, Nunca*.
 
 Para probarlo en una computadora, pon `touch_controls = true`: el mouse hace de dedo (un botón del
 mouse asignado a un control en la configuración del teclado también lo sigue presionando).

@@ -1,4 +1,5 @@
-// What the app shows first. It gets the game ready and starts it:
+// Between the launcher (LauncherActivity, what the app shows first) and the game. It gets the game
+// ready and starts it:
 //
 // 1. Unpacks the game's files from the app (assets/game: dsp_coef.bin, wii_bootstrap, ...) to
 //    Game/ in the app's folder, once per version of the app.
@@ -14,7 +15,10 @@
 // A computer sees it over USB; a disc folder unpacked on a computer (Disc/DATA) can also be copied
 // there instead of choosing the image.
 //
-// Lo primero que muestra la app: desempaca los archivos del juego, escribe la configuración la
+// The launcher's "Change the disc" opens it with EXTRA_CHOOSE_DISC: it asks for the image even with
+// a disc there, and goes back to the launcher once it is unpacked. Back goes to the launcher too.
+//
+// Entre el launcher y el juego: desempaca los archivos del juego, escribe la configuración la
 // primera vez, revisa que el disco esté en la carpeta de la app y arranca el juego. Si falta el
 // disco, pide la imagen del disco con el selector de archivos de Android y la desempaca una vez.
 
@@ -50,11 +54,16 @@ public class SetupActivity extends Activity {
     private static final String ASSET_ROOT = "game";
     private static final String VERSION_FILE = "app-version.txt";
 
+    // From the launcher's "Change the disc": ask for the image even with a disc there.
+    static final String EXTRA_CHOOSE_DISC = "chooseDisc";
+
     private static final int PICK_DISC = 1;
 
     private TextView mText;
     private Button mRetry;
     private Button mChooseDisc;
+    private boolean mChoosingDisc;
+    private boolean mExtracting;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
 
     // Unpacks the disc image open as `fd` into `discFolder`/DATA (in libmain.so). Returns null when
@@ -114,7 +123,21 @@ public class SetupActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);
         setContentView(scroll);
+        mChoosingDisc = getIntent().getBooleanExtra(EXTRA_CHOOSE_DISC, false);
         prepare();
+    }
+
+    // Back (and the end of "Change the disc") goes to the launcher; not while a disc is unpacked.
+    @Override
+    public void onBackPressed() {
+        if (!mExtracting) {
+            toLauncher();
+        }
+    }
+
+    private void toLauncher() {
+        startActivity(new Intent(this, LauncherActivity.class));
+        finish();
     }
 
     private void prepare() {
@@ -146,7 +169,7 @@ public class SetupActivity extends Activity {
                     public void run() {
                         if (error != null) {
                             showProblem(error);
-                        } else if (!discFile(root).isFile()) {
+                        } else if (mChoosingDisc || !discFile(root).isFile()) {
                             showDiscHelp(root);
                         } else {
                             startActivity(new Intent(activity, GameActivity.class));
@@ -202,6 +225,7 @@ public class SetupActivity extends Activity {
             return;
         }
         System.loadLibrary("main");
+        mExtracting = true;
         mChooseDisc.setVisibility(Button.GONE);
         mRetry.setVisibility(Button.GONE);
         mText.setGravity(Gravity.CENTER);
@@ -223,9 +247,12 @@ public class SetupActivity extends Activity {
                     @Override
                     public void run() {
                         mHandler.removeCallbacks(progress);
+                        mExtracting = false;
                         if (error != null) {
                             showProblem(error);
                             mChooseDisc.setVisibility(Button.VISIBLE);
+                        } else if (mChoosingDisc) {
+                            toLauncher();
                         } else {
                             prepare();
                         }
@@ -276,18 +303,37 @@ public class SetupActivity extends Activity {
         }
     }
 
-    // portable.txt, and Config.toml with the disc's folder the first time (also before HD textures
-    // are turned on in HdTexturesActivity, if the game never ran).
+    // portable.txt, and the disc's folder in Config.toml ([paths] dvd_root): the first time, or added
+    // to the settings the launcher wrote first (LauncherActivity).
     static void writeFirstSettings(File root) throws IOException {
         File portable = new File(root, "portable.txt");
         if (!portable.isFile()) {
             writeText(portable, "Harvest Moon: Animal Parade keeps its user data in UserData.\n");
         }
         File config = new File(root, "UserData/Config.toml");
+        String disc = new File(root, "Disc/DATA").getAbsolutePath().replace("\\", "\\\\").replace("\"", "\\\"");
+        String line = "dvd_root = \"" + disc + "\"";
         if (!config.isFile()) {
-            String disc = new File(root, "Disc/DATA").getAbsolutePath().replace("\\", "\\\\").replace("\"", "\\\"");
-            writeText(config, "[paths]\ndvd_root = \"" + disc + "\"\n");
+            writeText(config, "[paths]\n" + line + "\n");
+            return;
         }
+        String text = readText(config).replace("\r", "");
+        for (String each : text.split("\n")) {
+            if (each.trim().startsWith("dvd_root")) {
+                return;
+            }
+        }
+        // Under [paths] if it is there, otherwise in a [paths] of its own at the end.
+        String header = "[paths]\n";
+        int found = text.indexOf("\n" + header);
+        int at = text.startsWith(header) ? 0 : found < 0 ? -1 : found + 1;
+        if (at >= 0) {
+            int after = at + header.length();
+            text = text.substring(0, after) + line + "\n" + text.substring(after);
+        } else {
+            text = (text.isEmpty() || text.endsWith("\n") ? text : text + "\n") + "\n[paths]\n" + line + "\n";
+        }
+        writeText(config, text);
     }
 
     private static String readText(File file) throws IOException {

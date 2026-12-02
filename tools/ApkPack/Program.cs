@@ -4,7 +4,8 @@
 //   ApkPack --shell AnimalParade-shell.apk --lib arm64-v8a=libmain.so --assets Game
 //           --key UserData/android-signing.pfx --out AnimalParade.apk
 //
-// 1. Copies the shell's files (the manifest, the Java code, the icon), as they are.
+// 1. Copies the shell's files (the manifest, the Java code, the icon, the launcher's page and its
+//    liblauncher.so), as they are.
 // 2. Adds the game as lib/<abi>/libmain.so and every file under --assets as assets/game/...
 //    (dsp_coef.bin, wii_bootstrap, ...; the app unpacks them on the device).
 // 3. Signs the app with APK Signature Scheme v2, the one Android 11 and later check. The key is
@@ -46,10 +47,13 @@ static class Program {
     static void Run(Options options) {
         var shell = Zip.Read(options.Shell);
         var entries = new List<ZipEntry>();
+        var added = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (abi, path) in options.Libraries) added.Add($"lib/{abi}/{Path.GetFileName(path)}");
         foreach (var entry in shell) {
-            // Old signatures, and anything this run puts in itself.
+            // Old signatures, and anything this run puts in itself. The shell's own libraries (the
+            // launcher's) stay, unless one of the same name is given.
             if (entry.Name.StartsWith("META-INF/", StringComparison.Ordinal) ||
-                entry.Name.StartsWith("lib/", StringComparison.Ordinal) ||
+                added.Contains(entry.Name) ||
                 entry.Name.StartsWith("assets/game/", StringComparison.Ordinal)) {
                 continue;
             }

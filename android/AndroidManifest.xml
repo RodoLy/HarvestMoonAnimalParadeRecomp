@@ -32,24 +32,24 @@
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true">
 
-        <!-- Unpacks the game's files and checks for the disc, then starts the game. -->
+        <!-- The launcher: the same page as on a computer (settings, mods, cheats, texture packs).
+             It closes before the game starts. -->
         <activity
-            android:name=".SetupActivity"
+            android:name=".LauncherActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A long press on the icon offers "HD textures" (res/xml/shortcuts.xml). -->
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- HD textures: turn them on, copy a pack the player chooses, turn each pack on or off. -->
+        <!-- Unpacks the game's files and checks for the disc, then starts the game. -->
         <activity
-            android:name=".HdTexturesActivity"
-            android:exported="true"
-            android:label="@string/hd_textures"
+            android:name=".SetupActivity"
+            android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- The game (SDL's activity, with aurora's drawing surface). -->

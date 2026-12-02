@@ -14,6 +14,12 @@
 
 'use strict';
 
+// In the Android app (android/java/.../LauncherActivity.java) the page is the app's first screen:
+// touch is the mouse, a controller's buttons come from the app (hostPress), there is nothing to
+// prepare (the app is the compiled game), and the rows that open a computer's folders, its window
+// settings and the Controls tab are left out. The game's menu opens with Back there, not F10.
+const ANDROID = !!window.AndroidHost;
+
 // ---------------------------------------------------------------------------------------------
 // Words, in English and Spanish.
 
@@ -82,6 +88,19 @@ const T = {
     setupDone: 'Listo: el control quedó configurado.',
     captureKeys: (name) => 'Presiona una tecla para ' + name + '. Supr la deja sin tecla; Esc cancela.',
     capturePad: (name) => 'Presiona en tu control el botón para ' + name + '. Esc cancela.',
+    // Android.
+    android: {
+      subtitle: 'versión nativa para Android', noDisc: 'Sin disco', chooseDisc: 'Elegir el disco',
+      playHint: 'Abre el juego. Dentro del juego, Atrás (o el botón ≡ de la pantalla, o el botón Guía del control) abre el menú de opciones.',
+      noDiscHint: 'El juego necesita tu disco: Harvest Moon: Animal Parade (USA), RBIEE9, como .iso, .rvz, .wbfs, .wia o .ciso. Se desempaca una vez en la app (unos 5 GB, unos minutos).',
+      changeDiscHint: 'Elige otra vez la imagen de tu disco (.rvz, .iso, .wbfs, .wia o .ciso) y se desempaca de nuevo.',
+      exitHint: 'Cierra la app.', back: 'Atrás',
+      optionsNote: 'Dentro del juego, Atrás abre estas mismas opciones y más (controles, sonido).',
+      installPackHint: 'Elige el .zip del pack tal como lo bajaste (hecho para Dolphin). Se descomprime solo, aparece abajo y se encienden las Texturas HD. Un .7z hay que pasarlo a .zip antes. Se ve la próxima vez que abras el juego.',
+      packHint: 'Un pack instalado. Tócalo (o A) para activarlo o desactivarlo; desactivado se queda guardado para después. Se aplica al abrir el juego.',
+      packFailed: 'No se pudo descomprimir el pack. ¿Es un .zip completo?',
+      hintTap: 'Elegir', hintChange: 'Cambiar', hintExit: 'Salir',
+    },
   },
   en: {
     subtitle: 'native PC port', tabs: ['Game', 'Options', 'Mods', 'Cheats', 'Controls'],
@@ -147,6 +166,19 @@ const T = {
     setupDone: 'Done: the controller is set up.',
     captureKeys: (name) => 'Press a key for ' + name + '. Delete leaves it without a key; Esc cancels.',
     capturePad: (name) => 'Press on your controller the button for ' + name + '. Esc cancels.',
+    // Android.
+    android: {
+      subtitle: 'native Android port', noDisc: 'No disc', chooseDisc: 'Choose the disc',
+      playHint: 'Opens the game. Inside the game, Back (or the ≡ button on the screen, or the controller\'s Guide button) opens the options menu.',
+      noDiscHint: 'The game needs your disc: Harvest Moon: Animal Parade (USA), RBIEE9, as .iso, .rvz, .wbfs, .wia or .ciso. It is unpacked once into the app (about 5 GB, a few minutes).',
+      changeDiscHint: 'Choose your disc image again (.rvz, .iso, .wbfs, .wia or .ciso) and it is unpacked again.',
+      exitHint: 'Closes the app.', back: 'Back',
+      optionsNote: 'Inside the game, Back opens these same options and more (controls, sound).',
+      installPackHint: 'Choose the pack\'s .zip as you downloaded it (made for Dolphin). It is unpacked for you, shows up below and HD textures turn on. A .7z has to be made a .zip first. It shows the next time the game starts.',
+      packHint: 'An installed pack. Tap it (or A) to turn it on or off; turned off, it stays for later. It applies when the game starts.',
+      packFailed: 'The pack could not be unpacked. Is it a whole .zip?',
+      hintTap: 'Choose', hintChange: 'Change', hintExit: 'Exit',
+    },
   },
 };
 
@@ -180,12 +212,19 @@ const OPTS = [
       en: 'Holding its key (Tab to begin with) or its button fast-forwards everything; change them in Controls. Fast loading is always on.' } },
   { key: 'showFps', es: 'Mostrar FPS', en: 'Show FPS', flag: true, settings: [false, true],
     hint: { es: 'Muestra los cuadros por segundo en una esquina.', en: 'Shows the frames per second in a corner.' } },
+  // The on-screen controller ([input] touch_controls), only in the Android app.
+  { key: 'touchControls', android: true, noNote: true, es: 'Controles táctiles', en: 'Touch controls',
+    values: { es: ['Automático', 'Siempre', 'Nunca'], en: ['Automatic', 'Always', 'Never'] }, settings: ['auto', 'true', 'false'],
+    hint: { es: 'Los botones en pantalla. Automático los esconde mientras usas un control; Siempre los deja; Nunca los quita (el menú del juego se abre con Atrás o el botón Guía). Se aplica al abrir el juego.',
+      en: 'The buttons on the screen. Automatic hides them while you use a controller; Always keeps them; Never takes them away (the game\'s menu opens with Back or the Guide button). It applies when the game starts.' } },
   // HD textures ([video] texture_replacements and texture_dumps in Config.toml). Not in F10: the
   // game reads them when it starts. Saving only works while HD textures are on, so turning saving
   // on turns them on too, and turning them off turns saving off (optionRow).
   { key: 'hdTextures', textures: true, es: 'Texturas HD', en: 'HD textures', flag: true, settings: [false, true],
     hint: { es: 'Usa un pack de texturas hecho para Dolphin (archivos tex1_…, .png o .dds). Pon el pack tal como viene, con sus carpetas, en la carpeta de las texturas HD (abajo). Se aplica al abrir el juego.',
-      en: 'Uses a texture pack made for Dolphin (tex1_… files, .png or .dds). Put the pack as it comes, folders and all, in the HD textures folder (below). It applies when the game starts.' } },
+      en: 'Uses a texture pack made for Dolphin (tex1_… files, .png or .dds). Put the pack as it comes, folders and all, in the HD textures folder (below). It applies when the game starts.' },
+    hintAndroid: { es: 'Usa un pack de texturas hecho para Dolphin (archivos tex1_…, .png o .dds). Instálalo abajo con Instalar un pack de texturas. Se aplica al abrir el juego.',
+      en: 'Uses a texture pack made for Dolphin (tex1_… files, .png or .dds). Install one below with Install a texture pack. It applies when the game starts.' } },
   { key: 'saveTextures', textures: true, es: 'Guardar las texturas del juego', en: 'Save the game\'s textures', flag: true, settings: [false, true],
     hint: { es: 'Para hacer un pack: el juego guarda cada textura que dibuja (.dds), con el nombre que lleva su reemplazo. Edita las que quieras, guárdalas como .png o .dds con el mismo nombre y ponlas en la carpeta de las texturas HD. Ocupa mucho espacio (cerca de 1 GB en un minuto). Enciende también Texturas HD y hace el juego un poco más lento.',
       en: 'To make a pack: the game saves each texture it draws (.dds), under the name its replacement takes. Edit the ones you want, save them as .png or .dds with the same name and put them in the HD textures folder. It takes a lot of space (about 1 GB in a minute). It also turns on HD textures, and makes the game a little slower.' } },
@@ -205,6 +244,12 @@ const OPTS = [
     hint: { es: 'Dónde está la barra de sensores de tu Wii Remote real. Se aplica la próxima vez que abras el juego.',
       en: 'Where the sensor bar of your real Wii Remote is. It applies the next time the game starts.' } },
 ];
+
+// What each system shows of OPTS: the Android app has no window to fill, one graphics API, no
+// fast-forward key, no updates of its own and no folder to find the saved textures in; the touch
+// controls are only there.
+const NOT_ON_ANDROID = ['fullscreen', 'api', 'fastForward', 'checkUpdates', 'saveTextures'];
+const onThisSystem = (o) => (ANDROID ? !NOT_ON_ANDROID.includes(o.key) : !o.android);
 
 // The Controls tab: the Wii Remote and Nunchuk buttons, each with a key and a controller button.
 // "id" is the game's own button (host/launcher.cpp); keyOnly ones have no controller button here.
@@ -334,7 +379,9 @@ const MODS = [
 // mods too (lines of [mods] in Config.toml), shown apart so that playing with mods is not playing
 // with cheats.
 const TAB = { game: 0, options: 1, mods: 2, cheats: 3, controls: 4 };
-const TAB_COUNT = 5;
+// The Android app has no keyboard or mouse to set: no Controls tab there (the game's own menu has the
+// controller's buttons).
+const TAB_COUNT = ANDROID ? 4 : 5;
 const isModList = (tab) => tab === TAB.mods || tab === TAB.cheats;
 // The mods each of those two tabs lists: the cheats group on Cheats, every other group on Mods.
 const modsOfTab = (tab) => MODS.filter((m) => (m.group === 'cheats') === (tab === TAB.cheats));
@@ -351,7 +398,7 @@ const state = {
   status: 'notPrepared', // 'ready' | 'notPrepared' | 'preparing' | 'failed'
   hasDisc: false, discId: 'RBIEE9', error: '',
   stage: 0, fraction: 0, // the preparation: which step (0 extract, 1 translate, 2 compile) and how far, 0..1
-  options: { picture: 0, interpolation: 0, resolution: 0, antialiasing: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
+  options: { picture: 0, interpolation: 0, resolution: 0, antialiasing: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, touchControls: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
   controllers: 0,        // how many controllers the system sees (the program counts them)
   pads: [],              // the names of the controllers the page itself sees (the Gamepad API)
   input: 'keys',         // what was used last to move around the page: 'keys' or 'pad'
@@ -451,12 +498,24 @@ function optionRow(o, note) {
     }
   };
   const value = o.flag ? (v ? (o.yesNo ? w.yes : w.on) : (o.yesNo ? w.no : w.off)) : o.values[state.lang][v];
-  return { label: o[state.lang], hint: o.hint[state.lang] + note, arrows: true, value,
+  const hint = (ANDROID && o.hintAndroid ? o.hintAndroid : o.hint)[state.lang];
+  return { label: o[state.lang], hint: hint + (o.noNote ? '' : note), arrows: true, value,
     tone: o.flag ? (v ? 'on' : 'off') : 'value', change, activate: () => change(1) };
 }
 
 function rows() {
   const w = t(), st = state.status;
+  if (state.tab === TAB.game && ANDROID) {
+    // Nothing to prepare on Android: with the disc there the game plays; without it, Play asks
+    // for it (SetupActivity) and then plays.
+    const a = w.android, ready = st === 'ready';
+    return [{ play: true, value: 'OK', label: ready ? w.play : a.chooseDisc, hint: ready ? a.playHint : a.noDiscHint,
+        activate: () => { if (ready) state.toast = w.opening; send({ cmd: 'play' }); } },
+      ...(state.hasDisc ? [{ label: w.changeDisc, value: state.discId || '—', tone: 'value', hint: a.changeDiscHint, activate: () => send({ cmd: 'chooseDisc' }) }] : []),
+      { label: w.uiLanguage, value: LANGUAGE.values.en[state.options.language], tone: 'value', arrows: true, hint: w.uiLanguageHint,
+        change: (step) => setLanguage(state.options.language + step), activate: () => setLanguage(state.options.language + 1) },
+      { label: w.exit, value: a.back, tone: 'key', hint: a.exitHint, activate: () => send({ cmd: 'exit' }) }];
+  }
   if (state.tab === TAB.game) {
     const play = { play: true, value: 'Enter' };
     if (st === 'preparing') {
@@ -500,19 +559,23 @@ function rows() {
         // A pack turned on shows only with HD textures on.
         if (p.on && !state.options.hdTextures) { state.options.hdTextures = 1; send({ cmd: 'setOption', key: 'hdTextures', value: true }); }
       };
-      return { label: p.name, value: p.on ? w.on : w.off, tone: p.on ? 'on' : 'off', arrows: true, hint: w.packHint,
+      return { label: p.name, value: p.on ? w.on : w.off, tone: p.on ? 'on' : 'off', arrows: true, hint: ANDROID ? w.android.packHint : w.packHint,
         change: toggle, activate: toggle };
     };
-    return [...OPTS.filter((o) => o.key !== 'language' && !o.controls && !o.textures).map((o) => optionRow(o, ' ' + w.optionsNote)),
+    const note = ' ' + (ANDROID ? w.android.optionsNote : w.optionsNote);
+    return [...OPTS.filter((o) => o.key !== 'language' && !o.controls && !o.textures && onThisSystem(o)).map((o) => optionRow(o, note)),
       { section: w.hdSection },
-      ...OPTS.filter((o) => o.textures).map((o) => optionRow(o, '')),
+      ...OPTS.filter((o) => o.textures && onThisSystem(o)).map((o) => optionRow(o, '')),
       state.packProgress != null
         ? { label: w.installingPack, value: Math.floor(state.packProgress * 100) + '%', progress: state.packProgress,
             hint: w.installingPackHint, activate: () => {} }
-        : { label: w.installPack, value: 'Enter', tone: 'key', hint: w.installPackHint, activate: () => send({ cmd: 'installPack' }) },
+        : { label: w.installPack, value: ANDROID ? 'OK' : 'Enter', tone: 'key', hint: ANDROID ? w.android.installPackHint : w.installPackHint,
+            activate: () => send({ cmd: 'installPack' }) },
       ...state.packs.map(packRow),
-      { label: w.openHdTextures, hint: w.openHdTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'hd' }) },
-      { label: w.openSavedTextures, hint: w.openSavedTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'saved' }) }];
+      // An app's folder cannot be opened on Android.
+      ...(ANDROID ? [] : [
+        { label: w.openHdTextures, hint: w.openHdTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'hd' }) },
+        { label: w.openSavedTextures, hint: w.openSavedTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'saved' }) }])];
   }
   if (state.tab === TAB.controls) {
     // In sections: General, then the Wii Remote's and the Nunchuk's buttons (each with its key and
@@ -626,14 +689,15 @@ function updateRow(r, i, chosen) {
 function playRow(r, i, chosen) {
   const w = t(), st = state.status;
   const done = st === 'ready' ? 3 : st === 'preparing' ? state.stage : 0;
-  const tokens = w.stages.map((name, k) => {
+  // The preparation's three steps; the Android app has none.
+  const tokens = ANDROID ? '' : w.stages.map((name, k) => {
     const lit = k < done, active = st === 'preparing' && k === done;
     return '<div style="display:flex;align-items:center;gap:6px"><span style="width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:800 16px/1 \'Baloo 2\',sans-serif;background:' +
       (lit ? '#5cab1f' : active ? '#f59a1c' : 'rgba(150,110,10,.3)') + ';color:' + (lit || active ? '#fff' : 'rgba(255,255,255,.85)') + '">' + (lit ? '✓' : k + 1) +
       '</span><span style="font-size:19px;letter-spacing:.05em;color:#6a4a1a">' + name + '</span></div>';
   }).join('');
   const dot = { ready: '#5cc93a', notPrepared: '#ffd84a', preparing: '#f59a1c', failed: '#e2452b' }[st];
-  const statusText = { ready: w.ready, notPrepared: w.notPrepared, preparing: w.preparingS, failed: w.failed }[st];
+  const statusText = { ready: w.ready, notPrepared: ANDROID ? w.android.noDisc : w.notPrepared, preparing: w.preparingS, failed: w.failed }[st];
   const hero = animal('elephant', { width: 94, height: 94, animation: chosen ? 'apJoy .55s ease-out, apBreathe 3.6s ease-in-out .55s infinite' : 'apBreathe 3.6s ease-in-out infinite' });
   return '<div data-row="' + i + '" style="position:relative;flex:none;height:124px;border-radius:6px;background:#f1d250;display:flex;align-items:center;cursor:pointer">' + glow(chosen) +
     (r.progress != null ? '<div style="position:absolute;left:0;top:0;bottom:0;border-radius:6px 0 0 6px;background:rgba(255,255,255,.34);width:' + (r.progress * 100) + '%"></div>' : '') +
@@ -828,9 +892,14 @@ function render() {
   let sel = Math.min(state.sel, Math.max(0, list.length - 1));
   if (list[sel] && !choosable(list[sel])) sel = state.sel = Math.max(0, list.findIndex((r, i) => i > sel && choosable(r)));
 
-  $('subtitle').textContent = w.subtitle;
+  $('subtitle').textContent = ANDROID ? w.android.subtitle : w.subtitle;
   const hint = (key, text, id, round) => '<div' + (id ? ' id="' + id + '"' : '') + ' style="display:flex;align-items:center;gap:8px' + (id ? ';cursor:pointer' : '') + '"><span class="key"' + (round ? ' style="border-radius:14px"' : '') + '>' + key + '</span><span>' + text + '</span></div>';
-  $('hints').innerHTML = state.input === 'pad'
+  // On Android: touch (a finger chooses, the arrows change, Back leaves) or a controller, without F10.
+  $('hints').innerHTML = ANDROID
+    ? (state.input === 'pad'
+      ? hint('✚', w.hintMove) + hint('A', w.hintOk, null, true) + hint('B', w.hintBack, null, true) + hint('LB RB', w.hintTabs)
+      : hint('☝', w.android.hintTap) + hint('◀ ▶', w.android.hintChange) + hint(w.android.back, w.android.hintExit))
+    : state.input === 'pad'
     ? hint('✚', w.hintMove) + hint('A', w.hintOk, null, true) + hint('B', w.hintBack, null, true) + hint('LB RB', w.hintTabs) + hint('F10', w.f10)
     : hint('▲▼', w.hintMove) + hint('◀▶', w.hintChange) + hint('Enter', 'OK', null, true) +
       hint('Esc', state.status === 'preparing' ? w.cancel : w.exit, 'esc') + hint('F10', w.f10);
@@ -846,11 +915,11 @@ function render() {
   // controller's LB and RB) go to the one beside it.
   const step = (dir, text) => '<div data-tabstep="' + dir + '" style="margin:0 ' + (dir < 0 ? '2px' : '0') + ' 18px ' + (dir > 0 ? '2px' : '0') + ';height:28px;padding:0 8px;border-radius:8px;background:#fff;border:2px solid #5e3712;box-shadow:0 2px 0 #5e3712;display:grid;place-items:center;font:800 14px/1 \'Baloo 2\',sans-serif;color:#5e3712;cursor:pointer;white-space:nowrap">' + text + '</div>';
   const padKeys = state.input === 'pad';
-  $('tabs').innerHTML = step(-1, padKeys ? '◀ LB' : '◀ Q') +
-    w.tabs.map((name, i) => i === tab
+  $('tabs').innerHTML = step(-1, padKeys ? '◀ LB' : ANDROID ? '◀' : '◀ Q') +
+    w.tabs.slice(0, TAB_COUNT).map((name, i) => i === tab
       ? '<div style="height:60px;box-sizing:border-box;padding:0 18px 6px;border-radius:18px 18px 0 0;background:#a8d830;border:4px solid #3f7d14;border-bottom:none;display:grid;place-items:center;font-size:23px;letter-spacing:.05em;color:#234a08;white-space:nowrap">' + name + '</div>'
       : '<div class="tabcircle" data-tab="' + i + '" style="height:40px;margin-bottom:10px;box-sizing:border-box;padding:0 13px;border-radius:20px;background:#fff6d6;border:3px solid #fff;box-shadow:0 3px 0 rgba(74,44,18,.28);display:grid;place-items:center;font-size:19px;letter-spacing:.04em;color:#7a4a1a;cursor:pointer;white-space:nowrap">' + name + '</div>').join('') +
-    step(1, padKeys ? 'RB ▶' : 'E ▶');
+    step(1, padKeys ? 'RB ▶' : ANDROID ? '▶' : 'E ▶');
 
   const shown = modsOfTab(tab), onCount = shown.filter((m) => state.modsOn[m.id]).length;
   $('panelTitle').textContent = isModList(tab) ? w.modsOn(onCount, shown.length) : w.panel[tab];
@@ -893,7 +962,25 @@ function render() {
 // ---------------------------------------------------------------------------------------------
 // Mouse and keys.
 
+// A finger dragged on the list scrolls it; the tap the drag ends with chooses nothing.
+let touchY = null, touchMoved = false, dragged = false;
+$('stage').addEventListener('touchstart', (e) => {
+  touchY = e.target.closest('.wheel') ? e.touches[0].clientY : null;
+  touchMoved = dragged = false;
+}, { passive: true });
+$('stage').addEventListener('touchmove', (e) => {
+  if (touchY == null) return;
+  const y = e.touches[0].clientY, scale = $('stage').getBoundingClientRect().height / 752;
+  if (!touchMoved && Math.abs(y - touchY) < 8) return;
+  touchMoved = true;
+  e.preventDefault();
+  state.scroll -= (y - touchY) / scale;
+  touchY = y;
+  applyScroll(false);
+}, { passive: false });
+$('stage').addEventListener('touchend', () => { dragged = touchMoved; touchY = null; }, { passive: true });
 $('stage').addEventListener('click', (e) => {
+  if (dragged) { dragged = false; return; }
   if (state.capture) { endCapture(); return; }
   if (e.target.closest('#esc')) return escape();
   const stepEl = e.target.closest('[data-step]');
@@ -1067,7 +1154,7 @@ function readPads() {
   padHeld = next;
   requestAnimationFrame(readPads);
 }
-requestAnimationFrame(readPads);
+if (!ANDROID) requestAnimationFrame(readPads);
 
 // ---------------------------------------------------------------------------------------------
 // Changing a control: Enter on a button's row waits up to ten seconds for a key or a controller
@@ -1157,10 +1244,12 @@ function bindPad(action, name) {
   else endCapture();
 }
 
-// The page is drawn at 1280 x 752 and scaled to fill the window.
+// The page is drawn at 1280 x 752 and scaled to fill the window, in its middle when the window has
+// another shape (a phone's screen is wider).
 function fit() {
   const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 752);
-  $('stage').style.transform = 'scale(' + scale + ')';
+  const left = Math.max(0, (window.innerWidth - 1280 * scale) / 2), top = Math.max(0, (window.innerHeight - 752 * scale) / 2);
+  $('stage').style.transform = 'translate(' + left + 'px,' + top + 'px) scale(' + scale + ')';
 }
 window.addEventListener('resize', fit);
 
@@ -1192,7 +1281,7 @@ function receive(message) {
     state.toast = message.ok ? w.prepared : message.cancelled ? w.cancelled : '';
     state.tab = 0; state.sel = 0;
   } else if (message.type === 'toast') {
-    state.toast = message.key ? w[message.key] : message.text;
+    state.toast = message.key ? (ANDROID && w.android[message.key]) || w[message.key] : message.text;
   } else if (message.type === 'update' && state.update) {
     state.update.status = message.error ? 'failed' : 'downloading';
     state.update.fraction = message.fraction || 0;
@@ -1216,7 +1305,7 @@ let lookedForNotes = false;
 // they show the next time the launcher opens with it.
 function lookForNotes() {
   const version = state.whatsNewFor;
-  if (lookedForNotes || !version || !isVersion(version) || !state.options.checkUpdates) return;
+  if (ANDROID || lookedForNotes || !version || !isVersion(version) || !state.options.checkUpdates) return;
   lookedForNotes = true;
   fetch(RELEASES + 'tags/v' + version, { headers: { Accept: 'application/vnd.github+json' } })
     .then((answer) => (answer.ok ? answer.json() : null))
@@ -1273,7 +1362,7 @@ function closeWhatsNew() {
   send({ cmd: 'seenWhatsNew', version: state.whatsNew.version });
   state.whatsNew = null;
   // The new version's package is not prepared yet: it is done now, as after choosing a disc.
-  if (state.hasDisc && state.status !== 'preparing') send({ cmd: 'prepare' });
+  if (!ANDROID && state.hasDisc && state.status !== 'preparing') send({ cmd: 'prepare' });
   render();
 }
 let lookedForUpdate = false;
@@ -1288,7 +1377,7 @@ function newer(a, b) {
 }
 
 function lookForUpdate() {
-  if (lookedForUpdate || !state.options.checkUpdates || state.recompLauncher || !isVersion(bareVersion())) return;
+  if (ANDROID || lookedForUpdate || !state.options.checkUpdates || state.recompLauncher || !isVersion(bareVersion())) return;
   lookedForUpdate = true;
   // Without internet (or with GitHub out of reach) nothing happens: no row, no message.
   fetch(RELEASES + 'latest', { headers: { Accept: 'application/vnd.github+json' } })
@@ -1308,7 +1397,21 @@ function lookForUpdate() {
 // program serving the page at http://127.0.0.1 - host/launcher_unix.cpp), or without it (the file
 // opened in a browser, to look at the design).
 
-if (window.chrome && window.chrome.webview) {
+if (ANDROID) {
+  // The Android app: messages as JSON text to it, and back with receive(...).
+  send = (m) => window.AndroidHost.postMessage(JSON.stringify(m));
+  document.body.classList.add('android');
+  // A controller's button, from the app: the page's own move.
+  window.hostPress = (what) => { usedInput('pad'); press(what); };
+  // The phone's back button: closes the notes, ends a wait for a button or goes back to the Game
+  // tab; false when there is nowhere to go back to, and the app closes.
+  window.androidBack = () => {
+    if (state.whatsNew) { closeWhatsNew(); return true; }
+    if (state.capture) { endCapture(); return true; }
+    if (state.tab !== TAB.game) { setTab(TAB.game); return true; }
+    return false;
+  };
+} else if (window.chrome && window.chrome.webview) {
   send = (m) => window.chrome.webview.postMessage(m);
   window.chrome.webview.addEventListener('message', (e) => receive(e.data));
 } else if (location.protocol === 'http:') {

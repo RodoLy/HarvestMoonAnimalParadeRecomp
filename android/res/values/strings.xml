@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The words Android shows for the app's shortcut (the Java code has its own, in English and Spanish). -->
-<resources>
-    <string name="hd_textures">HD textures</string>
-    <string name="hd_textures_long">HD textures: install a pack</string>
-</resources>

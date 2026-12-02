@@ -26,5 +26,8 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 .titlebutton.close:hover { background: #c0392b; }
 /* In a browser tab (Linux, macOS) the tab is the window: nothing to minimize. */
 .inBrowser #minimize { display: none; }
+/* In the Android app the screen is the window; a long press selects nothing and a tap flashes nothing. */
+.android #minimize { display: none; }
+.android { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 .tabcircle:hover { background: #ffe98a !important; }
 .drawing { display: block; flex: none; transform-origin: 50% 100%; }

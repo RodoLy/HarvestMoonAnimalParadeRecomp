@@ -192,14 +192,18 @@ Apple (`xcode-select --install`). Los pasos están en [packaging/unix/README.txt
 1. En [Releases](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/releases), descarga el
    APK (`HarvestMoonAnimalParade-Android.apk`) e instálalo. Android 11 o más nuevo, de 64 bits, con
    Vulkan; una Nintendo Switch con switchroot Android cuenta.
-2. Ábrelo y elige la imagen de tu disco (.iso, .rvz, .wbfs, .wia o .ciso). La app la desempaca una
-   sola vez, lo que tarda unos minutos y ocupa unos 5 GB, y arranca el juego. El APK trae el código
-   del juego traducido a ARM64 y ninguno de los archivos del disco: esos salen de tu disco.
+2. Ábrelo: empieza con el mismo launcher que en la computadora (ajustes, mods, trucos y packs de
+   texturas), que se usa tocando la pantalla o con un control. **Elegir el disco** pide la imagen de
+   tu disco (.iso, .rvz, .wbfs, .wia o .ciso); la app la desempaca una sola vez, lo que tarda unos
+   minutos y ocupa unos 5 GB, y arranca el juego. El APK trae el código del juego traducido a ARM64 y
+   ninguno de los archivos del disco: esos salen de tu disco.
 
 Sin control, la pantalla muestra un control Classic de Wii: los sticks a los lados, la cruceta,
-A B X Y, L y R, y − HOME +. Un dedo en cualquier otro lugar es el puntero del Wii Remote, y ≡ abre
-el menú F10. Con un control conectado, el dibujo se oculta tras diez segundos sin tocar la
-pantalla, y `touch_controls = false` en `[input]` de `UserData/Config.toml` lo apaga.
+A B X Y, L y R, y − HOME +. Un dedo en cualquier otro lugar es el puntero del Wii Remote. El menú F10 se
+abre con ≡, con Atrás de Android, con el botón Guía de un control o con los dos sticks presionados,
+y en el teléfono se ve más grande y también se maneja con el control. **Controles táctiles** en
+Opciones del launcher: Automático (se esconden mientras usas un control y vuelven al tocar),
+Siempre o Nunca.
 
 ![El control Classic en pantalla](docs/images/android-touch-controls.jpg)
 

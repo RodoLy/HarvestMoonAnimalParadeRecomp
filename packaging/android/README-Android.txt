@@ -84,8 +84,9 @@ Sin depuración USB
 ------------------
 1. Copia AnimalParade.apk al dispositivo y ábrelo para instalarlo (permite instalar apps de ese
    origen cuando te lo pida).
-2. Abre la app y elige "Elegir la imagen de tu disco": escoge tu .iso, .rvz, .wbfs, .wia o .ciso.
-   La app la desempaca una vez (unos 5 GB, unos minutos) y arranca el juego.
+2. Abre la app: empieza con el launcher (el mismo que en la computadora). Elige "Elegir el disco" y
+   escoge tu .iso, .rvz, .wbfs, .wia o .ciso. La app la desempaca una vez (unos 5 GB, unos
+   minutos) y arranca el juego.
    (También sirve copiar la carpeta Disc\DATA del paquete de tu computadora a
    Android/data/io.github.hmaprecomp.animalparade/files/Disc/ por USB.)
 
@@ -96,8 +97,10 @@ Cómo se juega
   el derecho mueve la cámara con el mod de cámara libre (si no, es la cruceta), a b x y son A, B, 1
   y 2, L y R son la Z y la C del Nunchuk, y - HOME + son los del Wii Remote. Tocar en cualquier
   otro lugar apunta el Wii Remote ahí y presiona A.
-- El botón de arriba (tres rayas), o el gesto de atrás de Android, abre la configuración (F10 en la
-  computadora).
+- El botón de arriba (tres rayas), el gesto de atrás de Android, el botón Guía de un control o los
+  dos sticks presionados abren la configuración (F10 en la computadora); con un control se mueve
+  con la cruceta, A y B. En Opciones del launcher, "Controles táctiles" los deja en Automático,
+  Siempre o Nunca.
 - La configuración, las partidas y los registros están en
   Android/data/io.github.hmaprecomp.animalparade/files/UserData. Tus partidas de la computadora se
   pueden copiar ahí (UserData/NAND) y de regreso.
