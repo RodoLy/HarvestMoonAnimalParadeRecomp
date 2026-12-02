@@ -86,7 +86,7 @@ jobs:
 
       - name: Apply this project's patches to WiiCompiled
         run: |
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa; do
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           # aurora is a submodule, so its patches apply inside it.

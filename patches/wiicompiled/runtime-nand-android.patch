@@ -1,0 +1,21 @@
+diff --git a/runtime/include/nand_settings.h b/runtime/include/nand_settings.h
+--- a/runtime/include/nand_settings.h
++++ b/runtime/include/nand_settings.h
+@@ -219,6 +219,17 @@ inline bool Ensure(const std::filesystem::path& root, std::string& error,
+         published = MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+ #else
+         published = ::link(temporary.c_str(), path.c_str()) == 0;
++        // Android's shared storage (/storage/emulated/0, where an app's Android/data lives) has no
++        // hard links on many phones, so link() fails there and the game could never start. A rename
++        // in the same folder publishes the finished file just as atomically; it is only tried when
++        // no setting.txt is there yet, so an existing one is still never replaced.
++        if (!published) {
++            std::error_code renameError;
++            if (!std::filesystem::exists(path, renameError)) {
++                std::filesystem::rename(temporary, path, renameError);
++                published = !renameError;
++            }
++        }
+ #endif
+     }
+     std::filesystem::remove(temporary, ec);
