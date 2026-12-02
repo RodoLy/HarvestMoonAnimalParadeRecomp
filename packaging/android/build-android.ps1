@@ -73,6 +73,17 @@ function Find-DiscRoot([string]$Folder) {
     return $null
 }
 
+# A .zip keeps each file's time without its time zone. The package and the add-on are zipped on a
+# computer on UTC, so unzipped west of it (the Americas) their files are dated hours ahead, and Ninja,
+# seeing them newer than what it just wrote, stops with "build.ninja still dirty after 100 tries".
+# Anything dated ahead of now gets now, as play.ps1 does (the disc and UserData are not the package's).
+$now = Get-Date
+foreach ($folder in Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -notin @('UserData', 'Disc') }) {
+    Get-ChildItem -LiteralPath $folder.FullName -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt $now } |
+        ForEach-Object { try { $_.LastWriteTime = $now } catch { } }
+}
+
 # ---------------------------------------------------------------- what is needed
 
 if (-not (Test-Path -LiteralPath (Join-Path $workspace 'runtime\CMakeLists.txt') -PathType Leaf)) {
