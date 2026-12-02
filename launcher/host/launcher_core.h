@@ -71,6 +71,9 @@ std::string StateJson(const char* status, int controllers);
 std::string ProgressJson(int stage, double fraction);
 std::string FinishedJson(bool ok, bool cancelled, const std::string& error);
 std::string ToastJson(const char* key);
+// {"type":"packProgress","fraction":...}: how far a texture pack is unpacked, from 0 to 1; -1 when
+// it is done (or failed) and the page shows the row as it was.
+std::string PackProgressJson(double fraction);
 
 // The newest UserData/Logs/.../console.log, or an empty path.
 fs::path NewestLog();

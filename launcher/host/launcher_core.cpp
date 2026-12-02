@@ -233,6 +233,7 @@ const Option kOptions[] = {
     {"picture", "video", "widescreen", Option::Bool, "false"},
     {"interpolation", "video", "frame_interpolation_fps", Option::Number, "0"},
     {"resolution", "video", "resolution_multiplier", Option::Number, "1"},
+    {"antialiasing", "video", "msaa", Option::Number, "1"},
     {"fullscreen", "video", "display_mode", Option::Text, "windowed"},
     {"api", "video", "graphics_api", Option::Text, "auto"},
     {"language", "console", "language", Option::Text, "english"},
@@ -702,6 +703,12 @@ std::string UpdateJson(double fraction, const std::string& error) {
 }
 
 std::string ToastJson(const char* key) { return std::string("{\"type\":\"toast\",\"key\":\"") + key + "\"}"; }
+
+std::string PackProgressJson(double fraction) {
+    std::ostringstream json;
+    json << "{\"type\":\"packProgress\",\"fraction\":" << fraction << "}";
+    return json.str();
+}
 
 fs::path TextureFolder(const std::string& which) {
     fs::path folder;

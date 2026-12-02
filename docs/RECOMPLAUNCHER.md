@@ -30,7 +30,7 @@ What it says:
   launcher then hides after starting the game and closes when the game does, because RecompLauncher
   takes the end of the program for the end of the game and backs up the saves at that moment.
 - **Video:** Picture (Original 4:3 or Wide), Resolution (the Wii's 480p, the window's, 720p, 960p,
-  1440p or 4K), Frame interpolation and Fullscreen, the same lines of `[video]` in
+  1440p or 4K), Anti-aliasing (MSAA off or 4x), Frame interpolation and Fullscreen, the same lines of `[video]` in
   `UserData\Config.toml` as the launcher's Options tab. They start as the original game: 4:3 at
   480p, which looks blurry on a big screen until Resolution goes up.
 - **HD textures:** HD textures (`texture_replacements`) and Save the game's textures

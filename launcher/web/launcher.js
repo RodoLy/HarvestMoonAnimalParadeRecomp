@@ -43,7 +43,7 @@ const T = {
     hintMove: 'Elegir', hintChange: 'Cambiar', f10: 'Menú en el juego',
     optionsNote: 'Dentro del juego, F10 abre estas mismas opciones y más (controles, sonido).',
     hdSection: 'Texturas HD',
-    installPack: 'Instalar un pack de texturas…', installPackHint: 'Elige el pack tal como lo bajaste (.zip o .7z, hecho para Dolphin). Se descomprime solo, aparece abajo y se encienden las Texturas HD. Se ve la próxima vez que abras el juego.',
+    installPack: 'Instalar un pack de texturas…', installingPack: 'Instalando el pack de texturas…', installingPackHint: 'Se está descomprimiendo el pack. Los grandes tardan un poco; puedes seguir usando el launcher mientras.', installPackHint: 'Elige el pack tal como lo bajaste (.zip o .7z, hecho para Dolphin). Se descomprime solo, aparece abajo y se encienden las Texturas HD. Se ve la próxima vez que abras el juego.',
     packHint: 'Un pack instalado. Enter o ◀ ▶ lo activan o desactivan; desactivado se queda guardado para después. Se aplica al abrir el juego.',
     packInstalling: 'Instalando el pack de texturas… (los grandes tardan un poco)', packInstalled: 'Pack de texturas instalado. Se verá al abrir el juego.',
     packNotPack: 'Ese archivo no trae texturas para Dolphin (tex1_…): no se instaló.', packFailed: 'No se pudo descomprimir el pack. ¿Es un .zip o .7z completo?',
@@ -108,7 +108,7 @@ const T = {
     hintMove: 'Select', hintChange: 'Change', f10: 'Menu in the game',
     optionsNote: 'Inside the game, F10 opens these same options and more (controls, sound).',
     hdSection: 'HD textures',
-    installPack: 'Install a texture pack…', installPackHint: 'Choose the pack as you downloaded it (.zip or .7z, made for Dolphin). It is unpacked for you, shows up below and HD textures turn on. It shows the next time the game starts.',
+    installPack: 'Install a texture pack…', installingPack: 'Installing the texture pack…', installingPackHint: 'The pack is being unpacked. Big ones take a while; you can keep using the launcher meanwhile.', installPackHint: 'Choose the pack as you downloaded it (.zip or .7z, made for Dolphin). It is unpacked for you, shows up below and HD textures turn on. It shows the next time the game starts.',
     packHint: 'An installed pack. Enter or ◀ ▶ turn it on and off; turned off, it stays for later. It applies when the game starts.',
     packInstalling: 'Installing the texture pack… (big ones take a while)', packInstalled: 'Texture pack installed. It shows when the game starts.',
     packNotPack: 'That file has no Dolphin textures (tex1_…) in it: it was not installed.', packFailed: 'The pack could not be unpacked. Is it a whole .zip or .7z?',
@@ -162,6 +162,10 @@ const OPTS = [
   { key: 'resolution', es: 'Resolución', en: 'Resolution',
     values: { es: ['Original (480p)', 'La de la ventana', '720p', '960p', '1440p', '4K'], en: ['Original (480p)', 'The window\'s', '720p', '960p', '1440p', '4K'] }, settings: [1, 0, 1.5, 2, 3, 5],
     hint: { es: 'Más resolución se ve más nítido y pide más a la tarjeta gráfica.', en: 'More resolution looks sharper and asks more of the graphics card.' } },
+  { key: 'antialiasing', es: 'Antialiasing (MSAA)', en: 'Anti-aliasing (MSAA)',
+    values: { es: ['Desactivado', '4x'], en: ['Off', '4x'] }, settings: [1, 4],
+    hint: { es: 'Suaviza los bordes dentados de los modelos. Pide más a la tarjeta gráfica, sobre todo con mucha resolución. Se aplica al abrir el juego.',
+      en: 'Smooths the jagged edges of the models. It asks more of the graphics card, above all at high resolutions. It applies when the game starts.' } },
   { key: 'fullscreen', es: 'Pantalla completa', en: 'Fullscreen', flag: true, settings: [false, true],
     hint: { es: 'El juego ocupa toda la pantalla.', en: 'The game fills the whole screen.' } },
   { key: 'api', es: 'API gráfica', en: 'Graphics API',
@@ -347,7 +351,7 @@ const state = {
   status: 'notPrepared', // 'ready' | 'notPrepared' | 'preparing' | 'failed'
   hasDisc: false, discId: 'RBIEE9', error: '',
   stage: 0, fraction: 0, // the preparation: which step (0 extract, 1 translate, 2 compile) and how far, 0..1
-  options: { picture: 0, interpolation: 0, resolution: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
+  options: { picture: 0, interpolation: 0, resolution: 0, antialiasing: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
   controllers: 0,        // how many controllers the system sees (the program counts them)
   pads: [],              // the names of the controllers the page itself sees (the Gamepad API)
   input: 'keys',         // what was used last to move around the page: 'keys' or 'pad'
@@ -355,6 +359,7 @@ const state = {
   capture: null,         // the button waiting for a key or a controller button: { action, until }
   mods: MODS, modsOn: {}, modSettings: {},
   packs: [],             // the HD texture packs installed: { name, on }
+  packProgress: null,    // how far a texture pack being installed is unpacked (0 to 1), or null
   version: 'dev',
   // A newer version on GitHub: { version, status: 'available' | 'downloading' | 'failed', fraction, error }.
   // Not looked for when RecompLauncher started the launcher (it updates the game itself).
@@ -501,7 +506,10 @@ function rows() {
     return [...OPTS.filter((o) => o.key !== 'language' && !o.controls && !o.textures).map((o) => optionRow(o, ' ' + w.optionsNote)),
       { section: w.hdSection },
       ...OPTS.filter((o) => o.textures).map((o) => optionRow(o, '')),
-      { label: w.installPack, value: 'Enter', tone: 'key', hint: w.installPackHint, activate: () => send({ cmd: 'installPack' }) },
+      state.packProgress != null
+        ? { label: w.installingPack, value: Math.floor(state.packProgress * 100) + '%', progress: state.packProgress,
+            hint: w.installingPackHint, activate: () => {} }
+        : { label: w.installPack, value: 'Enter', tone: 'key', hint: w.installPackHint, activate: () => send({ cmd: 'installPack' }) },
       ...state.packs.map(packRow),
       { label: w.openHdTextures, hint: w.openHdTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'hd' }) },
       { label: w.openSavedTextures, hint: w.openSavedTexturesHint, activate: () => send({ cmd: 'openFolder', name: 'saved' }) }];
@@ -651,6 +659,8 @@ function normalRow(r, i, chosen) {
     : '<span style="font:700 24px/1.2 Dosis,sans-serif;letter-spacing:.05em;white-space:nowrap;color:' + (TONES[r.tone] || '#4a2c12') + '">' + esc(r.value) + '</span>';
   const arrow = (dir, sign) => '<span data-step="' + sign + '" style="width:18px;text-align:center;cursor:pointer">' + (chosen && r.arrows ? dir : '') + '</span>';
   return '<div data-row="' + i + '" style="position:relative;flex:none;height:56px;border-radius:6px;background:#f1d250;display:flex;align-items:center;cursor:pointer">' + glow(chosen) +
+    // A row with something going on (a texture pack unpacking) fills as a bar, like Prepare's.
+    (r.progress != null ? '<div style="position:absolute;left:0;top:0;bottom:0;border-radius:6px 0 0 6px;background:rgba(255,255,255,.34);width:' + (r.progress * 100) + '%"></div>' : '') +
     '<span style="position:relative;flex:none;width:56px;align-self:stretch;border-radius:6px 0 0 6px;background:#d6ac28;display:grid;place-items:end center;overflow:hidden">' +
       animal(pet, { width: 48, height: 51, objectFit: 'cover', animation: chosen ? 'apJoy .55s ease-out' : 'none' }) + '</span>' +
     '<span style="position:relative;margin-left:18px;font-size:27px;letter-spacing:.05em;white-space:nowrap;color:' + (chosen ? '#d2401a' : '#4a2c12') + '">' + esc(r.label) + '</span>' +
@@ -1172,6 +1182,8 @@ function receive(message) {
       }
       state.lang = launcherLanguage();
     }
+  } else if (message.type === 'packProgress') {
+    state.packProgress = message.fraction < 0 ? null : message.fraction;
   } else if (message.type === 'progress') {
     state.status = 'preparing'; state.stage = message.stage; state.fraction = message.fraction; state.toast = '';
   } else if (message.type === 'finished') {

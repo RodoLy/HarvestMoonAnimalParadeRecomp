@@ -121,6 +121,29 @@
       }
     },
     {
+      "id": "antialiasing",
+      "label": "Anti-aliasing (MSAA)",
+      "help": "Smooths the jagged edges of the models. It asks more of the graphics card, above all at high resolutions.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/msaa": "1"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/msaa": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "video/msaa": "1"
+      }
+    },
+    {
       "id": "interpolation",
       "label": "Frame interpolation",
       "help": "The game runs at 30 FPS; interpolation shows more frames without changing its speed.",

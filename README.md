@@ -36,6 +36,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Wide picture** | *F10 > Graphics > Picture > Wide* fills a widescreen window: the 3D cameras see more at the sides, and the menus and text keep their shape in the middle. |
 | **Frame interpolation** | The game runs at 30 FPS; *F10 > Graphics > Frame interpolation* shows 60, 120 or 180 FPS by inserting frames in between. The game's own speed does not change. |
 | **Up to 4K** | *Resolution* in the launcher (or *F10 > Graphics*) draws the game at 720p, 960p, 1440p, 4K or the window's own size instead of the Wii's 480p. 4K asks a lot of the graphics card. |
+| **Anti-aliasing** | *Anti-aliasing (MSAA)* in the launcher (or *F10 > Graphics*) smooths the jagged edges of the models with 4x MSAA, the only count WebGPU allows besides off. It applies when the game starts, and asks more of the graphics card at high resolutions. |
 | **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. On Android, long-press the app's icon > **HD textures**. It can also be done by hand, and you can save the game's textures to make a pack. [See below](#hd-textures). |
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
@@ -208,7 +209,7 @@ yet.
 ### The launcher
 
 The launcher prepares and starts the game and holds its main settings: the language, the
-picture, frame interpolation, resolution, fullscreen and the graphics API. **Controls** shows on
+picture, frame interpolation, resolution, anti-aliasing, fullscreen and the graphics API. **Controls** shows on
 top whether a controller is connected (and which), and gives every Wii Remote and Nunchuk button,
 and fast-forward, any key or controller button, in two columns; real Wii Remotes are set up there
 too. It speaks English or Spanish, and is driven with the mouse, the keyboard or a controller

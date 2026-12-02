@@ -36,6 +36,7 @@ menú **F10** dentro del juego.
 | **Imagen ancha** | *F10 > Graphics > Picture > Wide* llena una ventana panorámica: las cámaras 3D ven más a los lados, y los menús y textos conservan su forma en el centro. |
 | **Interpolación de cuadros** | El juego corre a 30 FPS; *F10 > Graphics > Frame interpolation* muestra 60, 120 o 180 FPS metiendo cuadros intermedios. La velocidad del juego no cambia. |
 | **Hasta 4K** | La *Resolución* en el launcher (o en *F10 > Graphics*) dibuja el juego a 720p, 960p, 1440p, 4K o al tamaño de la ventana en lugar de los 480p de la Wii. 4K le pide mucho a la tarjeta gráfica. |
+| **Antialiasing** | El *Antialiasing (MSAA)* en el launcher (o en *F10 > Graphics*) suaviza los bordes dentados de los modelos con MSAA 4x, el único valor que permite WebGPU además de apagado. Se aplica al abrir el juego, y pide más a la tarjeta gráfica con mucha resolución. |
 | **Texturas HD** | Los packs de texturas hechos para Dolphin toman el lugar de las texturas del juego: en Opciones del launcher, **Instalar un pack de texturas…** y eliges el `.zip` o `.7z` del pack. En Android, mantén presionado el ícono de la app > **Texturas HD**. También se puede hacer a mano, y puedes guardar las texturas del juego para hacer un pack. [Ver abajo](#texturas-hd). |
 | **Carga rápida** | Siempre activa: el cambio de zona (el fundido a negro, la carga y el letrero del lugar) va hasta ocho veces más rápido, lo que permita la PC, igual que las demás pantallas negras. Mientras la pantalla está en negro no se dibuja el mundo 3D de detrás, así que hasta una PC lenta pasa rápido. Mantener **Tab** (o la tecla o el botón del control que elijas) acelera todo (apagado de inicio; se activa en el launcher o en F10). |
 | **Cámara libre** | Un mod, apagado de inicio (launcher > Mods): al aire libre el stick derecho gira la cámara alrededor del personaje por completo y la inclina, R3 la regresa. [Ver abajo](#cámara-libre). |
@@ -210,7 +211,7 @@ dispositivos.
 ### El launcher
 
 El launcher prepara y abre el juego y tiene sus ajustes principales: el idioma, la imagen, la
-interpolación de cuadros, la resolución, la pantalla completa y la API gráfica. **Controles**
+interpolación de cuadros, la resolución, el antialiasing, la pantalla completa y la API gráfica. **Controles**
 dice arriba si hay un control conectado (y cuál), y a cada botón del Wii Remote y del Nunchuk, y al
 avance rápido, le da cualquier tecla o botón del control, en dos columnas; ahí mismo se configuran
 los Wii Remotes reales. Está en inglés o en español, y se usa con el mouse, el teclado o un control

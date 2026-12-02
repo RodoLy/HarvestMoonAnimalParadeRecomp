@@ -36,6 +36,7 @@
 #include <mach-o/dyld.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -43,6 +44,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <random>
@@ -85,6 +87,20 @@ std::string RunAndRead(const std::string& command) {
     pclose(pipe);
     const auto newline = out.find('\n');
     return Trim(newline == std::string::npos ? out : out.substr(0, newline));
+}
+
+// Runs a shell command and hands every line it writes (output and errors together) to onLine.
+// Returns true when it ended well.
+bool RunReadingLines(const std::string& command, const std::function<void(const std::string&)>& onLine) {
+    FILE* pipe = popen((command + " 2>&1").c_str(), "r");
+    if (!pipe) return false;
+    char buffer[4096];
+    while (fgets(buffer, sizeof(buffer), pipe)) {
+        std::string line = buffer;
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+        if (!line.empty()) onLine(line);
+    }
+    return pclose(pipe) == 0;
 }
 
 bool HasCommand(const char* name) {
@@ -399,15 +415,27 @@ void InstallTexturePack() {
     if (chosen.empty()) return;
     const fs::path archive = chosen;
     const fs::path folder = NewTexturePackFolder(archive);
-    std::string command;
+    const std::string a = Quoted(archive.string());
+    const std::string f = Quoted(folder.string());
+    // Each tool lists the pack first, one line per file, and then names each file as it comes out,
+    // so the row fills as a bar.
+    std::string list, command;
 #ifdef __APPLE__
-    command = "tar -xf " + Quoted(archive.string()) + " -C " + Quoted(folder.string());
+    list = "tar -tf " + a;
+    command = "tar -xvf " + a + " -C " + f;
 #else
     const bool sevenZip = archive.extension() == ".7z" || archive.extension() == ".7Z";
-    if (HasCommand("bsdtar")) command = "bsdtar -xf " + Quoted(archive.string()) + " -C " + Quoted(folder.string());
-    else if (!sevenZip && HasCommand("unzip")) command = "unzip -q -o " + Quoted(archive.string()) + " -d " + Quoted(folder.string());
-    else if (sevenZip && HasCommand("7z")) command = "7z x -y -o" + Quoted(folder.string()) + " " + Quoted(archive.string());
-    else if (sevenZip && HasCommand("7zz")) command = "7zz x -y -o" + Quoted(folder.string()) + " " + Quoted(archive.string());
+    if (HasCommand("bsdtar")) {
+        list = "bsdtar -tf " + a;
+        command = "bsdtar -xvf " + a + " -C " + f;
+    } else if (!sevenZip && HasCommand("unzip")) {
+        list = "unzip -Z1 " + a;
+        command = "unzip -o " + a + " -d " + f;
+    } else if (sevenZip && (HasCommand("7z") || HasCommand("7zz"))) {
+        const std::string tool = HasCommand("7z") ? "7z" : "7zz";
+        list = tool + " l -ba " + a;
+        command = tool + " x -y -bb1 -o" + f + " " + a;
+    }
     if (command.empty()) {
         PostToPage(ToastJson("packNoTool"));
         return;
@@ -417,8 +445,24 @@ void InstallTexturePack() {
     fs::create_directories(folder, error);
     g_installingPack = true;
     PostToPage(ToastJson("packInstalling"));
-    std::thread([command, folder] {
-        const bool unpacked = std::system((command + " >/dev/null 2>&1").c_str()) == 0;
+    PostToPage(PackProgressJson(0));
+    std::thread([list, command, folder] {
+        size_t total = 0;
+        RunReadingLines(list, [&](const std::string&) { ++total; });
+        size_t done = 0;
+        double sent = 0;
+        auto sentAt = std::chrono::steady_clock::now();
+        const bool unpacked = RunReadingLines(command, [&](const std::string&) {
+            if (total == 0) return;
+            const double fraction = std::min(1.0, static_cast<double>(++done) / static_cast<double>(total));
+            const auto now = std::chrono::steady_clock::now();
+            if (fraction - sent >= 0.01 || now - sentAt >= std::chrono::milliseconds(250)) {
+                PostToPage(PackProgressJson(fraction));
+                sent = fraction;
+                sentAt = now;
+            }
+        });
+        PostToPage(PackProgressJson(-1));
         const char* result = "packInstalled";
         if (!unpacked) {
             std::error_code ignored;

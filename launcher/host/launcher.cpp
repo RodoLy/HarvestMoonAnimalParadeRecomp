@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -425,9 +426,51 @@ bool ChooseDisc() {
     return true;
 }
 
+// Runs a command line without a window and hands every line it writes (output and errors together)
+// to onLine. Returns its exit code, or -1 when it could not be started.
+int RunReadingLines(std::wstring command, const std::function<void(const std::string&)>& onLine) {
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    HANDLE readEnd = nullptr, writeEnd = nullptr;
+    if (!CreatePipe(&readEnd, &writeEnd, &inherit, 0)) return -1;
+    SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW startup{sizeof(startup)};
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = writeEnd;
+    startup.hStdError = writeEnd;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION process{};
+    const BOOL started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                        nullptr, &startup, &process);
+    CloseHandle(writeEnd);
+    if (!started) {
+        CloseHandle(readEnd);
+        return -1;
+    }
+    CloseHandle(process.hThread);
+    std::string pending;
+    char buffer[8192];
+    DWORD read = 0;
+    while (ReadFile(readEnd, buffer, sizeof(buffer), &read, nullptr) && read) {
+        pending.append(buffer, read);
+        size_t end;
+        while ((end = pending.find_first_of("\r\n")) != std::string::npos) {
+            if (end > 0) onLine(pending.substr(0, end));
+            pending.erase(0, end + 1);
+        }
+    }
+    if (!pending.empty()) onLine(pending);
+    CloseHandle(readEnd);
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hProcess);
+    return static_cast<int>(exitCode);
+}
+
 // An HD texture pack: chosen in a file window (a .zip or .7z, as it was downloaded) and unpacked
-// with Windows' own tar.exe into texture_replacements, in the background. The page hears how it went
-// and gets the new list of packs.
+// with Windows' own tar.exe into texture_replacements, in the background. tar lists the pack first,
+// so the page can fill the row as a bar while each file comes out (tar -v names each one). The page
+// hears how it went and gets the new list of packs.
 std::atomic<bool> g_installingPack{false};
 
 void InstallTexturePack() {
@@ -446,21 +489,30 @@ void InstallTexturePack() {
     fs::create_directories(folder, error);
     g_installingPack = true;
     PostToPage(ToastJson("packInstalling"));
+    PostToPage(PackProgressJson(0));
     std::thread([archive, folder] {
         wchar_t system[MAX_PATH] = L"";
         GetSystemDirectoryW(system, MAX_PATH);
-        std::wstring command = L"\"" + std::wstring(system) + L"\\tar.exe\" -xf \"" + archive.wstring() +
-                               L"\" -C \"" + folder.wstring() + L"\"";
-        STARTUPINFOW startup{sizeof(startup)};
-        PROCESS_INFORMATION process{};
-        DWORD exitCode = 1;
-        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                           &startup, &process)) {
-            WaitForSingleObject(process.hProcess, INFINITE);
-            GetExitCodeProcess(process.hProcess, &exitCode);
-            CloseHandle(process.hThread);
-            CloseHandle(process.hProcess);
-        }
+        const std::wstring tar = L"\"" + std::wstring(system) + L"\\tar.exe\"";
+        // How many files and folders the pack holds, to know how far along the unpacking is.
+        size_t total = 0;
+        RunReadingLines(tar + L" -tf \"" + archive.wstring() + L"\"", [&](const std::string&) { ++total; });
+        size_t done = 0;
+        double sent = 0;
+        auto sentAt = std::chrono::steady_clock::now();
+        const int exitCode = RunReadingLines(
+            tar + L" -xvf \"" + archive.wstring() + L"\" -C \"" + folder.wstring() + L"\"",
+            [&](const std::string&) {
+                if (total == 0) return;
+                const double fraction = std::min(1.0, static_cast<double>(++done) / static_cast<double>(total));
+                const auto now = std::chrono::steady_clock::now();
+                if (fraction - sent >= 0.01 || now - sentAt >= std::chrono::milliseconds(250)) {
+                    PostToPage(PackProgressJson(fraction));
+                    sent = fraction;
+                    sentAt = now;
+                }
+            });
+        PostToPage(PackProgressJson(-1));
         const char* result = "packInstalled";
         if (exitCode != 0) {
             std::error_code ignored;
