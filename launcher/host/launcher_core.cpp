@@ -42,7 +42,8 @@ bool IsVersion(const std::string& text) {
 std::string BareVersion() {
     std::string version = Trim(ReadText(Root() / "version.txt"));
     if (!version.empty() && version[0] == 'v') version.erase(0, 1);
-    return version;
+    // The Android app's says its build too, "v0.2.8 (4)": the version is what comes before it.
+    return version.substr(0, version.find(' '));
 }
 
 // ---------------------------------------------------------------------------------------------

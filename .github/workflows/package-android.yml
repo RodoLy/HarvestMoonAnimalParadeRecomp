@@ -146,11 +146,15 @@ jobs:
             -d "$shell/classes" "@$shell/sources.txt"
           "$BUILD_TOOLS/d8" --release --min-api 30 --lib "$ANDROID_JAR" --output "$shell/dex" \
             $(find "$shell/classes" -name '*.class')
-          # VERSION 1.2.3 is versionCode 10203.
+          # VERSION 1.2.3 with android/BUILD 4 is versionCode 1020304 and versionName "1.2.3 (4)":
+          # an app rebuilt for the same version (BUILD one higher) installs over the last one and
+          # says which one it is (android/README.md).
           version=$(tr -d '[:space:]' < VERSION)
+          build=$(tr -d '[:space:]' < android/BUILD)
+          test "$build" -ge 1 && test "$build" -le 99
           IFS=. read -r major minor patch <<< "$version"
-          code=$(( major * 10000 + minor * 100 + patch ))
-          sed -e "s/@VERSION_CODE@/$code/" -e "s/@VERSION_NAME@/$version/" android/AndroidManifest.xml > "$shell/AndroidManifest.xml"
+          code=$(( (major * 10000 + minor * 100 + patch) * 100 + build ))
+          sed -e "s/@VERSION_CODE@/$code/" -e "s/@VERSION_NAME@/$version ($build)/" android/AndroidManifest.xml > "$shell/AndroidManifest.xml"
           "$BUILD_TOOLS/aapt2" compile --dir android/res -o "$shell/res.zip"
           "$BUILD_TOOLS/aapt2" link -o "$shell/AnimalParade-shell.apk" -I "$ANDROID_JAR" \
             --manifest "$shell/AndroidManifest.xml" "$shell/res.zip"

@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The Android app around the game (android/README.md). versionCode and versionName are filled in
-  from VERSION when the shell is built (.github/workflows/package-android.yml).
+  from VERSION and android/BUILD when the shell is built (.github/workflows/package-android.yml).
 
-  La app de Android alrededor del juego. versionCode y versionName se llenan desde VERSION.
+  La app de Android alrededor del juego. versionCode y versionName se llenan desde VERSION y
+  android/BUILD.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.hmaprecomp.animalparade"

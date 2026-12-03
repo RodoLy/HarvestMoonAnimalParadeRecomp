@@ -26,6 +26,12 @@ The app's folder on the device is `Android/data/io.github.hmaprecomp.animalparad
 `Game/` (unpacked by the app), `UserData/` (settings, saves, logs), `Disc/DATA/` (the disc, copied
 by the player or by `build-android` with adb) and `portable.txt`.
 
+The app's version is `VERSION` and `android/BUILD`: 0.2.8 with build 4 is versionName "0.2.8 (4)"
+and versionCode 20804, and the launcher shows "v0.2.8 (4)". To fix only the Android app, raise
+`android/BUILD` by one, run the Android add-on and replace the APK in that version's release:
+`VERSION` and the computer packages stay as they are. With a new `VERSION`, `android/BUILD` goes
+back to 1.
+
 ### The on-screen controller
 
 `[input] touch_controls` in `Config.toml`: `"auto"` (the default: on in Android), `true` or `false`.
@@ -70,6 +76,12 @@ NDK, el juego es `libmain.so`, `main.cpp` exporta `SDL_main`, `runtime_config.h`
 
 La carpeta de la app en el dispositivo es `Android/data/io.github.hmaprecomp.animalparade/files`:
 `Game/`, `UserData/`, `Disc/DATA/` y `portable.txt`.
+
+La versión de la app es `VERSION` más `android/BUILD`: 0.2.8 con la compilación 4 es "0.2.8 (4)"
+(versionCode 20804), y el launcher muestra "v0.2.8 (4)". Para arreglar solo la app de Android,
+sube `android/BUILD` en uno, corre el complemento de Android y reemplaza el APK en el release de esa
+versión: `VERSION` y los paquetes de computadora se quedan igual. Con un `VERSION` nuevo,
+`android/BUILD` vuelve a 1.
 
 ### El control en pantalla
 

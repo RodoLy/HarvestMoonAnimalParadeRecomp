@@ -1366,8 +1366,9 @@ function closeWhatsNew() {
   render();
 }
 let lookedForUpdate = false;
-// version.txt says "v0.2.3"; GitHub's tags too, and the comparisons use the numbers alone.
-const bareVersion = () => String(state.version || '').replace(/^v/, '');
+// version.txt says "v0.2.3"; GitHub's tags too, and the comparisons use the numbers alone. The
+// Android app's says its build too, "v0.2.8 (4)": the version is what comes before it.
+const bareVersion = () => String(state.version || '').replace(/^v/, '').split(' ')[0];
 
 // "0.2.10" is newer than "0.2.9": each part as a number.
 function newer(a, b) {
