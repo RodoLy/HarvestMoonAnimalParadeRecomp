@@ -143,6 +143,41 @@ function Expand-DiscImage([string]$Image) {
 
 # ---------------------------------------------------------------- the package's programs
 
+# A newer package unzipped over an older one (by hand, or by the launcher's update) adds and
+# replaces files but removes none. package-files.txt lists every file the package brings in the
+# folders that hold nothing but the package; anything else in them was left by an older version
+# (most of the compiler, before the packages were trimmed) and goes.
+# Un paquete nuevo descomprimido sobre uno viejo agrega y reemplaza archivos, pero no quita
+# ninguno. package-files.txt dice qué archivos trae el paquete en las carpetas que solo son suyas;
+# lo demás que haya en ellas lo dejó una versión anterior y se borra.
+$packageFolders = 'Toolkit', 'BuildWorkspace\Dependencies', 'Launcher', 'licenses'
+function Remove-OldPackageFiles {
+    $list = Join-Path $root 'package-files.txt'
+    if (-not (Test-Path -LiteralPath $list -PathType Leaf)) { return }
+    $wanted = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($line in [IO.File]::ReadAllLines($list)) { if ($line.Trim()) { [void]$wanted.Add($line.Trim()) } }
+    $removed = 0
+    foreach ($owned in $packageFolders) {
+        $folder = Join-Path $root $owned
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        foreach ($file in [IO.Directory]::GetFiles($folder, '*', [IO.SearchOption]::AllDirectories)) {
+            $relative = $file.Substring($root.Length).TrimStart('\')
+            if ($wanted.Contains($relative)) { continue }
+            Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+            $removed++
+        }
+        # The folders that were left empty, deepest first.
+        Get-ChildItem -LiteralPath $folder -Directory -Recurse -Force |
+            Sort-Object { $_.FullName.Length } -Descending |
+            Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force | Select-Object -First 1) } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    if ($removed -gt 0) {
+        Write-Host "Removed $removed files an older version left / Se borraron $removed archivos de una versión anterior"
+    }
+}
+Remove-OldPackageFiles
+
 # Windows marks every file unzipped from a download as coming from the internet, and App Control
 # (Smart App Control) then may refuse to start a program that is not signed, like this package's
 # translator. They are the package's own programs, so the mark comes off them and their libraries.

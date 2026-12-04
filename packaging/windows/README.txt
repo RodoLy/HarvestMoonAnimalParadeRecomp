@@ -30,8 +30,9 @@ Settings, saves and logs are in UserData\. The disc image is remembered in
 UserData\disc.txt.
 
 When a new version is out, the launcher's Game tab shows "Update to vX" at the top: it
-downloads it, puts it over this folder (UserData stays) and opens again. Options >
-Look for new versions turns that off.
+downloads it, puts it over this folder (UserData stays) and opens again. The files the
+new version no longer has are removed, also when you unzip a new package over this folder
+yourself. Options > Look for new versions turns that off.
 
 This is early work. If the game stops, the window says why (often an address the native
 code does not know yet in this game). Please report that message and the newest file in
@@ -92,7 +93,8 @@ se recuerda en UserData\disc.txt.
 
 Cuando sale una versión nueva, la pestaña Juego del launcher muestra arriba "Actualizar
 a la vX": la baja, la pone encima de esta carpeta (UserData se queda) y se abre otra vez.
-Opciones > Buscar versiones nuevas lo apaga.
+Se borran los archivos que la versión nueva ya no trae, también si tú descomprimes un
+paquete nuevo encima de esta carpeta. Opciones > Buscar versiones nuevas lo apaga.
 
 Esto va empezando. Si el juego se detiene, la ventana dice por qué (muchas veces una
 dirección que el código nativo todavía no conoce en este juego). Reporta ese mensaje y el

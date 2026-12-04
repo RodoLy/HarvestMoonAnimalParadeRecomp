@@ -215,6 +215,14 @@ jobs:
           Copy-Item LICENSE (Join-Path $env:PACKAGE 'licenses\harvest-moon-animal-parade-recomp.txt')
           Copy-Item (Join-Path $wc 'LICENSE') (Join-Path $env:PACKAGE 'licenses\wiicompiled.txt')
           Copy-Item (Join-Path $wc 'THIRD-PARTY-NOTICES.md') (Join-Path $env:PACKAGE 'licenses\wiicompiled-third-party.md')
+          # Every file of the folders that hold nothing but the package: unzipped over an older
+          # version, play.ps1 removes from those folders whatever is not on this list.
+          $base = (Resolve-Path $env:PACKAGE).ProviderPath.TrimEnd('\')
+          $listed = foreach ($owned in 'Toolkit', 'BuildWorkspace\Dependencies', 'Launcher', 'licenses') {
+            Get-ChildItem (Join-Path $base $owned) -Recurse -File -Force |
+              ForEach-Object { $_.FullName.Substring($base.Length).TrimStart('\') }
+          }
+          Set-Content (Join-Path $base 'package-files.txt') $listed -Encoding UTF8
 
       # Players run play.ps1 under Windows PowerShell 5.1, whatever shell built the package, so the
       # package is accepted (or not) here exactly the way it will be on their computers.
@@ -281,6 +289,9 @@ jobs:
           [IO.File]::WriteAllBytes("$fake\sys\boot.bin", [Text.Encoding]::ASCII.GetBytes('RMCP01' + ("`0" * 26)))
           Set-Content "$fake\sys\main.dol" 'not a game'
           Set-Content "$fake\sys\fst.bin" 'not a game'
+          # A file an older version left in the compiler's folder: play.ps1 removes it, and nothing else.
+          $leftover = Join-Path $env:PACKAGE 'Toolkit\llvm-mingw\left-by-an-older-version.txt'
+          Set-Content $leftover 'an older version'
           # The script is meant to fail here, and Windows PowerShell turns a program's error output
           # into an error of its own when $ErrorActionPreference is Stop.
           $ErrorActionPreference = 'Continue'
@@ -289,6 +300,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Write-Host $output
           if ($output -notmatch 'This disc is RMCP01') { throw 'play.ps1 did not stop at the disc check.' }
+          if (Test-Path -LiteralPath $leftover) { throw 'play.ps1 did not remove a file an older version left.' }
+          $listedCount = @(Get-Content (Join-Path $env:PACKAGE 'package-files.txt') | Where-Object { $_.Trim() }).Count
+          $presentCount = @(foreach ($owned in 'Toolkit', 'BuildWorkspace\Dependencies', 'Launcher', 'licenses') {
+            Get-ChildItem (Join-Path $env:PACKAGE $owned) -Recurse -File -Force }).Count
+          if ($presentCount -ne $listedCount) { throw "play.ps1 removed files of the package ($presentCount of $listedCount are left)." }
+          Write-Host "Package files: $presentCount, as listed"
           # And the disc tool it extracts images with has to start on a clean Windows.
           & (Join-Path $env:PACKAGE 'Toolkit\nodtool.exe') --help
           if ($LASTEXITCODE -ne 0) { throw 'nodtool does not start.' }
