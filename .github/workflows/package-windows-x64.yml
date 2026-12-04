@@ -155,10 +155,17 @@ jobs:
           foreach ($tool in 'llvm-mingw', 'CMake', 'Ninja') {
             Copy-Item (Join-Path $artifacts "portable-tools\$tool") (Join-Path $toolkit $tool) -Recurse
           }
-          Remove-Item (Join-Path $toolkit 'llvm-mingw\python') -Recurse -Force -ErrorAction SilentlyContinue
+          # Only what preparing the game uses: llvm-mingw for this processor alone (about half of it
+          # goes), and CMake without its manuals, ctest and cpack (tests and installers; preparing the
+          # game only configures and builds).
+          python tools/trim_llvm_mingw.py (Join-Path $toolkit 'llvm-mingw') --processor x86_64
+          if ($LASTEXITCODE -ne 0) { throw 'llvm-mingw could not be trimmed.' }
           Remove-Item (Join-Path $toolkit 'CMake\bin\cmake-gui.exe') -Force -ErrorAction SilentlyContinue
-          Get-ChildItem (Join-Path $toolkit 'llvm-mingw\bin') -File |
-            Where-Object { $_.Name -like 'lldb*' -or $_.Name -like 'liblldb*' } | Remove-Item -Force
+          foreach ($unused in 'doc\cmake\html', 'doc\cmake\CMake.qch', 'man', 'bin\ctest.exe', 'bin\cpack.exe') {
+            Remove-Item (Join-Path $toolkit "CMake\$unused") -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Get-ChildItem (Join-Path $toolkit 'CMake\share') -Directory -Filter 'cmake-*' |
+            ForEach-Object { Remove-Item (Join-Path $_.FullName 'Help') -Recurse -Force -ErrorAction SilentlyContinue }
           New-Item -ItemType Directory -Force -Path (Join-Path $toolkit 'Translator') | Out-Null
           Copy-Item (Join-Path $env:PUBLISH 'translator\Translator.Cli.exe') (Join-Path $toolkit 'Translator')
           Copy-Item (Join-Path $env:PUBLISH 'nodtool.exe') $toolkit
@@ -187,6 +194,10 @@ jobs:
           Copy-Item (Join-Path $wc 'projects\animal-parade') (Join-Path $workspace 'projects\animal-parade') -Recurse
           Copy-Item (Join-Path $wc 'Launcher\NativeBuildFlags.ps1') $workspace
           Copy-Item (Join-Path $artifacts 'dependencies') (Join-Path $workspace 'Dependencies') -Recurse
+          # Only the C++/WinRT headers the runtime includes, and the libraries without their
+          # documents, tests, examples and tools (tools/trim_build_workspace.py).
+          python tools/trim_build_workspace.py $workspace
+          if ($LASTEXITCODE -ne 0) { throw 'BuildWorkspace could not be trimmed.' }
 
           foreach ($file in 'play.ps1', 'update.ps1', 'play.cmd', 'README.txt', 'recomplauncher-setup.cmd') {
             Copy-Item "packaging\windows\$file" $env:PACKAGE
@@ -216,6 +227,41 @@ jobs:
           . (Join-Path $workspace 'NativeBuildFlags.ps1')
           # Like play.ps1: the flags the package was built with depend on the processor of the toolkit.
           $env:MKW_TARGET_PROCESSOR = Get-MkwToolchainProcessor (Join-Path $toolkit 'llvm-mingw\bin')
+
+          # The trimmed compiler (tools/trim_llvm_mingw.py) still builds, links and runs a program for
+          # this processor, with the threads, files and resources the game's build uses.
+          $bin = Join-Path $toolkit 'llvm-mingw\bin'
+          $triple = "$($env:MKW_TARGET_PROCESSOR)-w64-mingw32"
+          $probe = 'C:\compiler-check'
+          New-Item -ItemType Directory -Force -Path $probe | Out-Null
+          Set-Content -LiteralPath "$probe\check.cpp" -Encoding ASCII -Value @'
+          #include <filesystem>
+          #include <iostream>
+          #include <thread>
+          int main() {
+              std::thread worker([] {});
+              worker.join();
+              std::cout << "compiler check: " << std::filesystem::exists(".") << std::endl;
+              return 0;
+          }
+          '@
+          Set-Content -LiteralPath "$probe\check.rc" -Encoding ASCII -Value "#include <windows.h>`r`n1 RCDATA { ""check"" }"
+          & (Join-Path $bin "$triple-windres.exe") "$probe\check.rc" -O coff -o "$probe\check-resources.o"
+          if ($LASTEXITCODE -ne 0) { throw 'The trimmed windres failed.' }
+          & (Join-Path $bin "$triple-clang++.exe") -std=c++20 -O2 "$probe\check.cpp" "$probe\check-resources.o" -o "$probe\check.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'The trimmed clang++ failed.' }
+          # The C++ runtime the program loads (libc++.dll) is the one that ships beside the game.
+          $env:PATH = "$(Join-Path $toolkit "llvm-mingw\$triple\bin");$env:PATH"
+          $answer = & "$probe\check.exe"
+          if ($LASTEXITCODE -ne 0 -or "$answer" -ne 'compiler check: 1') { throw "The program built by the trimmed compiler did not run ($answer)." }
+          Write-Host $answer
+          # Every C++/WinRT header left after tools/trim_build_workspace.py still compiles.
+          $winrt = Join-Path $workspace 'Dependencies\cppwinrt'
+          $lines = @(Get-ChildItem (Join-Path $winrt 'winrt') -Filter '*.h' -File | ForEach-Object { "#include <winrt/$($_.Name)>" })
+          Set-Content -LiteralPath "$probe\winrt.cpp" -Encoding ASCII -Value ($lines + 'int main() { return 0; }')
+          & (Join-Path $bin "$triple-clang++.exe") -std=c++20 -fsyntax-only "-I$winrt" "$probe\winrt.cpp"
+          if ($LASTEXITCODE -ne 0) { throw 'The trimmed C++/WinRT headers do not compile.' }
+          Write-Host "C++/WinRT check: $($lines.Count) headers compile"
 
           # A rejected precompiled package would make every player compile aurora from source.
           $prebuilt = Resolve-MkwNativePrebuiltDirectory (Join-Path $workspace 'Dependencies') `
