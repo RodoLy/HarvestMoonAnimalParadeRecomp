@@ -86,13 +86,23 @@ jobs:
 
       - name: Apply this project's patches to WiiCompiled
         run: |
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu; do
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           # aurora is a submodule, so its patches apply inside it.
           for patch in aurora-storage-buffer aurora-overrun-layout aurora-interpolation-30fps aurora-wide-picture aurora-thread-load aurora-readback-wait aurora-fifo-batches aurora-copy-filter aurora-wide-finite aurora-msaa-depth-copies aurora-msaa-d3d12; do
             git -C "$WIICOMPILED/aurora-main" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
+
+      # Discord Rich Presence is off, and never shows WiiCompiled's own application (its name and
+      # Mario Kart Wii icon): a fake Discord listens and each case checks what it hears.
+      - name: Test Discord Rich Presence
+        run: |
+          runtime="$WIICOMPILED/runtime"
+          g++ -std=c++20 -O1 -I"$runtime/include" -I"$runtime/third_party/toml11" \
+            "$runtime/tests/discord_presence_tests.cpp" "$runtime/src/discord_presence.cpp" -lpthread \
+            -o /tmp/discord-presence-tests
+          /tmp/discord-presence-tests
 
       # The layer has to be in runtime/include before the precompiled archives are built.
       - name: Place WiiCompiled's natives at this game's addresses

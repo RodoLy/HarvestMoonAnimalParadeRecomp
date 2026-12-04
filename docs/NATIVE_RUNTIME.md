@@ -307,6 +307,19 @@ explícita en lugar de tramos:
   Tampoco traduce las direcciones de las nativas de ese juego, que en su
   carpeta ya son las suyas. Para `emit-build-shards` hay que pasar
   `--native-source-dir projects/animal-parade/native`.
+- `patches/wiicompiled/runtime-discord-presence-off.patch` apaga Rich Presence
+  de Discord, como en la consola, y deja de usar la aplicación de Discord de
+  WiiCompiled, que salía como "Wiicompiled" con el icono de *Mario Kart Wii* y
+  el texto "Mario Kart Wii". Solo se enciende con `[discord] enabled = true` y
+  el `client_id` de una aplicación de Discord con el nombre del juego; entonces
+  dice "Harvest Moon: Animal Parade". `runtime/tests/discord_presence_tests.cpp`
+  lo prueba con un Discord falso (en el paquete de Linux de GitHub).
+  / Turns Discord Rich Presence off, as on the console, and no longer uses
+  WiiCompiled's Discord application, which showed as "Wiicompiled" with the
+  *Mario Kart Wii* icon and the text "Mario Kart Wii". It only turns on with
+  `[discord] enabled = true` and the `client_id` of a Discord application named
+  after the game; then it says "Harvest Moon: Animal Parade". The test plays a
+  fake Discord (in GitHub's Linux package).
 - El primer parche también apaga lo que es solo de *Mario Kart Wii* y correría con
   cualquier juego: su pantalla ancha dinámica (pantallas de EGG), la atenuación
   de música (su gestor de sonido) y la espera por `EGG::sSystem` antes del
