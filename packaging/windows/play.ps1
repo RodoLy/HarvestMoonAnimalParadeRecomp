@@ -312,6 +312,10 @@ try {
 
     Write-Step 'Compiling (the first time takes a while)' 'Compilando (la primera vez tarda un rato)'
     Invoke-Checked $cmake @('--build', $build, '--target', 'WiiCompiled', '--parallel', $globalJobs) 'Compiling'
+    # Ninja keeps what earlier builds made even once it is no longer part of the game (the pieces of
+    # an older version's translation), and the folder grew with every update. cleandead deletes
+    # only those; a failure here costs space, not the game.
+    try { & $ninja -C $build -t cleandead | Out-Null } catch { }
 } finally {
     Pop-Location
     $env:PATH = $oldPath

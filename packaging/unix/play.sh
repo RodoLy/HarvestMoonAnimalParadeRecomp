@@ -360,6 +360,10 @@ fi
 
 step 'Compiling (the first time takes a while)' 'Compilando (la primera vez tarda un rato)'
 "$cmake" --build "$build" --target WiiCompiled --parallel "$global_jobs"
+# Ninja keeps what earlier builds made even once it is no longer part of the game (the pieces of an
+# older version's translation), and the folder grew with every update. cleandead deletes only those;
+# a failure here costs space, not the game.
+"$ninja" -C "$build" -t cleandead > /dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- the game folder
 
