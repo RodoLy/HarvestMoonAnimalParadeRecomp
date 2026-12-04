@@ -23,6 +23,10 @@
 //   update       download a newer version with update.ps1, then close so that it can be put in
 //                place (the script opens the launcher again)
 //   setUiLanguage, seenWhatsNew, minimize, drag, exit
+//   droppedDisc  a file dropped on the window, sent with the message: a disc image is remembered and
+//                prepared like a chosen one, anything else gets a word on the page (DroppedFilePath);
+//                on an old WebView2, WebView2 opens the file instead and that is caught
+//                (OnNavigationStarting)
 //
 // What the launcher does on every system (the settings, the controls, what the page is told) is in
 // launcher_core.cpp; this file is the Windows window around it.
@@ -42,6 +46,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <xinput.h>
 
 #include <algorithm>
@@ -572,6 +577,154 @@ void OnPageMessage(const std::wstring& json) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// A file dropped on the window.
+//
+// The page takes the drop itself and sends the file along with a message (launcher.js,
+// postMessageWithAdditionalObjects); DroppedFilePath reads its path. Left to WebView2, a dropped
+// .rvz or .iso became a download, with Edge's download window instead of the disc being prepared.
+//
+// The bundled WebView2.h (OpenWebView2Loader, 2022) is older than the three interfaces this needs,
+// so they are declared here as in Microsoft's WebView2.h (SDK 1.0.1661 and later), with their IIDs.
+// A WebView2 too old to have them never gets the file from the page: there the page leaves the drop
+// to WebView2, which opens the file, and OnNavigationStarting catches that.
+//
+// Un archivo soltado en la ventana: la página lo manda con un mensaje y aquí se lee su ruta. Un
+// disco se prepara como si se hubiera elegido; cualquier otra cosa da un aviso en la página.
+
+struct ICoreWebView2File : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE get_Path(LPWSTR* path) = 0;
+};
+struct ICoreWebView2ObjectCollectionView : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE get_Count(UINT32* count) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetValueAtIndex(UINT32 index, IUnknown** value) = 0;
+};
+struct ICoreWebView2WebMessageReceivedEventArgs2 : public ICoreWebView2WebMessageReceivedEventArgs {
+    virtual HRESULT STDMETHODCALLTYPE get_AdditionalObjects(ICoreWebView2ObjectCollectionView** objects) = 0;
+};
+const IID kWebMessageArgs2Iid = {0x06fc7ab7, 0xc90c, 0x4297, {0x93, 0x89, 0x33, 0xca, 0x01, 0xcf, 0x6d, 0x5e}};
+const IID kFileIid = {0xf2c19559, 0x6bc1, 0x4583, {0xa7, 0x57, 0x90, 0x02, 0x1b, 0xe9, 0xaf, 0xec}};
+
+// The path of the first file sent with a page message; empty when the message brought none.
+std::wstring DroppedFilePath(ICoreWebView2WebMessageReceivedEventArgs* args) {
+    std::wstring path;
+    ICoreWebView2WebMessageReceivedEventArgs2* withObjects = nullptr;
+    if (FAILED(args->QueryInterface(kWebMessageArgs2Iid, reinterpret_cast<void**>(&withObjects))) || !withObjects) return path;
+    ICoreWebView2ObjectCollectionView* objects = nullptr;
+    UINT32 count = 0;
+    if (SUCCEEDED(withObjects->get_AdditionalObjects(&objects)) && objects && SUCCEEDED(objects->get_Count(&count))) {
+        for (UINT32 index = 0; index < count && path.empty(); ++index) {
+            IUnknown* object = nullptr;
+            if (FAILED(objects->GetValueAtIndex(index, &object)) || !object) continue;
+            ICoreWebView2File* file = nullptr;
+            if (SUCCEEDED(object->QueryInterface(kFileIid, reinterpret_cast<void**>(&file))) && file) {
+                LPWSTR value = nullptr;
+                if (SUCCEEDED(file->get_Path(&value)) && value) {
+                    path = value;
+                    CoTaskMemFree(value);
+                }
+                file->Release();
+            }
+            object->Release();
+        }
+    }
+    if (objects) objects->Release();
+    withObjects->Release();
+    return path;
+}
+
+// The kinds of disc image the file dialog of ChooseDisc offers.
+bool IsDiscImage(const fs::path& path) {
+    std::wstring extension = path.extension().wstring();
+    for (auto& letter : extension) letter = static_cast<wchar_t>(towlower(letter));
+    return extension == L".rvz" || extension == L".iso" || extension == L".wbfs" || extension == L".wia" || extension == L".ciso";
+}
+
+// A disc image is taken as the disc chosen and prepared; anything else gets a word on the page.
+// Whether it is this game's disc, play.ps1 checks, as with a chosen one.
+void TakeDroppedFile(const fs::path& path) {
+    if (g_updating || g_prep.running) return;
+    std::error_code error;
+    if (!IsDiscImage(path) || !fs::is_regular_file(path, error)) {
+        PostToPage(ToastJson("notADisc"));
+        return;
+    }
+    // play.ps1 reads the disc from here, as after ChooseDisc.
+    WriteText(DiscFile(), Utf8(path.wstring()) + "\r\n");
+    StartPreparation(false);
+}
+
+// The page itself is the only thing WebView2 may open. Anything else is cancelled; a file it was
+// about to open is a dropped one (on a WebView2 without the interfaces above).
+HRESULT OnNavigationStarting(ICoreWebView2NavigationStartingEventArgs* args) {
+    LPWSTR uri = nullptr;
+    if (FAILED(args->get_Uri(&uri)) || !uri) return S_OK;
+    const std::wstring target = uri;
+    CoTaskMemFree(uri);
+    const std::wstring page = L"file:///" + (Root() / "Launcher" / "index.html").generic_wstring();
+    if (_wcsicmp(target.c_str(), page.c_str()) == 0) return S_OK;
+    args->put_Cancel(TRUE);
+    wchar_t path[MAX_PATH * 4];
+    DWORD length = static_cast<DWORD>(std::size(path));
+    if (target.rfind(L"file:", 0) == 0 && SUCCEEDED(PathCreateFromUrlW(target.c_str(), path, &length, 0))) {
+        TakeDroppedFile(path);
+    }
+    return S_OK;
+}
+
+// WebView2's own loader adds WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS to the command line of the browser
+// it starts; OpenWebView2Loader does not, so the launcher passes the variable on itself, as these
+// options. The package workflow opens WebView2's DevTools port that way to drop files on the page
+// (tools/test_launcher_drop.py); a player never sets it.
+class BrowserArguments final : public ICoreWebView2EnvironmentOptions {
+public:
+    explicit BrowserArguments(std::wstring arguments) : arguments_(std::move(arguments)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
+        // Only this first version of the options: a newer one asked for has methods this lacks.
+        static const IID kOptionsIid = {0x2fde08a8, 0x1e9a, 0x4766, {0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5}};
+        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, kOptionsIid)) {
+            *object = nullptr;
+            return E_NOINTERFACE;
+        }
+        *object = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG left = --references_;
+        if (left == 0) delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR* value) override { return Copy(arguments_, value); }
+    HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR value) override {
+        arguments_ = value ? value : L"";
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_Language(LPWSTR* value) override { return Copy(L"", value); }
+    HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR) override { return S_OK; }
+    // The oldest runtime the launcher works with: WebView2's first release.
+    HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR* value) override { return Copy(L"86.0.616.0", value); }
+    HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL* allow) override {
+        *allow = FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL) override { return S_OK; }
+
+private:
+    static HRESULT Copy(const std::wstring& text, LPWSTR* value) {
+        const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+        *value = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+        if (!*value) return E_OUTOFMEMORY;
+        std::memcpy(*value, text.c_str(), bytes);
+        return S_OK;
+    }
+
+    std::atomic<ULONG> references_{1};
+    std::wstring arguments_;
+};
+
 void ResizePage() {
     if (!g_controller) return;
     RECT bounds;
@@ -581,7 +734,11 @@ void ResizePage() {
 
 void CreatePage() {
     const std::wstring dataFolder = (UserData() / "Cache" / "Launcher").wstring();
-    const HRESULT result = CreateCoreWebView2EnvironmentWithOptions(nullptr, dataFolder.c_str(), nullptr,
+    BrowserArguments* options = nullptr;
+    wchar_t arguments[1024];
+    const DWORD length = GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", arguments, 1024);
+    if (length > 0 && length < 1024) options = new BrowserArguments(arguments);
+    const HRESULT result = CreateCoreWebView2EnvironmentWithOptions(nullptr, dataFolder.c_str(), options,
         new Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
             [](HRESULT error, ICoreWebView2Environment* environment) -> HRESULT {
                 if (FAILED(error) || !environment) return error;
@@ -606,12 +763,23 @@ void CreatePage() {
                             g_webview->add_WebMessageReceived(
                                 new Callback<ICoreWebView2WebMessageReceivedEventHandler, ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs*>(
                                     [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                        const std::wstring dropped = DroppedFilePath(args);
+                                        if (!dropped.empty()) {
+                                            TakeDroppedFile(dropped);
+                                            return S_OK;
+                                        }
                                         LPWSTR json = nullptr;
                                         if (SUCCEEDED(args->get_WebMessageAsJson(&json)) && json) {
                                             OnPageMessage(json);
                                             CoTaskMemFree(json);
                                         }
                                         return S_OK;
+                                    }),
+                                &token);
+                            g_webview->add_NavigationStarting(
+                                new Callback<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*>(
+                                    [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                                        return OnNavigationStarting(args);
                                     }),
                                 &token);
 
@@ -621,6 +789,7 @@ void CreatePage() {
                             return S_OK;
                         }));
             }));
+    if (options) options->Release();
     if (FAILED(result)) {
         // No WebView2 runtime: it comes with Windows 11 and current Windows 10; older ones need it.
         if (MessageBoxW(g_window,

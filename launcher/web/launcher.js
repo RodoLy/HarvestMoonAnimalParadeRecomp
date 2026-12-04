@@ -6,6 +6,8 @@
 //                               'openLog' | 'openFolder' | 'installPack' | 'setPack' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
 //                               'setKey' | 'setPad' | 'setKeyboard' | 'resetControls' | 'setMod' |
 //                               'update', ... }
+//                            { cmd: 'droppedDisc' } + the dropped file   a file dropped on the window
+//                               (Windows: its path goes with it, see host/launcher.cpp)
 // Messages from the program: { type: 'state', ... }      everything the page shows about the game
 //                            { type: 'progress', ... }   a step of the preparation and how far it is
 //                            { type: 'finished', ... }   the preparation ended: ok, or the error
@@ -44,6 +46,8 @@ const T = {
     step: (i) => 'Paso ' + i + ' de 3: ',
     changeDisc: 'Cambiar el disco', changeDiscHint: 'Elige otra imagen del disco (.rvz, .iso, .wbfs, .wia o .ciso).',
     openLog: 'Abrir el registro', openLogHint: 'Abre el registro más nuevo de UserData\\Logs.', uiLanguage: 'Idioma', uiLanguageHint: 'El idioma del juego y del launcher. El launcher solo está en español e inglés; en los demás idiomas se ve en inglés.', noLog: 'Todavía no hay registros.',
+    notADisc: 'Eso no es una imagen de disco (.rvz, .iso, .wbfs, .wia o .ciso).',
+    dropInBrowser: 'Aquí no se puede soltar el disco: elígelo con «Preparar el juego».',
     exit: 'Salir', exitHint: 'Cierra el launcher.', cancel: 'Cancelar', cancelled: 'Se canceló la preparación.',
     prepared: 'El juego está listo.', opening: 'Abriendo el juego…', gameStarted: 'El juego está abierto. Ya puedes cerrar esta pestaña.', noDiscWindow: 'No hay una ventana para elegir archivos (zenity o kdialog). Corre ./play.sh --disc <imagen> una vez.',
     hintMove: 'Elegir', hintChange: 'Cambiar', f10: 'Menú en el juego',
@@ -122,6 +126,8 @@ const T = {
     step: (i) => 'Step ' + i + ' of 3: ',
     changeDisc: 'Change the disc', changeDiscHint: 'Choose another disc image (.rvz, .iso, .wbfs, .wia or .ciso).',
     openLog: 'Open the log', openLogHint: 'Opens the newest log in UserData\\Logs.', uiLanguage: 'Language', uiLanguageHint: 'The language of the game and of the launcher. The launcher is only in English and Spanish; with the other languages it shows in English.', noLog: 'There are no logs yet.',
+    notADisc: 'That is not a disc image (.rvz, .iso, .wbfs, .wia or .ciso).',
+    dropInBrowser: 'The disc cannot be dropped here: choose it with “Prepare the game”.',
     exit: 'Exit', exitHint: 'Closes the launcher.', cancel: 'Cancel', cancelled: 'The preparation was cancelled.',
     prepared: 'The game is ready.', opening: 'Opening the game…', gameStarted: 'The game is open. You can close this tab now.', noDiscWindow: 'There is no window to choose files with (zenity or kdialog). Run ./play.sh --disc <image> once.',
     hintMove: 'Select', hintChange: 'Change', f10: 'Menu in the game',
@@ -1078,6 +1084,28 @@ $('close').addEventListener('click', () => send({ cmd: 'exit' }));
 $('whatsNew').addEventListener('click', (e) => { if (e.target.closest('#whatsNewClose')) closeWhatsNew(); });
 $('minimize').addEventListener('click', () => send({ cmd: 'minimize' }));
 $('titlebar').addEventListener('mousedown', (e) => { if (!e.target.closest('.titlebutton')) send({ cmd: 'drag' }); });
+
+// A disc image dropped on the page. On Windows the page takes the drop and sends the file to the
+// program with a message, and the program reads its path and prepares it (host/launcher.cpp). Left
+// to WebView2, a dropped .rvz or .iso became a download. A WebView2 too old to send files keeps the
+// old way: it opens the dropped file and the program catches that. In a browser (Linux, macOS) the
+// page cannot know where the file is, so it only says to choose it.
+// Un disco soltado en la página: en Windows se manda al programa, que lo prepara.
+const canSendFiles = !!(window.chrome && window.chrome.webview && window.chrome.webview.postMessageWithAdditionalObjects);
+const oldWebView = !canSendFiles && !!(window.chrome && window.chrome.webview);
+document.addEventListener('dragover', (e) => {
+  if (oldWebView) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+document.addEventListener('drop', (e) => {
+  if (oldWebView) return;
+  e.preventDefault();
+  const files = e.dataTransfer ? e.dataTransfer.files : null;
+  if (!files || files.length === 0) return;
+  if (canSendFiles) window.chrome.webview.postMessageWithAdditionalObjects({ cmd: 'droppedDisc' }, files);
+  else if (!ANDROID) receive({ type: 'toast', key: 'dropInBrowser' });
+});
 // One language for both: the game's (Config.toml [console] language, five of them) and the
 // launcher's, which has Spanish and English and shows the other three in English.
 const LANGUAGE = OPTS.find((o) => o.key === 'language');

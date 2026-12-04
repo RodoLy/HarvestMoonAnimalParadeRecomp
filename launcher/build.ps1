@@ -93,7 +93,7 @@ $loader = Join-Path $here 'third_party\OpenWebView2Loader'
     "-I$loader\Include" "-I$loader\Source" `
     (Join-Path $here 'host\launcher.cpp') (Join-Path $here 'host\launcher_core.cpp') `
     (Join-Path $loader 'Source\WebView2Loader.cpp') $icon `
-    -static -s -lole32 -lversion -lcomdlg32 -lshell32 -luuid `
+    -static -s -lole32 -lversion -lcomdlg32 -lshell32 -lshlwapi -luuid `
     -o (Join-Path $Package 'Launcher.exe')
 if ($LASTEXITCODE -ne 0) { throw "Launcher.exe did not compile (exit code $LASTEXITCODE)." }
 

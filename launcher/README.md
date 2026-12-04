@@ -29,6 +29,14 @@ and of `host/launcher.cpp`. To prepare the game the program runs `play.ps1 -NoSt
 script `play.cmd` always ran, hidden, and turns its lines into the three steps on the page.
 Settings go to `UserData\Config.toml`; the first time, they start as the original game.
 
+**A disc dropped on the window.** The page takes the drop and sends the file to the program with
+WebView2's `postMessageWithAdditionalObjects`; the program reads its path and prepares it like a
+chosen disc (`DroppedFilePath` in `host/launcher.cpp`). Any other file gets a line on the page.
+Left to WebView2, a dropped `.rvz` or `.iso` opened Edge's download window. On Linux and macOS the
+browser does not say where a dropped file is, so the page says to choose it with the button. The
+x64 package workflow drops a text file and a made-up `.iso` on the real window
+(`tools/test_launcher_drop.py`).
+
 **Linux and macOS.** `AnimalParadeLauncher` shows the same page in the computer's own browser: it
 serves it at `http://127.0.0.1:<port>/<random key>/` (only on this computer, and only to that
 address), takes the page's messages at `message` and sends its own at `events` as they happen. It
@@ -100,6 +108,14 @@ contesta con el estado del juego; la lista de mensajes está al principio de `we
 `host/launcher.cpp`. Para preparar el juego, el programa corre `play.ps1 -NoStart`, el mismo
 script que siempre corrió `play.cmd`, oculto, y convierte sus líneas en los tres pasos de la
 página. Los ajustes van a `UserData\Config.toml`; la primera vez empiezan como el juego original.
+
+**Un disco soltado en la ventana.** La página toma el archivo y se lo manda al programa con
+`postMessageWithAdditionalObjects` de WebView2; el programa lee su ruta y lo prepara como un disco
+elegido (`DroppedFilePath` en `host/launcher.cpp`). Cualquier otro archivo da un aviso en la
+página. Antes, WebView2 abría la ventana de descargas de Edge con un `.rvz` o `.iso` soltado. En
+Linux y macOS el navegador no dice dónde está un archivo soltado, así que la página dice que se
+elija con el botón. El workflow del paquete x64 suelta un archivo de texto y un `.iso` inventado en
+la ventana de verdad (`tools/test_launcher_drop.py`).
 
 **Linux y macOS.** `AnimalParadeLauncher` muestra la misma página en el navegador de la
 computadora: la sirve en `http://127.0.0.1:<puerto>/<clave al azar>/` (solo en esta computadora y

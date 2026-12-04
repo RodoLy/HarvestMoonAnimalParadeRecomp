@@ -248,6 +248,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'nodtool does not start.' }
           Remove-Item (Join-Path $env:PACKAGE 'UserData') -Recurse -Force -ErrorAction SilentlyContinue
 
+      # A disc dropped on the launcher's window is prepared, and any other file gets a line on the
+      # page; WebView2 opens or downloads nothing (tools/test_launcher_drop.py). On a copy of what the
+      # launcher and play.ps1 read before they extract a disc.
+      - name: Drop a disc on the launcher
+        shell: pwsh
+        run: |
+          $copy = 'C:\launcher-drop-test'
+          if (Test-Path $copy) { Remove-Item $copy -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$copy\BuildWorkspace", "$copy\Toolkit" | Out-Null
+          foreach ($file in 'Launcher.exe', 'play.ps1', 'play.cmd', 'update.ps1', 'version.txt', 'portable.txt') {
+            Copy-Item (Join-Path $env:PACKAGE $file) $copy
+          }
+          Copy-Item (Join-Path $env:PACKAGE 'Launcher') "$copy\Launcher" -Recurse
+          Copy-Item (Join-Path $env:PACKAGE 'BuildWorkspace\NativeBuildFlags.ps1') "$copy\BuildWorkspace"
+          Copy-Item (Join-Path $env:PACKAGE 'Toolkit\nodtool.exe') "$copy\Toolkit"
+          python -m pip install --disable-pip-version-check websocket-client
+          # The runner has Edge but not always the WebView2 Runtime, which every player's Windows 10
+          # and 11 has; without it the launcher only shows a message box.
+          $runtimeKey = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          if (-not (Get-ItemProperty -Path $runtimeKey -Name pv -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\webview2-setup.exe"
+            Start-Process "$env:RUNNER_TEMP\webview2-setup.exe" -ArgumentList '/silent', '/install' -Wait
+          }
+          Write-Host "WebView2 Runtime: $((Get-ItemProperty -Path $runtimeKey -Name pv -ErrorAction SilentlyContinue).pv)"
+          python tools/test_launcher_drop.py $copy
+          if ($LASTEXITCODE -ne 0) { throw 'Dropping a disc on the launcher did not work.' }
+
       - name: Zip the package
         run: |
           $zip = 'C:\HarvestMoonAnimalParade-windows-x64.zip'
