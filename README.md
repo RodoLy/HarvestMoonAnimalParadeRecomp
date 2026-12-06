@@ -2,6 +2,8 @@
 
 [Español](README.es.md)
 
+> **Community prototype / technical proposal:** [Seamless World (optional host-RAM preload, near-instant area transitions, and faster static startup logos)](docs/SEAMLESS_WORLD_PROTOTYPE.md). This fork branch documents local Windows tests; the generated-shard patches still need a maintainable upstream port.
+
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 A native PC port of *Harvest Moon: Animal Parade* (Wii) by static recompilation: the game's
