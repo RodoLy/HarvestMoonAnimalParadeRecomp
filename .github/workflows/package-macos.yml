@@ -126,6 +126,9 @@ jobs:
           python3 tools/stamp_recomplauncher.py "$PACKAGE"
           CXX=clang++ bash launcher/build.sh "$PACKAGE"
           echo "v$(cat VERSION | tr -d '[:space:]')" > "$PACKAGE/version.txt"
+          # build.txt, the commit, tells play.sh that a translation and build made by another package
+          # must start again.
+          echo "$GITHUB_SHA" > "$PACKAGE/build.txt"
           echo 'Harvest Moon: Animal Parade keeps its user data in UserData.' > "$PACKAGE/portable.txt"
           mkdir -p "$PACKAGE/licenses"
           cp LICENSE "$PACKAGE/licenses/harvest-moon-animal-parade-recomp.txt"

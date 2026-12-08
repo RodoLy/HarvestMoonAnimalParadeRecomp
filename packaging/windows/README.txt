@@ -36,7 +36,7 @@ yourself. Options > Look for new versions turns that off.
 
 This is early work. If the game stops, the window says why (often an address the native
 code does not know yet in this game). Please report that message and the newest file in
-UserData\Logs.
+UserData\Logs. If preparing the game fails, send UserData\Logs\prepare.log instead.
 
 Controls: with no real Wii Remote, the game gets an emulated Wii Remote with a
 Nunchuk. Your gamepad or keyboard works as the GameCube controller mapped in F10:
@@ -98,7 +98,8 @@ paquete nuevo encima de esta carpeta. Opciones > Buscar versiones nuevas lo apag
 
 Esto va empezando. Si el juego se detiene, la ventana dice por qué (muchas veces una
 dirección que el código nativo todavía no conoce en este juego). Reporta ese mensaje y el
-archivo más nuevo de UserData\Logs.
+archivo más nuevo de UserData\Logs. Si falla la preparación del juego, manda mejor
+UserData\Logs\prepare.log.
 
 Controles: sin un Wii Remote real, el juego recibe un Wii Remote con Nunchuk
 emulado. Tu gamepad o teclado funciona como el control de GameCube que mapeas en

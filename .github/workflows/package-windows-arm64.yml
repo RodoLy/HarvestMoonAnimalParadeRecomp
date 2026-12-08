@@ -219,9 +219,11 @@ jobs:
           python tools/stamp_recomplauncher.py $env:PACKAGE
           if ($LASTEXITCODE -ne 0) { throw 'recomplauncher.json could not be written.' }
           # The launcher (launcher\README.md): Launcher.exe, built with the package's own compiler,
-          # and its page. play.cmd opens it. version.txt is the version it shows.
+          # and its page. play.cmd opens it. version.txt is the version it shows; build.txt, the
+          # commit, tells play.ps1 that a game built by an older package must be built again.
           & launcher\build.ps1 -Package $env:PACKAGE
           Set-Content (Join-Path $env:PACKAGE 'version.txt') ('v' + (Get-Content VERSION).Trim())
+          Set-Content (Join-Path $env:PACKAGE 'build.txt') $env:GITHUB_SHA
           # Makes the runtime keep its settings, saves and logs in UserData next to play.ps1.
           Set-Content (Join-Path $env:PACKAGE 'portable.txt') 'Harvest Moon: Animal Parade keeps its user data in UserData.'
           New-Item -ItemType Directory -Force -Path (Join-Path $env:PACKAGE 'licenses') | Out-Null

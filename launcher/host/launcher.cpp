@@ -220,8 +220,20 @@ void StartPreparation(bool startGameAfter) {
         std::wstring lastLine;
         char buffer[4096];
         DWORD read = 0;
+        // Everything the preparation prints, as it prints it (the build tools' own lines too), kept in
+        // UserData\Logs\prepare.log until the next one: when it fails, that file says why. The
+        // game's own log is another file (Logs\<date>\console.log).
+        // Todo lo que imprime la preparación queda en UserData\Logs\prepare.log.
+        std::error_code ignored;
+        fs::create_directories(UserData() / L"Logs", ignored);
+        HANDLE log = CreateFileW((UserData() / L"Logs" / L"prepare.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                 CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         // Windows PowerShell writes to a pipe in the console's code page.
         while (ReadFile(readEnd, buffer, sizeof(buffer), &read, nullptr) && read) {
+            if (log != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                WriteFile(log, buffer, read, &written, nullptr);
+            }
             pending.append(buffer, read);
             size_t end;
             while ((end = pending.find_first_of("\r\n")) != std::string::npos) {
@@ -252,6 +264,12 @@ void StartPreparation(bool startGameAfter) {
         WaitForSingleObject(processHandle, INFINITE);
         DWORD exitCode = 1;
         GetExitCodeProcess(processHandle, &exitCode);
+        if (log != INVALID_HANDLE_VALUE) {
+            const std::string end = "\r\n[launcher] the preparation ended with exit code " + std::to_string(exitCode) + "\r\n";
+            DWORD written = 0;
+            WriteFile(log, end.data(), static_cast<DWORD>(end.size()), &written, nullptr);
+            CloseHandle(log);
+        }
         {
             std::lock_guard lock(g_prep.errorLock);
             if (g_prep.error.empty()) g_prep.error = lastLine;

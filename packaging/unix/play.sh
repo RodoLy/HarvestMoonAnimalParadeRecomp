@@ -277,6 +277,27 @@ build=$workspace/native-build
 stamp=$generated/translated-from.txt
 dol_sha=$(sha256_of "$main_dol")
 
+# What another version of the package translated and compiled is not built on: an update unpacked
+# over the folder leaves them behind, and building on top of them can fail ("Compiling failed" after
+# updating, while a new folder with the same UserData builds fine). So a translation and build made
+# by another package (build.txt, the commit it was made from) start from nothing, as in a new folder,
+# once per version. The extracted disc and UserData stay.
+package_id=dev
+[[ -f "$root/build.txt" ]] && package_id=$(tr -d '[:space:]' < "$root/build.txt")
+made_by=$workspace/built-by-package.txt
+if [[ -e "$build" || -e "$generated" ]] && [[ ! -f "$made_by" || "$(tr -d '[:space:]' < "$made_by")" != "$package_id" ]]; then
+    echo "Another version built this before; starting the build from the beginning / Otra versión compiló esto antes; la compilación empieza de cero"
+    rm -rf "$build" "$generated"
+fi
+printf '%s\n' "$package_id" > "$made_by"
+# Files dated in the future are brought back to now: a zip keeps each file's time without its time
+# zone (the macOS package is zipped on UTC), and Ninja, finding CMake's inputs newer than the
+# build.ninja it just wrote, would run CMake again and again until "manifest 'build.ninja' still
+# dirty after 100 tries".
+now_mark=$(mktemp)
+find "$workspace" -type f -newer "$now_mark" -exec touch {} + 2>/dev/null || true
+rm -f "$now_mark"
+
 export RECOMP_RBIEE9_DOL=$main_dol
 cd "$workspace"
 

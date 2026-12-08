@@ -193,6 +193,9 @@ jobs:
           # The launcher (launcher/README.md): AnimalParadeLauncher and its page.
           bash launcher/build.sh "$PACKAGE"
           echo "v$(cat VERSION | tr -d '[:space:]')" > "$PACKAGE/version.txt"
+          # build.txt, the commit, tells play.sh that a translation and build made by another package
+          # must start again.
+          echo "$GITHUB_SHA" > "$PACKAGE/build.txt"
           # Makes the runtime keep its settings, saves and logs in UserData next to play.sh.
           echo 'Harvest Moon: Animal Parade keeps its user data in UserData.' > "$PACKAGE/portable.txt"
           mkdir -p "$PACKAGE/licenses"
