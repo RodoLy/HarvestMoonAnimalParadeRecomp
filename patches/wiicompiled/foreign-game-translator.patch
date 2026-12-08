@@ -1,8 +1,8 @@
 diff --git a/translator/src/Translator.Cli/Program.cs b/translator/src/Translator.Cli/Program.cs
-index e1164dd..275b7df 100644
+index f5acbe6..5f435db 100644
 --- a/translator/src/Translator.Cli/Program.cs
 +++ b/translator/src/Translator.Cli/Program.cs
-@@ -231,6 +231,9 @@ RuntimeNativeIndex ResolveRegionalNativeIndex(string nativeSourceDirectory, stri
+@@ -321,6 +321,9 @@ RuntimeNativeIndex ResolveRegionalNativeIndex(string nativeSourceDirectory, stri
  {
      var index = RuntimeNativeIndexBuilder.Resolve(nativeSourceDirectory, indexPath, Console.Error);
      var region = GuestRegions.FromGameId(RequireProject().Identity.GameId);
@@ -11,22 +11,7 @@ index e1164dd..275b7df 100644
 +        return index;
      var tablePath = GuestAddressTable.DefaultPath(nativeSourceDirectory);
      // A runtime without a table can only be built for PAL.
-     if (region == GuestRegion.Pal && !File.Exists(tablePath))
-@@ -645,6 +648,14 @@ int RunTranslateRecursive(string[] argsTail)
-                 return true;
-             }
- 
-+            // A call that leaves RAM is not a function of the game. The SDK's __OSDBJump
-+            // ends with `bla 0x60`, a jump into the console's debugger stub, which a
-+            // retail console never reaches. There is nothing to translate there.
-+            if (!image.Value.Contains(item.addr, sizeof(uint)))
-+            {
-+                return true;
-+            }
-+
-             return false;
-         }
- 
+     if (region == GuestRegion.Pal && !TrackedFs.FileExists(tablePath))
 diff --git a/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.Locals.cs b/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.Locals.cs
 index 2fa7ef7..4129baf 100644
 --- a/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.Locals.cs
@@ -149,7 +134,7 @@ index 2fa7ef7..4129baf 100644
                  else
                  {
 diff --git a/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.cs b/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.cs
-index 2e0cee9..4189c26 100644
+index 6d25f03..a56ec83 100644
 --- a/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.cs
 +++ b/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.cs
 @@ -190,7 +190,11 @@ public sealed partial class CxxLinearCodeGenerator
@@ -166,10 +151,10 @@ index 2e0cee9..4189c26 100644
          var stackFacts = StackAddressFacts.Build(func, trustRegisterCopies: !resumableBody);
          // Register residency supersedes the leaf register cache (localizes state via the
 diff --git a/translator/src/Translator.Core/GuestAddressTable.cs b/translator/src/Translator.Core/GuestAddressTable.cs
-index 871ee97..c08b0b4 100644
+index 936a27e..bd74ba8 100644
 --- a/translator/src/Translator.Core/GuestAddressTable.cs
 +++ b/translator/src/Translator.Core/GuestAddressTable.cs
-@@ -8,13 +8,17 @@ public enum GuestRegion
+@@ -9,13 +9,17 @@ public enum GuestRegion
      Pal = 0,
      NtscU = 1,
      NtscJ = 2,
@@ -188,7 +173,7 @@ index 871ee97..c08b0b4 100644
      /// </summary>
      public static GuestRegion FromGameId(string? gameId) => gameId?.ToUpperInvariant() switch
      {
-@@ -23,7 +27,7 @@ public static class GuestRegions
+@@ -24,7 +28,7 @@ public static class GuestRegions
          "RMCP01" => GuestRegion.Pal,
          { } id when id.StartsWith("RMC", StringComparison.Ordinal) =>
              throw new InvalidDataException($"Mario Kart Wii release '{gameId}' is not supported."),

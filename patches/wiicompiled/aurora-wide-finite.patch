@@ -1,7 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index a45bd8a..cedee6c 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -514,12 +514,16 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
+@@ -516,12 +516,16 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
    const bool matrixPerVertex = state.vtxDesc[GX_VA_PNMTXIDX] == GX_DIRECT;
    const auto& array = state.arrays[GX_VA_POS];
  
@@ -22,7 +23,7 @@ diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
    };
    for (u16 i = 0; i < vtxCount; ++i) {
      const u8* vertex = vertices + static_cast<size_t>(i) * vtxStride;
-@@ -571,7 +575,9 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
+@@ -573,7 +577,9 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
  }
  
  static bool ortho_draw_fills_width(const OrthoDrawExtent& extent, u16 vtxCount) noexcept {

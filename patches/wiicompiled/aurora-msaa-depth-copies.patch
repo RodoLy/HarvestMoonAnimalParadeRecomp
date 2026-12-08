@@ -1,7 +1,8 @@
 diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index baf2141..6d56462 100644
 --- a/lib/gfx/encoding.cpp
 +++ b/lib/gfx/encoding.cpp
-@@ -266,9 +266,6 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+@@ -277,9 +277,6 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
      const bool needsScaling = dstSize.width != static_cast<uint32_t>(passInfo.resolveRect.width) ||
                                dstSize.height != static_cast<uint32_t>(passInfo.resolveRect.height);
      const bool isDepth = gx::is_depth_format(passInfo.resolveFormat);
@@ -11,7 +12,7 @@ diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
      const tex_copy_conv::ConvRequest convReq{
          .fmt = passInfo.resolveFormat,
          .srcFmt = passInfo.resolveSourceFormat,
-@@ -278,6 +275,8 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+@@ -289,6 +286,8 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
          // Filter taps must land on exact source rows.
          .sampleFilter = needsScaling && !passInfo.resolveCopyFilterActive ? tex_copy_conv::SampleFilter::Linear
                                                                             : tex_copy_conv::SampleFilter::Nearest,
@@ -20,7 +21,63 @@ diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
      };
      const bool needsOpaqueAlpha = !isDepth && !gx::efb_has_alpha(convReq.srcFmt);
      const bool sameFormat =
+diff --git a/lib/gfx/readback/efb_gather.cpp b/lib/gfx/readback/efb_gather.cpp
+index e7e3249..f96ff31 100644
+--- a/lib/gfx/readback/efb_gather.cpp
++++ b/lib/gfx/readback/efb_gather.cpp
+@@ -100,12 +100,23 @@ std::string shader_source() {
+   source += efb_wgsl::z24();
+   source += efb_wgsl::Color;
+   source += ShaderBody;
++  // With MSAA the depth buffer is multisampled: textureLoad's last argument is then the sample
++  // instead of the mip level, so each pixel's first sample is read. The color source is the
++  // resolved frame, a plain texture either way.
++  if (webgpu::g_graphicsConfig.msaaSamples > 1) {
++    constexpr std::string_view from = "var depthTex: texture_depth_2d;";
++    constexpr std::string_view to = "var depthTex: texture_depth_multisampled_2d;";
++    if (const size_t at = source.find(from); at != std::string::npos) {
++      source.replace(at, from.size(), to);
++    }
++  }
+   return source;
+ }
+ } // namespace
+ 
+ void initialize_efb_gather() {
+-  constexpr std::array entries{
++  const bool multisampled = webgpu::g_graphicsConfig.msaaSamples > 1;
++  const std::array entries{
+       wgpu::BindGroupLayoutEntry{
+           .binding = 0,
+           .visibility = wgpu::ShaderStage::Compute,
+@@ -113,6 +124,7 @@ void initialize_efb_gather() {
+               wgpu::TextureBindingLayout{
+                   .sampleType = wgpu::TextureSampleType::Depth,
+                   .viewDimension = wgpu::TextureViewDimension::e2D,
++                  .multisampled = multisampled,
+               },
+       },
+       wgpu::BindGroupLayoutEntry{
+diff --git a/lib/gfx/readback/gpu.cpp b/lib/gfx/readback/gpu.cpp
+index 4decfb0..26ff49f 100644
+--- a/lib/gfx/readback/gpu.cpp
++++ b/lib/gfx/readback/gpu.cpp
+@@ -85,10 +85,9 @@ void initialize() {
+     Log.info("Asynchronous readback is unavailable without core WebGPU features");
+     return;
+   }
+-  if (webgpu::g_graphicsConfig.msaaSamples > 1) {
+-    Log.info("Asynchronous readback is unavailable with MSAA");
+-    return;
+-  }
++  // With MSAA too: the EFB gather reads the multisampled depth's first sample (efb_gather.cpp), and
++  // color comes from the resolved frame. Without readback, a game's copies to RAM never arrive and it
++  // draws whatever was in that memory before.
+   initialize_efb_gather();
+   initialize_copy_pack();
+   set_supported(true);
 diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
+index b364e9b..dea06cb 100644
 --- a/lib/gfx/tex_copy_conv.cpp
 +++ b/lib/gfx/tex_copy_conv.cpp
 @@ -173,6 +173,18 @@ fn z_byte(z24: u32, shift: u32) -> f32 {
@@ -124,6 +181,7 @@ diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
    }
    execute(cmd, req, it->second);
 diff --git a/lib/gfx/tex_copy_conv.hpp b/lib/gfx/tex_copy_conv.hpp
+index 60c0c77..0f1afc7 100644
 --- a/lib/gfx/tex_copy_conv.hpp
 +++ b/lib/gfx/tex_copy_conv.hpp
 @@ -30,6 +30,8 @@ struct ConvRequest {
@@ -135,56 +193,3 @@ diff --git a/lib/gfx/tex_copy_conv.hpp b/lib/gfx/tex_copy_conv.hpp
  };
  
  bool needs_conversion(GXTexFmt fmt);
-diff --git a/lib/gfx/readback/efb_gather.cpp b/lib/gfx/readback/efb_gather.cpp
---- a/lib/gfx/readback/efb_gather.cpp
-+++ b/lib/gfx/readback/efb_gather.cpp
-@@ -100,12 +100,23 @@ std::string shader_source() {
-   source += efb_wgsl::z24();
-   source += efb_wgsl::Color;
-   source += ShaderBody;
-+  // With MSAA the depth buffer is multisampled: textureLoad's last argument is then the sample
-+  // instead of the mip level, so each pixel's first sample is read. The color source is the
-+  // resolved frame, a plain texture either way.
-+  if (webgpu::g_graphicsConfig.msaaSamples > 1) {
-+    constexpr std::string_view from = "var depthTex: texture_depth_2d;";
-+    constexpr std::string_view to = "var depthTex: texture_depth_multisampled_2d;";
-+    if (const size_t at = source.find(from); at != std::string::npos) {
-+      source.replace(at, from.size(), to);
-+    }
-+  }
-   return source;
- }
- } // namespace
- 
- void initialize_efb_gather() {
--  constexpr std::array entries{
-+  const bool multisampled = webgpu::g_graphicsConfig.msaaSamples > 1;
-+  const std::array entries{
-       wgpu::BindGroupLayoutEntry{
-           .binding = 0,
-           .visibility = wgpu::ShaderStage::Compute,
-@@ -113,6 +124,7 @@ void initialize_efb_gather() {
-               wgpu::TextureBindingLayout{
-                   .sampleType = wgpu::TextureSampleType::Depth,
-                   .viewDimension = wgpu::TextureViewDimension::e2D,
-+                  .multisampled = multisampled,
-               },
-       },
-       wgpu::BindGroupLayoutEntry{
-diff --git a/lib/gfx/readback/gpu.cpp b/lib/gfx/readback/gpu.cpp
---- a/lib/gfx/readback/gpu.cpp
-+++ b/lib/gfx/readback/gpu.cpp
-@@ -85,10 +85,9 @@ void initialize() {
-     Log.info("Asynchronous readback is unavailable without core WebGPU features");
-     return;
-   }
--  if (webgpu::g_graphicsConfig.msaaSamples > 1) {
--    Log.info("Asynchronous readback is unavailable with MSAA");
--    return;
--  }
-+  // With MSAA too: the EFB gather reads the multisampled depth's first sample (efb_gather.cpp), and
-+  // color comes from the resolved frame. Without readback, a game's copies to RAM never arrive and it
-+  // draws whatever was in that memory before.
-   initialize_efb_gather();
-   initialize_copy_pack();
-   set_supported(true);

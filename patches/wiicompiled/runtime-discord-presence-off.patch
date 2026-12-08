@@ -1,8 +1,8 @@
 diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
-index afd9a09..bf027b1 100644
+index dcb06da..4246501 100644
 --- a/runtime/include/runtime_config.h
 +++ b/runtime/include/runtime_config.h
-@@ -86,9 +86,11 @@ struct RuntimeUserConfig {
+@@ -93,9 +93,11 @@ struct RuntimeUserConfig {
      std::optional<uint32_t> steamInputAppId;
      std::optional<bool> networkEnabled;
      std::optional<bool> discordPresenceEnabled;
@@ -17,7 +17,7 @@ index afd9a09..bf027b1 100644
      std::optional<std::string> discordClientId;
      std::optional<std::string> nandRoot;
      std::optional<std::string> dvdRoot;
-@@ -359,10 +361,10 @@ inline void EnsureConfigFile() {
+@@ -372,10 +374,10 @@ inline void EnsureConfigFile() {
                "steam_input_override = true\n"
                "# steam_input_app_id = 480\n\n"
                "[discord]\n"
@@ -32,7 +32,7 @@ index afd9a09..bf027b1 100644
                "# client_id = \"123456789012345678\"\n\n"
                "[paths]\n"
                "# dvd_root = \"D:\\\\MarioKartWii\\\\DATA\"\n"
-@@ -1242,11 +1244,11 @@ inline std::string RetroRewindRoot(std::string fallback = "") {
+@@ -1341,11 +1343,11 @@ inline std::string RetroRewindRoot(std::string fallback = "") {
      return Get().retroRewindRoot.value_or(std::move(fallback));
  }
  
@@ -47,10 +47,10 @@ index afd9a09..bf027b1 100644
  }
  
 diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
-index 0023aae..13c255c 100644
+index fa79a93..fd8b090 100644
 --- a/runtime/src/main.cpp
 +++ b/runtime/src/main.cpp
-@@ -1453,8 +1453,9 @@ int RuntimeMain(int argc, char** argv) {
+@@ -1461,8 +1461,9 @@ int RuntimeMain(int argc, char** argv) {
              AudioBackend::Instance().SetSilenced(true);
          }
          RuntimeConfigFile::LogLoadedConfig();

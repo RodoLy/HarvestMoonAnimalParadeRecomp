@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 90
     env:
       WIICOMPILED_URL: https://github.com/patchzyy/wiicompiled.git
-      WIICOMPILED_COMMIT: 27ff3b03fd5c88e783a8b6f4d821b38e3b091297
+      WIICOMPILED_COMMIT: 46a53daf26f000ec8aa12d89dc55b4ac25cf0859
       WIICOMPILED: ${{ github.workspace }}/../wc
       LAYER: ${{ github.workspace }}/../layer
       PUBLISH: ${{ github.workspace }}/../publish

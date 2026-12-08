@@ -10,14 +10,14 @@ __OSDBJump del SDK termina con `bla 0x60`, un salto al depurador de la consola. 
 venta nunca lo toma, pero translate-recursive sigue cada llamada y se detiene con "Address
 0x00000060 is outside the loaded RAM image". Esto salta cualquier dirección fuera de la imagen.
 
-Applies to WiiCompiled commit 27ff3b0 / Se aplica a WiiCompiled 27ff3b0:
+Applies to WiiCompiled commit 46a53da / Se aplica a WiiCompiled 46a53da:
     git apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/skip-calls-outside-ram.patch
 
 diff --git a/translator/src/Translator.Cli/Program.cs b/translator/src/Translator.Cli/Program.cs
-index e1164dd..55622b0 100644
+index 5113cb2..f5acbe6 100644
 --- a/translator/src/Translator.Cli/Program.cs
 +++ b/translator/src/Translator.Cli/Program.cs
-@@ -645,6 +645,14 @@ int RunTranslateRecursive(string[] argsTail)
+@@ -775,6 +775,14 @@ int RunTranslateRecursive(string? firstCommandArgument)
                  return true;
              }
  

@@ -27,7 +27,7 @@ concurrency:
 
 env:
   WIICOMPILED_URL: https://github.com/patchzyy/wiicompiled.git
-  WIICOMPILED_COMMIT: 27ff3b03fd5c88e783a8b6f4d821b38e3b091297
+  WIICOMPILED_COMMIT: 46a53daf26f000ec8aa12d89dc55b4ac25cf0859
   # The NDK (r29, whose C++ library has std::jthread, which aurora uses), the build tools and the platform the app is made with, as the SDK manager
   # installs and checks them.
   NDK_VERSION: 29.0.14206865

@@ -1,4 +1,5 @@
 diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 1839491..a3fa620 100644
 --- a/lib/gx/gx.hpp
 +++ b/lib/gx/gx.hpp
 @@ -7,6 +7,7 @@
@@ -23,6 +24,7 @@ diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
  
  static inline bool requires_load_conversion(const GXTexObj_& obj) {
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index f26d46b..26d1f3e 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -1059,12 +1059,18 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {

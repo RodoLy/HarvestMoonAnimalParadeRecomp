@@ -1,8 +1,8 @@
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
-index 136ffb6..f367955 100644
+index d339f1e..b0e00c2 100644
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
-@@ -410,7 +410,7 @@ ProcessResult process(const u8* data, u32 size) noexcept {
+@@ -412,7 +412,7 @@ ProcessResult process(const u8* data, u32 size) noexcept {
    return {size, false};
  }
  
@@ -11,7 +11,7 @@ index 136ffb6..f367955 100644
    static int sLogged = 0;
    if (sLogged >= 64) {
      reader.skip(reader.remaining());
-@@ -434,6 +434,21 @@ static void handle_draw_overrun(size_t totalVtxBytes, ByteReader& reader) noexce
+@@ -436,6 +436,21 @@ static void handle_draw_overrun(size_t totalVtxBytes, ByteReader& reader) noexce
    Log.warn("draw vertex data overrun: need {} bytes at pos {}, have {}; skipping the rest of the buffer",
             totalVtxBytes, pos, reader.remaining());
    Log.warn("  hex dump around draw cmd (pos {}-{}):{}", dumpStart, dumpEnd - 1, hex);
@@ -33,7 +33,7 @@ index 136ffb6..f367955 100644
    reader.skip(reader.remaining());
  }
  
-@@ -660,7 +675,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+@@ -667,7 +682,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
    u32 totalVtxBytes = vtxCount * vtxSize;
    if (totalVtxBytes > reader.remaining())
      UNLIKELY {

@@ -44,7 +44,7 @@ index 0477e67..40ca3b5 100644
  
  void wait_draw_sync() {
 diff --git a/lib/gfx/frame.hpp b/lib/gfx/frame.hpp
-index 9e1152c..035dab3 100644
+index 4a21fce..d644d48 100644
 --- a/lib/gfx/frame.hpp
 +++ b/lib/gfx/frame.hpp
 @@ -3,6 +3,7 @@
@@ -55,7 +55,7 @@ index 9e1152c..035dab3 100644
  #include <optional>
  
  namespace aurora::gfx::detail {
-@@ -37,6 +38,9 @@ bool begin_frame();
+@@ -40,6 +41,9 @@ bool begin_frame();
  void end_frame(EndFrameCallback callback);
  uint32_t current_frame() noexcept;
  void gpu_synchronize();

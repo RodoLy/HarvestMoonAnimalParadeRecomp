@@ -1,5 +1,5 @@
 diff --git a/runtime/include/hle_stubs.h b/runtime/include/hle_stubs.h
-index 46585bb..a2f94a7 100644
+index cdb5424..79faada 100644
 --- a/runtime/include/hle_stubs.h
 +++ b/runtime/include/hle_stubs.h
 @@ -6,6 +6,7 @@
@@ -10,7 +10,7 @@ index 46585bb..a2f94a7 100644
  
  // VI Utils
  void VI_HLE_ForceRetrace(CpuContext* ctx);
-@@ -27,6 +28,16 @@ void VI_HLE_SetFastForwardKey(bool enabled);
+@@ -32,6 +33,16 @@ void VI_HLE_SetFastForwardKey(bool enabled);
  // The key (SDL scancode, 0 = none) and controller button (aurora native button) to hold.
  void VI_HLE_SetFastForwardBinding(int32_t scancode, uint32_t controllerButton);
  bool VI_HLE_IsFastForwarding();
@@ -1394,7 +1394,7 @@ index 787db4c..e833e3d 100644
  } // namespace
  
 diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
-index 95ed9a3..d6ea432 100644
+index ee061bd..bf17680 100644
 --- a/runtime/src/hle/storage/dvd.cpp
 +++ b/runtime/src/hle/storage/dvd.cpp
 @@ -20,6 +20,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
@@ -1425,10 +1425,10 @@ index 95ed9a3..d6ea432 100644
 +    return DvdReadContract::ReadExact(entry.hostPath, offset, length, destination, failure);
 +}
 +
- // Byte-wise copy into guest RAM plus the DMA notification the GX caches need.
+ // Copy into guest RAM plus the DMA notification the GX caches need. A fully writable 1 MiB page
+ // takes its bytes in one memcpy, since Write8 is a plain store there; any other page keeps Write8.
  static void CopyToGuestAsDma(uint32_t dest, const uint8_t* data, size_t size) {
-     for (size_t i = 0; i < size; ++i) {
-@@ -867,8 +884,7 @@ extern "C" void DVDInit_8015EA1C()
+@@ -880,8 +897,7 @@ extern "C" void DVDInit_8015EA1C()
      }
  
      g_dvdInitialized = true;
@@ -1438,7 +1438,7 @@ index 95ed9a3..d6ea432 100644
  PPC_NATIVE_OVERRIDE_VOID(8015EA1C, DVDInit_8015EA1C, (), ());
  
  // FST-only DVD functions run translated so mods can override them safely.
-@@ -925,7 +941,7 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
+@@ -938,7 +954,7 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
  
      std::vector<uint8_t> tempBuf;
      DvdReadContract::HostReadFailure failure;
@@ -1447,7 +1447,7 @@ index 95ed9a3..d6ea432 100644
          return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
                              DvdReadContract::Describe(failure));
      }
-@@ -992,7 +1008,7 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
+@@ -1005,7 +1021,7 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
          } else {
              std::vector<uint8_t> tempBuf;
              DvdReadContract::HostReadFailure failure;
@@ -1456,7 +1456,7 @@ index 95ed9a3..d6ea432 100644
                                              readInfo.fileOffset,
                                              readInfo.readLength,
                                              tempBuf,
-@@ -1123,7 +1139,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
+@@ -1136,7 +1152,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
  
      std::vector<uint8_t> tempBuf;
      DvdReadContract::HostReadFailure failure;
@@ -1466,10 +1466,10 @@ index 95ed9a3..d6ea432 100644
                                      readInfo.readLength,
                                      tempBuf,
 diff --git a/runtime/src/hle/vi.cpp b/runtime/src/hle/vi.cpp
-index 875029f..79d2d7c 100644
+index e4f2954..793c98a 100644
 --- a/runtime/src/hle/vi.cpp
 +++ b/runtime/src/hle/vi.cpp
-@@ -230,8 +230,12 @@ void SleepPreciselyUntil(Clock::time_point deadline, bool finishWithSpin = false
+@@ -231,8 +231,12 @@ void SleepPreciselyUntil(Clock::time_point deadline, bool finishWithSpin = false
  // were faster. Sound keeps its own pace. The machine still sets the real limit: the game cannot go
  // faster than it can be computed.
  constexpr int kFastForwardSpeed = 4;
@@ -1483,7 +1483,7 @@ index 875029f..79d2d7c 100644
  
  // Fast loading covers three stretches, all of them waits the player cannot use:
  // - the black screen itself (VISetBlack);
-@@ -321,6 +325,11 @@ std::chrono::microseconds RetraceIntervalLocked() {
+@@ -322,6 +326,11 @@ std::chrono::microseconds RetraceIntervalLocked() {
          StartLoadingScreenLocked();
      }
      g_wasCovered = covered;
@@ -1495,7 +1495,7 @@ index 875029f..79d2d7c 100644
      const bool loading =
          g_fastLoading.load(std::memory_order_relaxed) && (covered || g_loadingScreen.load(std::memory_order_relaxed));
      const bool blackScreen = loading;
-@@ -336,10 +345,9 @@ std::chrono::microseconds RetraceIntervalLocked() {
+@@ -337,10 +346,9 @@ std::chrono::microseconds RetraceIntervalLocked() {
                                << std::endl;
          }
      }
@@ -1509,7 +1509,7 @@ index 875029f..79d2d7c 100644
  }
  
  void ViSetR3(CpuContext* ctx, uint32_t value)
-@@ -559,6 +567,21 @@ void VI_HLE_SetFastLoading(bool enabled) {
+@@ -560,6 +568,21 @@ void VI_HLE_SetFastLoading(bool enabled) {
      g_fastLoading.store(enabled, std::memory_order_relaxed);
  }
  
@@ -1531,10 +1531,10 @@ index 875029f..79d2d7c 100644
  void VI_HLE_SetFastForwardKey(bool enabled) {
      g_fastForwardKey.store(enabled, std::memory_order_relaxed);
  }
-@@ -810,9 +833,22 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
-         // cadence, and zero only happens when production outruns VI. "Kept up" means <=1 retrace
-         // elapsed; 2+ means a boundary was missed, so Aurora seals that frame without its interpolated
-         // slots (a windowed backstop lowers the slot target only under sustained overload).
+@@ -882,9 +905,22 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
+         timing.missedRetrace = retracesElapsed > 1;
+         timing.retracesElapsed = retracesElapsed;
+         timing.slackMs = std::chrono::duration<float, std::milli>(paceDeadline - sequenceStart).count();
 -        TrackGuestFramePeriod(retracesElapsed);
 +        // A frame made while the game runs faster than normal (fast loading behind a covered screen, the
 +        // fast-forward key, the boost at start) lasts several of its shortened retraces by design, and

@@ -1,8 +1,8 @@
 diff --git a/Launcher/LocalBuild.ps1 b/Launcher/LocalBuild.ps1
-index 5969cbe..e13fcdc 100644
+index 28a15fd..54c8727 100644
 --- a/Launcher/LocalBuild.ps1
 +++ b/Launcher/LocalBuild.ps1
-@@ -107,9 +107,11 @@ $toolchain = Get-MkwBuildSafePath $Toolkit 'toolchain' 'CMake\bin\cmake.exe'
+@@ -116,9 +116,11 @@ $toolchain = Get-MkwBuildSafePath $Toolkit 'toolchain' 'CMake\bin\cmake.exe'
  $cmake = Join-Path $toolchain 'CMake\bin\cmake.exe'
  $ninja = Join-Path $toolchain 'Ninja\ninja.exe'
  $toolchainBin = Join-Path $toolchain 'llvm-mingw\bin'

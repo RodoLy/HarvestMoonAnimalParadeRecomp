@@ -145,7 +145,7 @@ index 0181344..0218843 100644
  template <typename Pred>
  void wait_servicing(std::condition_variable& cv, std::unique_lock<std::mutex>& lock, Pred pred) {
 diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
-index afe6328..18a7595 100644
+index d78a87f..050a0cb 100644
 --- a/lib/gx/fifo.cpp
 +++ b/lib/gx/fifo.cpp
 @@ -6,6 +6,7 @@
@@ -156,7 +156,7 @@ index afe6328..18a7595 100644
  #include <cstring>
  #include <limits>
  #include <mutex>
-@@ -39,6 +40,7 @@ thread::Thread sWorkerThread;
+@@ -41,6 +42,7 @@ thread::Thread sWorkerThread;
  std::atomic<DrawDoneCallback> sDrawDoneCallback{nullptr};
  std::atomic<DrawSyncCallback> sDrawSyncCallback{nullptr};
  std::atomic<uint16_t> sDrawSyncToken{0};
@@ -164,7 +164,7 @@ index afe6328..18a7595 100644
  
  void dispatch_draw_sync(uint16_t token) {
  	sDrawSyncToken.store(token, std::memory_order_release);
-@@ -98,7 +100,10 @@ void worker_main(std::stop_token token) noexcept {
+@@ -100,7 +102,10 @@ void worker_main(std::stop_token token) noexcept {
      const uint64_t processed = sProcessed.load(std::memory_order_relaxed);
      const uint64_t published = sPublished.load(std::memory_order_acquire);
      if (published != processed) {
@@ -175,7 +175,7 @@ index afe6328..18a7595 100644
        continue;
      }
  
-@@ -131,6 +136,8 @@ void stop_worker() {
+@@ -133,6 +138,8 @@ void stop_worker() {
  
  ProcessingMode processing_mode() noexcept { return kProcessingMode; }
  
@@ -183,7 +183,7 @@ index afe6328..18a7595 100644
 +
  void init() {
    stop_worker();
- 
+   __GXInvalidateVtxState();
 diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
 index 08d848c..3375db7 100644
 --- a/lib/gx/fifo.hpp

@@ -1,15 +1,15 @@
 diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
-index 8422b2a..6da8641 100644
+index abcb090..71018ca 100644
 --- a/include/aurora/gfx.h
 +++ b/include/aurora/gfx.h
-@@ -68,9 +68,12 @@ typedef struct {
+@@ -98,9 +98,12 @@ typedef struct {
  
  void aurora_get_frame_interpolation_diagnostics(AuroraFrameInterpolationDiagnostics* diagnostics);
  
 -// Generates transform-interpolated perspective frames between consecutive 60 Hz logical frames.
--// Supported targets are 0 (off), 120, 180 and 240. Guest simulation and VI timing are unchanged.
+-// Supported targets are 0 (off), 120, 180, 240, 300 and 360. Guest simulation and VI timing are unchanged.
 +// Generates transform-interpolated perspective frames between consecutive logical frames.
-+// Supported targets are 0 (off), 60, 120, 180 and 240. Guest simulation and VI timing are unchanged.
++// Supported targets are 0 (off), 60, 120, 180, 240, 300 and 360. Guest simulation and VI timing are unchanged.
  void aurora_set_frame_interpolation_fps(uint32_t targetFps);
 +// How many 60 Hz retraces one logical frame lasts: 1 for a 60 FPS game (the default), 2 for a 30 FPS
 +// game. The present schedule must then span that many retraces per frame.
@@ -18,10 +18,10 @@ index 8422b2a..6da8641 100644
  
  // When enabled, draws whose pipeline is still compiling are skipped instead of stalling.
 diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
-index f5550df..8eeeda4 100644
+index 8b0175c..8fc8c50 100644
 --- a/lib/gfx/presentation.cpp
 +++ b/lib/gfx/presentation.cpp
-@@ -286,6 +286,10 @@ void aurora_set_guest_write_hooks(AuroraGuestWriteGenerationCallback generation,
+@@ -399,6 +399,10 @@ void aurora_set_guest_write_hooks(AuroraGuestWriteGenerationCallback generation,
  
  void aurora_set_frame_interpolation_fps(uint32_t targetFps) { aurora::gx::set_frame_interpolation_fps(targetFps); }
  
@@ -33,18 +33,18 @@ index f5550df..8eeeda4 100644
  
  void aurora_get_frame_interpolation_diagnostics(AuroraFrameInterpolationDiagnostics* diagnostics) {
 diff --git a/lib/gx/frame_interpolation.cpp b/lib/gx/frame_interpolation.cpp
-index bd05bac..23bc675 100644
+index b7ec481..a6da8bf 100644
 --- a/lib/gx/frame_interpolation.cpp
 +++ b/lib/gx/frame_interpolation.cpp
-@@ -27,6 +27,7 @@
- namespace aurora::gx {
+@@ -29,6 +29,7 @@ namespace aurora::gx {
  namespace detail {
  std::atomic_uint32_t g_frameInterpolationFps{0};
+ std::atomic_bool g_frameInterpolationRecording{false};
 +std::atomic_uint32_t g_guestRetracesPerFrame{1};
  } // namespace detail
  
  thread_local int g_interpolationEncodeSlot = -1;
-@@ -276,12 +277,19 @@ constexpr uint32_t kPacingWindowFrames = 60; // ~1 second of guest frames
+@@ -283,12 +284,19 @@ constexpr uint32_t kPacingWindowFrames = 60; // ~1 second of guest frames
  constexpr uint32_t kPacingReducePercent = 75;
  constexpr uint32_t kPacingRestorePercent = 25;
  
@@ -65,12 +65,13 @@ index bd05bac..23bc675 100644
  }
  
  constexpr float kMinimumScale = 1.0e-5f;
-@@ -729,13 +737,12 @@ float snapshot_match_distance_squared(const FrameTransformEntry& previousEntry,
+@@ -884,13 +892,13 @@ float snapshot_match_distance_squared(const FrameTransformEntry& previousEntry,
  }
  
  void set_frame_interpolation_fps(uint32_t targetFps) noexcept {
--  if (targetFps != 120 && targetFps != 180 && targetFps != 240) {
-+  if (targetFps != 60 && targetFps != 120 && targetFps != 180 && targetFps != 240) {
+-  if (targetFps != 120 && targetFps != 180 && targetFps != 240 && targetFps != 300 && targetFps != 360) {
++  if (targetFps != 60 && targetFps != 120 && targetFps != 180 && targetFps != 240 && targetFps != 300 &&
++      targetFps != 360) {
      targetFps = 0;
    }
    detail::g_frameInterpolationFps.store(targetFps, std::memory_order_release);
@@ -81,7 +82,7 @@ index bd05bac..23bc675 100644
    s_dropInterpolationAtSeal.store(false, std::memory_order_release);
    s_pacingWindowFrames.store(0, std::memory_order_release);
    s_pacingWindowMisses.store(0, std::memory_order_release);
-@@ -747,6 +754,18 @@ void set_frame_interpolation_fps(uint32_t targetFps) noexcept {
+@@ -902,6 +910,18 @@ void set_frame_interpolation_fps(uint32_t targetFps) noexcept {
    s_diagLateSealDrops.store(0, std::memory_order_relaxed);
  }
  
@@ -101,33 +102,32 @@ index bd05bac..23bc675 100644
    const uint32_t maximumSamples = maximum_interpolation_samples();
    if (maximumSamples == 0) {
 diff --git a/lib/gx/frame_interpolation.hpp b/lib/gx/frame_interpolation.hpp
-index 4f4c343..83cf24b 100644
+index 250a917..b51a8f3 100644
 --- a/lib/gx/frame_interpolation.hpp
 +++ b/lib/gx/frame_interpolation.hpp
-@@ -9,7 +9,8 @@
+@@ -9,6 +9,7 @@
  // Frame interpolation: generates intermediate presentation frames between two consecutive 60 Hz
  // guest frames by re-staging each perspective draw's uniform block with interpolated transforms.
  namespace aurora::gx {
--constexpr uint32_t MaxInterpolatedFrames = 3;
-+// 5 slots lets a 30 Hz guest reach 180 FPS (30 * (5 + 1)); a 60 Hz guest never needs more than 3.
-+constexpr uint32_t MaxInterpolatedFrames = 5;
++// 5 slots: a 60 Hz guest up to 360 FPS, a 30 Hz guest up to 180 FPS (30 * (5 + 1)).
+ constexpr uint32_t MaxInterpolatedFrames = 5;
  
  // Identifies a draw across frames. `combined` includes the geometry signature and is exact, while
- // `pipeline`/`texture` is the material-only fallback for meshes whose vertex data changes.
-@@ -39,15 +40,20 @@ namespace detail {
- // Defined in frame_interpolation.cpp, exposed so the early-outs below stay inline: the shipped
- // build compiles shards without LTO, so a cross-TU call would land on every draw in the frame.
+@@ -43,9 +44,11 @@ namespace detail {
  extern std::atomic_uint32_t g_frameInterpolationFps;
+ // Latched per frame by begin_frame_interpolation.
+ extern std::atomic_bool g_frameInterpolationRecording;
 +// How many 60 Hz retraces one guest frame lasts: 1 for a 60 FPS game, 2 for a 30 FPS game.
 +extern std::atomic_uint32_t g_guestRetracesPerFrame;
  } // namespace detail
  
--// 0 when interpolation is disabled; otherwise the configured target (120/180/240).
-+// 0 when interpolation is disabled; otherwise the configured target (60/120/180/240).
+-// 0 when interpolation is disabled; otherwise the configured target (120/180/240/300/360).
++// 0 when interpolation is disabled; otherwise the configured target (60/120/180/240/300/360).
  inline uint32_t frame_interpolation_fps() noexcept {
    return detail::g_frameInterpolationFps.load(std::memory_order_acquire);
  }
- inline bool frame_interpolation_active() noexcept { return frame_interpolation_fps() != 0; }
+@@ -56,6 +59,9 @@ inline bool frame_interpolation_active() noexcept {
+ }
  
  void set_frame_interpolation_fps(uint32_t targetFps) noexcept;
 +// Tells the interpolator how long one guest frame lasts, in retraces (1 or 2). The number of

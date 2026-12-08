@@ -380,12 +380,12 @@ aurora (gráficos sobre Dawn/WebGPU), una GPU y una pantalla; eso toca en la PC.
 
 **Para repetirlo.** Necesitas el SDK de .NET (8.0.200 o más nuevo: el
 generador de código de Tomlyn, una dependencia del traductor, pide el
-compilador de C# 4.9) y una copia de WiiCompiled en el commit `27ff3b0`:
+compilador de C# 4.9) y una copia de WiiCompiled en el commit `46a53da`:
 
 ```sh
 git clone https://github.com/patchzyy/wiicompiled
 cd wiicompiled
-git checkout 27ff3b0
+git checkout 46a53da
 git apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/skip-calls-outside-ram.patch
 git apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/foreign-game-addresses.patch
 git apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/foreign-game-translator.patch
@@ -959,12 +959,12 @@ PC.
 
 **To repeat it.** You need the .NET SDK (8.0.200 or newer: the code generator
 of Tomlyn, one of the translator's dependencies, needs the C# 4.9 compiler) and
-a copy of WiiCompiled at commit `27ff3b0`:
+a copy of WiiCompiled at commit `46a53da`:
 
 ```sh
 git clone https://github.com/patchzyy/wiicompiled
 cd wiicompiled
-git checkout 27ff3b0
+git checkout 46a53da
 git apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/skip-calls-outside-ram.patch
 git apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/foreign-game-addresses.patch
 git apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/foreign-game-translator.patch
