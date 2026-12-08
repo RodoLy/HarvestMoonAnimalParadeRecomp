@@ -1,0 +1,16 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Harvest Moon: Animal Parade",
+  "system": "Wii",
+  "type": "recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux", "macOS", "Android"],
+  "toolchain": "WiiCompiled",
+  "approach": "Static recompilation of the game's PowerPC code to C++ on WiiCompiled's runtime",
+  "original": {"region": "USA", "revision": "1", "serial": "RBIEE9"},
+  "started": "2026-11-05",
+  "launchers": [{"path": "packaging/recomplauncher.json"}],
+  "maintainers": [{"name": "RodoLy", "link": "https://github.com/RodoLy"}],
+  "links": [{"url": "https://recomplauncher.com", "label": "RecompLauncher"}],
+  "notes": "Experimental: graphical glitches can happen and some scenes have not been tried yet."
+}

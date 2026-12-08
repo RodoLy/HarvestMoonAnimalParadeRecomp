@@ -24,6 +24,9 @@
 
     <!-- Rumble on a controller that has it. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Recomp Achievements: the game talks to RecompLauncher over a local connection on the
+         phone itself (nothing leaves it), which Android allows only with this permission. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="Animal Parade"

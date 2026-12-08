@@ -86,7 +86,9 @@ jobs:
 
       - name: Apply this project's patches to WiiCompiled
         run: |
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off; do
+          # Recomp Achievements' library (third_party/RecompAchievements), which the runtime patch builds.
+          cp -R third_party/RecompAchievements "$WIICOMPILED/runtime/third_party/RecompAchievements"
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           # aurora is a submodule, so its patches apply inside it.
@@ -121,7 +123,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.WIICOMPILED }}/Launcher/artifacts
-          key: linux-${{ matrix.arch }}-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'config/RBIEE9/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/RBIEE9-*-addresses.txt') }}
+          key: linux-${{ matrix.arch }}-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'third_party/RecompAchievements/**', 'config/RBIEE9/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/RBIEE9-*-addresses.txt') }}
           restore-keys: |
             linux-${{ matrix.arch }}-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-
 
@@ -197,6 +199,10 @@ jobs:
           cp LICENSE "$PACKAGE/licenses/harvest-moon-animal-parade-recomp.txt"
           cp "$wc/LICENSE" "$PACKAGE/licenses/wiicompiled.txt"
           cp "$wc/THIRD-PARTY-NOTICES.md" "$PACKAGE/licenses/wiicompiled-third-party.md"
+          # Recomp Achievements' library in the game, with the two it carries (rcheevos, cJSON).
+          cp third_party/RecompAchievements/LICENSE "$PACKAGE/licenses/recomp-achievements.txt"
+          cp third_party/RecompAchievements/sdk/third_party/rcheevos/LICENSE "$PACKAGE/licenses/rcheevos.txt"
+          cp third_party/RecompAchievements/sdk/third_party/cjson/LICENSE "$PACKAGE/licenses/cjson.txt"
 
       # The package is accepted (or not) here the way it will be on players' computers.
       - name: Check the package

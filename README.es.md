@@ -43,6 +43,7 @@ menú **F10** dentro del juego.
 | **Amor para todos** | Un mod: cualquiera de los veinte candidatos, con la Diosa y el Rey de la Cosecha, se puede enamorar y casar sin importar el sexo del jugador. [Ver abajo](#amor-para-todos). |
 | **Calidad de vida** | Mods para quitar el letrero de la zona al cargar ([ver abajo](#pantallas-de-carga-más-cortas)), quitar los avisos de botones en el campo ([ver abajo](#una-pantalla-más-limpia)) y para caminar más rápido (×1.25 a ×3) y actuar más rápido (×1.25 a ×4). Ver [docs/MODS.md](docs/MODS.md). |
 | **Trucos** | Estamina, dinero, madera, piedra y alimento infinitos, y detener el tiempo, en el launcher y en F10 (ver las preguntas abajo). |
+| **Logros** | Recomp Achievements, cuando el juego se abre desde [RecompLauncher](https://recomplauncher.com). [Ver abajo](#logros). |
 | **Cinco idiomas** | Inglés, español, francés, alemán e italiano desde el mismo disco de EE. UU. (ver abajo). |
 | **Direct3D 12 o Vulkan** | *F10 > Graphics > Graphics API*. *Automatic* elige Direct3D 12. |
 | **Sin Wii Remote** | Un Wii Remote con Nunchuk emulado que se maneja con cualquier control conectado (Xbox, PlayStation y otros) o el teclado; el mouse es el puntero. También se puede emparejar un Wii Remote real. |
@@ -162,6 +163,27 @@ cada textura que dibuja el juego en `UserData/Cache/texture_dumps`, en `.dds`, y
 tiene que llevar su reemplazo. Edita las que quieras, conserva el nombre (`.png` o `.dds`) y ponlas
 en una carpeta de `texture_replacements`. Guardar ocupa mucho espacio (cerca de 1 GB por minuto de
 juego) y hace el juego un poco más lento, así que apágalo cuando tengas lo que necesitas.
+
+## Logros
+
+El juego tiene [Recomp Achievements](https://recomplauncher.com/achievements), los logros de
+RecompLauncher (no RetroAchievements). Funcionan cuando el juego se abre desde
+[RecompLauncher](https://recomplauncher.com), en una computadora o en Android: RecompLauncher
+muestra cada logro, lo guarda en tu perfil y lo pone en sus tablas de clasificación. Abierto de
+cualquier otra forma (el launcher del juego, `play.cmd`, un acceso directo), el juego se juega
+igual que siempre y no se desbloquea nada.
+
+La lista de logros se escribe en recomplauncher.com, no en este repositorio: es un conjunto de
+reglas sobre la memoria del juego, revisadas una vez por cuadro, así que puede crecer o
+corregirse sin una versión nueva del port.
+
+**Los trucos hacen que los logros cuenten como Casual.** Un logro cuenta en las tablas (Ranked)
+solo si la sesión no tuvo ningún truco de verdad. Estos hacen Casual todo logro que venga
+después: los trucos (estamina, dinero, madera, piedra o alimento infinitos, y detener el tiempo,
+ya sea encendidos desde el inicio o en F10) y los botones de prueba de Amor para todos. Los
+gráficos (imagen, resolución, interpolación de cuadros, antialiasing, texturas HD), los controles,
+la carga rápida, el avance rápido, los mods de caminar y actuar más rápido y los demás mods nunca
+lo hacen.
 
 ## Jugar en Windows
 
@@ -329,3 +351,8 @@ funciones, 17 142 funciones) y [docs/PLAN.md](docs/PLAN.md).
 GNU General Public License, versión 3 o posterior (GPL-3.0-or-later), igual que HMMMGC,
 ModernGekko y DolRecomp. El texto completo está en [LICENSE](LICENSE). El juego no se incluye
 ni se distribuye; las capturas son del port corriendo un disco original.
+
+La biblioteca de logros de `third_party/RecompAchievements` tiene su propia licencia, la Recomp
+Achievements License 1.0 ([su LICENSE](third_party/RecompAchievements/LICENSE)), que deja a un
+juego de código abierto usarla con la licencia del propio juego, y trae rcheevos y cJSON con la
+licencia MIT. Los paquetes traen las tres en `licenses/`.

@@ -53,6 +53,11 @@ What it says:
   same lines, so each one shows what the others changed.
 - **Saves:** `UserData\NAND\title\00010000\52424945\data`, the game's save. Logs: `UserData\Logs`,
   with a button to open them.
+- **Achievements:** the game reports to RecompLauncher's achievements (Recomp Achievements) when
+  RecompLauncher starts it (`RL_SESSION`); the list is written on recomplauncher.com. The real
+  cheats (the Cheats group and the testing buttons of Romance for everyone) make the session's
+  unlocks Casual; fast-forward and the speed mods do not. See `docs/NATIVE_RUNTIME.md`
+  (`runtime-recomp-achievements.patch`).
 
 Checked against RecompLauncher's schema and code (0.90.0-beta.67): the file passes the schema, and
 the developer check finds the setup program and the launcher in a fresh package. It has not been
@@ -117,6 +122,11 @@ Lo que dice:
   muestra lo que cambiaron los otros.
 - **Partidas:** `UserData\NAND\title\00010000\52424945\data`, la partida del juego. Registros:
   `UserData\Logs`, con un botón para abrirlos.
+- **Logros:** el juego le avisa a los logros de RecompLauncher (Recomp Achievements) cuando
+  RecompLauncher lo abre (`RL_SESSION`); la lista se escribe en recomplauncher.com. Los trucos de
+  verdad (el grupo Cheats y los botones de prueba de Amor para todos) hacen que los logros de esa
+  sesión cuenten como Casual; el avance rápido y los mods de velocidad no. Ver
+  `docs/NATIVE_RUNTIME.md` (`runtime-recomp-achievements.patch`).
 
 Revisado contra el esquema y el código de RecompLauncher (0.90.0-beta.67): el archivo pasa el
 esquema, y la revisión de desarrollador encuentra el programa de preparación y el launcher en un

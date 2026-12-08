@@ -72,7 +72,9 @@ jobs:
 
       - name: Apply this project's patches to WiiCompiled
         run: |
-          foreach ($patch in 'skip-calls-outside-ram', 'foreign-game-addresses', 'foreign-game-translator', 'windows-arm64', 'runtime-msaa', 'runtime-nand-android', 'runtime-android-menu', 'runtime-discord-presence-off') {
+          # Recomp Achievements' library (third_party/RecompAchievements), which the runtime patch builds.
+          Copy-Item third_party\RecompAchievements (Join-Path $env:WIICOMPILED 'runtime\third_party\RecompAchievements') -Recurse
+          foreach ($patch in 'skip-calls-outside-ram', 'foreign-game-addresses', 'foreign-game-translator', 'windows-arm64', 'runtime-msaa', 'runtime-nand-android', 'runtime-android-menu', 'runtime-discord-presence-off', 'runtime-recomp-achievements') {
             git -C $env:WIICOMPILED apply --verbose "$env:GITHUB_WORKSPACE\patches\wiicompiled\$patch.patch"
             if ($LASTEXITCODE -ne 0) { throw "$patch.patch does not apply." }
           }
@@ -103,7 +105,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\wc\Launcher\artifacts
-          key: wiicompiled-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'config/RBIEE9/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/RBIEE9-*-addresses.txt') }}
+          key: wiicompiled-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'third_party/RecompAchievements/**', 'config/RBIEE9/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/RBIEE9-*-addresses.txt') }}
           # A partial match still saves the downloads; the precompiled archives are rebuilt below.
           restore-keys: |
             wiicompiled-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-
@@ -215,6 +217,10 @@ jobs:
           Copy-Item LICENSE (Join-Path $env:PACKAGE 'licenses\harvest-moon-animal-parade-recomp.txt')
           Copy-Item (Join-Path $wc 'LICENSE') (Join-Path $env:PACKAGE 'licenses\wiicompiled.txt')
           Copy-Item (Join-Path $wc 'THIRD-PARTY-NOTICES.md') (Join-Path $env:PACKAGE 'licenses\wiicompiled-third-party.md')
+          # Recomp Achievements' library in the game, with the two it carries (rcheevos, cJSON).
+          Copy-Item third_party\RecompAchievements\LICENSE (Join-Path $env:PACKAGE 'licenses\recomp-achievements.txt')
+          Copy-Item third_party\RecompAchievements\sdk\third_party\rcheevos\LICENSE (Join-Path $env:PACKAGE 'licenses\rcheevos.txt')
+          Copy-Item third_party\RecompAchievements\sdk\third_party\cjson\LICENSE (Join-Path $env:PACKAGE 'licenses\cjson.txt')
           # Every file of the folders that hold nothing but the package: unzipped over an older
           # version, play.ps1 removes from those folders whatever is not on this list.
           $base = (Resolve-Path $env:PACKAGE).ProviderPath.TrimEnd('\')

@@ -57,6 +57,21 @@ public class SetupActivity extends Activity {
     // From the launcher's "Change the disc": ask for the image even with a disc there.
     static final String EXTRA_CHOOSE_DISC = "chooseDisc";
 
+    // Recomp Achievements: RecompLauncher opens the app with RL_SESSION in the intent. It goes on
+    // with every screen up to the game's (GameActivity, SDL's activity), where the achievements
+    // library reads it.
+    // Logros de RecompLauncher: el RL_SESSION con que RecompLauncher abre la app pasa de pantalla en
+    // pantalla hasta la del juego, donde lo lee la biblioteca de logros.
+    static final String EXTRA_RL_SESSION = "RL_SESSION";
+
+    static Intent passSession(Intent from, Intent to) {
+        String session = from != null ? from.getStringExtra(EXTRA_RL_SESSION) : null;
+        if (session != null) {
+            to.putExtra(EXTRA_RL_SESSION, session);
+        }
+        return to;
+    }
+
     private static final int PICK_DISC = 1;
 
     private TextView mText;
@@ -136,7 +151,7 @@ public class SetupActivity extends Activity {
     }
 
     private void toLauncher() {
-        startActivity(new Intent(this, LauncherActivity.class));
+        startActivity(passSession(getIntent(), new Intent(this, LauncherActivity.class)));
         finish();
     }
 
@@ -172,7 +187,7 @@ public class SetupActivity extends Activity {
                         } else if (mChoosingDisc || !discFile(root).isFile()) {
                             showDiscHelp(root);
                         } else {
-                            startActivity(new Intent(activity, GameActivity.class));
+                            startActivity(passSession(activity.getIntent(), new Intent(activity, GameActivity.class)));
                             finish();
                         }
                     }

@@ -1,0 +1,223 @@
+{
+    "format":  1,
+    "game":  "harvestmoonanimalparade",
+    "source":  "memory",
+    "console":  "wii",
+    "copies":  [
+                   "RBIEE9"
+               ],
+    "versions":  "\u003e=0.2.9",
+    "voids":  [
+                  "mods/cheat_infinite_stamina",
+                  "mods/cheat_infinite_money",
+                  "mods/cheat_infinite_lumber",
+                  "mods/cheat_infinite_stone",
+                  "mods/cheat_infinite_feed",
+                  "mods/cheat_stop_time"
+              ],
+    "achievements":  [
+                         {
+                             "id":  1,
+                             "title":  "A Town in Need",
+                             "description":  "Finish the prologue and set out to ring the bells",
+                             "points":  10,
+                             "type":  "progression",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001798=0_I:0xG6b3a24\u0026536870911_0xG001798=1"
+                         },
+                         {
+                             "id":  2,
+                             "title":  "The First Toll",
+                             "description":  "Ring your first bell",
+                             "points":  10,
+                             "type":  "progression",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_A:d0xH000703_I:0xG6b3a24\u0026536870911_A:d0xH000711_I:0xG6b3a24\u0026536870911_A:d0xH000724_I:0xG6b3a24\u0026536870911_d0xH00072e\u003c1_I:0xG6b3a24\u0026536870911_A:0xH000703_I:0xG6b3a24\u0026536870911_A:0xH000711_I:0xG6b3a24\u0026536870911_A:0xH000724_I:0xG6b3a24\u0026536870911_0xH00072e\u003e=1"
+                         },
+                         {
+                             "id":  3,
+                             "title":  "Two Bells Ringing",
+                             "description":  "Ring two bells",
+                             "points":  10,
+                             "type":  "progression",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_A:d0xH000703_I:0xG6b3a24\u0026536870911_A:d0xH000711_I:0xG6b3a24\u0026536870911_A:d0xH000724_I:0xG6b3a24\u0026536870911_d0xH00072e\u003c2_I:0xG6b3a24\u0026536870911_A:0xH000703_I:0xG6b3a24\u0026536870911_A:0xH000711_I:0xG6b3a24\u0026536870911_A:0xH000724_I:0xG6b3a24\u0026536870911_0xH00072e\u003e=2"
+                         },
+                         {
+                             "id":  4,
+                             "title":  "Halfway to the Heavens",
+                             "description":  "Ring three bells",
+                             "points":  10,
+                             "type":  "progression",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_A:d0xH000703_I:0xG6b3a24\u0026536870911_A:d0xH000711_I:0xG6b3a24\u0026536870911_A:d0xH000724_I:0xG6b3a24\u0026536870911_d0xH00072e\u003c3_I:0xG6b3a24\u0026536870911_A:0xH000703_I:0xG6b3a24\u0026536870911_A:0xH000711_I:0xG6b3a24\u0026536870911_A:0xH000724_I:0xG6b3a24\u0026536870911_0xH00072e\u003e=3"
+                         },
+                         {
+                             "id":  5,
+                             "title":  "Four Voices",
+                             "description":  "Ring four bells",
+                             "points":  25,
+                             "type":  "progression",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_A:d0xH000703_I:0xG6b3a24\u0026536870911_A:d0xH000711_I:0xG6b3a24\u0026536870911_A:d0xH000724_I:0xG6b3a24\u0026536870911_d0xH00072e\u003c4_I:0xG6b3a24\u0026536870911_A:0xH000703_I:0xG6b3a24\u0026536870911_A:0xH000711_I:0xG6b3a24\u0026536870911_A:0xH000724_I:0xG6b3a24\u0026536870911_0xH00072e\u003e=4"
+                         },
+                         {
+                             "id":  6,
+                             "title":  "The Fifth Bell",
+                             "description":  "Ring the fifth and last bell",
+                             "points":  25,
+                             "type":  "progression",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xH00073d=0_I:0xG6b3a24\u0026536870911_0xH00073d=1"
+                         },
+                         {
+                             "id":  7,
+                             "title":  "Long Live the King",
+                             "description":  "Bring back the Harvest King",
+                             "points":  50,
+                             "type":  "win",
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001798=1_I:0xG6b3a24\u0026536870911_0xG001798=2"
+                         },
+                         {
+                             "id":  8,
+                             "title":  "Pocket Money",
+                             "description":  "Have 10,000 G at once",
+                             "points":  5,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001454\u003c10000_I:0xG6b3a24\u0026536870911_0xG001454\u003e=10000"
+                         },
+                         {
+                             "id":  9,
+                             "title":  "Comfortably Off",
+                             "description":  "Have 100,000 G at once",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001454\u003c100000_I:0xG6b3a24\u0026536870911_0xG001454\u003e=100000"
+                         },
+                         {
+                             "id":  10,
+                             "title":  "Castle Town Tycoon",
+                             "description":  "Have 1,000,000 G at once",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001454\u003c1000000_I:0xG6b3a24\u0026536870911_0xG001454\u003e=1000000"
+                         },
+                         {
+                             "id":  11,
+                             "title":  "Open for Business",
+                             "description":  "Earn 10,000 G from shipping",
+                             "points":  5,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG0015a0\u003c10000_I:0xG6b3a24\u0026536870911_0xG0015a0\u003e=10000"
+                         },
+                         {
+                             "id":  12,
+                             "title":  "Steady Shipper",
+                             "description":  "Earn 100,000 G from shipping",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG0015a0\u003c100000_I:0xG6b3a24\u0026536870911_0xG0015a0\u003e=100000"
+                         },
+                         {
+                             "id":  13,
+                             "title":  "Shipping Magnate",
+                             "description":  "Earn 1,000,000 G from shipping",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG0015a0\u003c1000000_I:0xG6b3a24\u0026536870911_0xG0015a0\u003e=1000000"
+                         },
+                         {
+                             "id":  14,
+                             "title":  "Green Thumb",
+                             "description":  "Earn 50,000 G shipping crops",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG00158c\u003c50000_I:0xG6b3a24\u0026536870911_0xG00158c\u003e=50000"
+                         },
+                         {
+                             "id":  15,
+                             "title":  "Fresh from the Farm",
+                             "description":  "Earn 20,000 G shipping animal products",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001590\u003c20000_I:0xG6b3a24\u0026536870911_0xG001590\u003e=20000"
+                         },
+                         {
+                             "id":  16,
+                             "title":  "Catch of the Day",
+                             "description":  "Earn 10,000 G shipping fish",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001594\u003c10000_I:0xG6b3a24\u0026536870911_0xG001594\u003e=10000"
+                         },
+                         {
+                             "id":  17,
+                             "title":  "Rock Bottom",
+                             "description":  "Earn 10,000 G shipping ores and gems from the mines",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001598\u003c10000_I:0xG6b3a24\u0026536870911_0xG001598\u003e=10000"
+                         },
+                         {
+                             "id":  18,
+                             "title":  "Room to Grow",
+                             "description":  "Build up your house for the first time",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001524\u003c1_I:0xG6b3a24\u0026536870911_0xG001524\u003e=1"
+                         },
+                         {
+                             "id":  19,
+                             "title":  "A Room for Two",
+                             "description":  "Build up your house a second time",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001524\u003c2_I:0xG6b3a24\u0026536870911_0xG001524\u003e=2"
+                         },
+                         {
+                             "id":  20,
+                             "title":  "New Arrival",
+                             "description":  "Bring home your first farm animal",
+                             "points":  5,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_A:d0xG0183b8_I:0xG6b3a24\u0026536870911_A:d0xG0187b8_I:0xG6b3a24\u0026536870911_A:d0xG018bb8_I:0xG6b3a24\u0026536870911_A:d0xG018fb8_I:0xG6b3a24\u0026536870911_A:d0xG0193b8_I:0xG6b3a24\u0026536870911_A:d0xG0197b8_I:0xG6b3a24\u0026536870911_A:d0xG019bb8_I:0xG6b3a24\u0026536870911_A:d0xG019fb8_I:0xG6b3a24\u0026536870911_A:d0xG01a3b8_I:0xG6b3a24\u0026536870911_A:d0xG01a7b8_I:0xG6b3a24\u0026536870911_A:d0xG01abb8_I:0xG6b3a24\u0026536870911_A:d0xG01afb8_I:0xG6b3a24\u0026536870911_A:d0xG01b3b8_I:0xG6b3a24\u0026536870911_A:d0xG01b7b8_I:0xG6b3a24\u0026536870911_A:d0xG01bbb8_I:0xG6b3a24\u0026536870911_A:d0xG01bfb8_I:0xG6b3a24\u0026536870911_A:d0xG01c3b8_I:0xG6b3a24\u0026536870911_A:d0xG01c7b8_I:0xG6b3a24\u0026536870911_A:d0xG01cbb8_I:0xG6b3a24\u0026536870911_A:d0xG01cfb8_I:0xG6b3a24\u0026536870911_A:d0xG01d3b8_I:0xG6b3a24\u0026536870911_A:d0xG01d7b8_I:0xG6b3a24\u0026536870911_A:d0xG01dbb8_I:0xG6b3a24\u0026536870911_A:d0xG01dfb8_I:0xG6b3a24\u0026536870911_A:d0xG01e3b8_I:0xG6b3a24\u0026536870911_A:d0xG01e7b8_I:0xG6b3a24\u0026536870911_A:d0xG01ebb8_I:0xG6b3a24\u0026536870911_d0xG01efb8\u003c1_I:0xG6b3a24\u0026536870911_A:0xG0183b8_I:0xG6b3a24\u0026536870911_A:0xG0187b8_I:0xG6b3a24\u0026536870911_A:0xG018bb8_I:0xG6b3a24\u0026536870911_A:0xG018fb8_I:0xG6b3a24\u0026536870911_A:0xG0193b8_I:0xG6b3a24\u0026536870911_A:0xG0197b8_I:0xG6b3a24\u0026536870911_A:0xG019bb8_I:0xG6b3a24\u0026536870911_A:0xG019fb8_I:0xG6b3a24\u0026536870911_A:0xG01a3b8_I:0xG6b3a24\u0026536870911_A:0xG01a7b8_I:0xG6b3a24\u0026536870911_A:0xG01abb8_I:0xG6b3a24\u0026536870911_A:0xG01afb8_I:0xG6b3a24\u0026536870911_A:0xG01b3b8_I:0xG6b3a24\u0026536870911_A:0xG01b7b8_I:0xG6b3a24\u0026536870911_A:0xG01bbb8_I:0xG6b3a24\u0026536870911_A:0xG01bfb8_I:0xG6b3a24\u0026536870911_A:0xG01c3b8_I:0xG6b3a24\u0026536870911_A:0xG01c7b8_I:0xG6b3a24\u0026536870911_A:0xG01cbb8_I:0xG6b3a24\u0026536870911_A:0xG01cfb8_I:0xG6b3a24\u0026536870911_A:0xG01d3b8_I:0xG6b3a24\u0026536870911_A:0xG01d7b8_I:0xG6b3a24\u0026536870911_A:0xG01dbb8_I:0xG6b3a24\u0026536870911_A:0xG01dfb8_I:0xG6b3a24\u0026536870911_A:0xG01e3b8_I:0xG6b3a24\u0026536870911_A:0xG01e7b8_I:0xG6b3a24\u0026536870911_A:0xG01ebb8_I:0xG6b3a24\u0026536870911_0xG01efb8\u003e=1"
+                         },
+                         {
+                             "id":  21,
+                             "title":  "Full House",
+                             "description":  "Keep 8 farm animals at once",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_A:d0xG0183b8_I:0xG6b3a24\u0026536870911_A:d0xG0187b8_I:0xG6b3a24\u0026536870911_A:d0xG018bb8_I:0xG6b3a24\u0026536870911_A:d0xG018fb8_I:0xG6b3a24\u0026536870911_A:d0xG0193b8_I:0xG6b3a24\u0026536870911_A:d0xG0197b8_I:0xG6b3a24\u0026536870911_A:d0xG019bb8_I:0xG6b3a24\u0026536870911_A:d0xG019fb8_I:0xG6b3a24\u0026536870911_A:d0xG01a3b8_I:0xG6b3a24\u0026536870911_A:d0xG01a7b8_I:0xG6b3a24\u0026536870911_A:d0xG01abb8_I:0xG6b3a24\u0026536870911_A:d0xG01afb8_I:0xG6b3a24\u0026536870911_A:d0xG01b3b8_I:0xG6b3a24\u0026536870911_A:d0xG01b7b8_I:0xG6b3a24\u0026536870911_A:d0xG01bbb8_I:0xG6b3a24\u0026536870911_A:d0xG01bfb8_I:0xG6b3a24\u0026536870911_A:d0xG01c3b8_I:0xG6b3a24\u0026536870911_A:d0xG01c7b8_I:0xG6b3a24\u0026536870911_A:d0xG01cbb8_I:0xG6b3a24\u0026536870911_A:d0xG01cfb8_I:0xG6b3a24\u0026536870911_A:d0xG01d3b8_I:0xG6b3a24\u0026536870911_A:d0xG01d7b8_I:0xG6b3a24\u0026536870911_A:d0xG01dbb8_I:0xG6b3a24\u0026536870911_A:d0xG01dfb8_I:0xG6b3a24\u0026536870911_A:d0xG01e3b8_I:0xG6b3a24\u0026536870911_A:d0xG01e7b8_I:0xG6b3a24\u0026536870911_A:d0xG01ebb8_I:0xG6b3a24\u0026536870911_d0xG01efb8\u003c8_I:0xG6b3a24\u0026536870911_A:0xG0183b8_I:0xG6b3a24\u0026536870911_A:0xG0187b8_I:0xG6b3a24\u0026536870911_A:0xG018bb8_I:0xG6b3a24\u0026536870911_A:0xG018fb8_I:0xG6b3a24\u0026536870911_A:0xG0193b8_I:0xG6b3a24\u0026536870911_A:0xG0197b8_I:0xG6b3a24\u0026536870911_A:0xG019bb8_I:0xG6b3a24\u0026536870911_A:0xG019fb8_I:0xG6b3a24\u0026536870911_A:0xG01a3b8_I:0xG6b3a24\u0026536870911_A:0xG01a7b8_I:0xG6b3a24\u0026536870911_A:0xG01abb8_I:0xG6b3a24\u0026536870911_A:0xG01afb8_I:0xG6b3a24\u0026536870911_A:0xG01b3b8_I:0xG6b3a24\u0026536870911_A:0xG01b7b8_I:0xG6b3a24\u0026536870911_A:0xG01bbb8_I:0xG6b3a24\u0026536870911_A:0xG01bfb8_I:0xG6b3a24\u0026536870911_A:0xG01c3b8_I:0xG6b3a24\u0026536870911_A:0xG01c7b8_I:0xG6b3a24\u0026536870911_A:0xG01cbb8_I:0xG6b3a24\u0026536870911_A:0xG01cfb8_I:0xG6b3a24\u0026536870911_A:0xG01d3b8_I:0xG6b3a24\u0026536870911_A:0xG01d7b8_I:0xG6b3a24\u0026536870911_A:0xG01dbb8_I:0xG6b3a24\u0026536870911_A:0xG01dfb8_I:0xG6b3a24\u0026536870911_A:0xG01e3b8_I:0xG6b3a24\u0026536870911_A:0xG01e7b8_I:0xG6b3a24\u0026536870911_A:0xG01ebb8_I:0xG6b3a24\u0026536870911_0xG01efb8\u003e=8"
+                         },
+                         {
+                             "id":  22,
+                             "title":  "Best Friends",
+                             "description":  "Raise a farm animal\u0027s affection to the top",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300.SI:0xG6b3a24\u0026536870911_0xG0183b8=1_I:0xG6b3a24\u0026536870911_d0xG0183c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG0183c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG0187b8=1_I:0xG6b3a24\u0026536870911_d0xG0187c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG0187c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG018bb8=1_I:0xG6b3a24\u0026536870911_d0xG018bc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG018bc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG018fb8=1_I:0xG6b3a24\u0026536870911_d0xG018fc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG018fc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG0193b8=1_I:0xG6b3a24\u0026536870911_d0xG0193c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG0193c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG0197b8=1_I:0xG6b3a24\u0026536870911_d0xG0197c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG0197c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG019bb8=1_I:0xG6b3a24\u0026536870911_d0xG019bc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG019bc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG019fb8=1_I:0xG6b3a24\u0026536870911_d0xG019fc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG019fc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01a3b8=1_I:0xG6b3a24\u0026536870911_d0xG01a3c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01a3c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01a7b8=1_I:0xG6b3a24\u0026536870911_d0xG01a7c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01a7c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01abb8=1_I:0xG6b3a24\u0026536870911_d0xG01abc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01abc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01afb8=1_I:0xG6b3a24\u0026536870911_d0xG01afc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01afc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01b3b8=1_I:0xG6b3a24\u0026536870911_d0xG01b3c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01b3c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01b7b8=1_I:0xG6b3a24\u0026536870911_d0xG01b7c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01b7c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01bbb8=1_I:0xG6b3a24\u0026536870911_d0xG01bbc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01bbc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01bfb8=1_I:0xG6b3a24\u0026536870911_d0xG01bfc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01bfc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01c3b8=1_I:0xG6b3a24\u0026536870911_d0xG01c3c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01c3c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01c7b8=1_I:0xG6b3a24\u0026536870911_d0xG01c7c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01c7c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01cbb8=1_I:0xG6b3a24\u0026536870911_d0xG01cbc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01cbc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01cfb8=1_I:0xG6b3a24\u0026536870911_d0xG01cfc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01cfc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01d3b8=1_I:0xG6b3a24\u0026536870911_d0xG01d3c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01d3c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01d7b8=1_I:0xG6b3a24\u0026536870911_d0xG01d7c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01d7c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01dbb8=1_I:0xG6b3a24\u0026536870911_d0xG01dbc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01dbc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01dfb8=1_I:0xG6b3a24\u0026536870911_d0xG01dfc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01dfc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01e3b8=1_I:0xG6b3a24\u0026536870911_d0xG01e3c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01e3c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01e7b8=1_I:0xG6b3a24\u0026536870911_d0xG01e7c0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01e7c0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01ebb8=1_I:0xG6b3a24\u0026536870911_d0xG01ebc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01ebc0\u003e=1000SI:0xG6b3a24\u0026536870911_0xG01efb8=1_I:0xG6b3a24\u0026536870911_d0xG01efc0\u003c1000_I:0xG6b3a24\u0026536870911_0xG01efc0\u003e=1000"
+                         },
+                         {
+                             "id":  23,
+                             "title":  "Man\u0027s Best Friend",
+                             "description":  "Take in a pet",
+                             "points":  5,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG01f3b8=0_I:0xG6b3a24\u0026536870911_0xG01f3b8=1"
+                         },
+                         {
+                             "id":  24,
+                             "title":  "Sweethearts",
+                             "description":  "Start going steady with someone",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xH00060e=0_I:0xG6b3a24\u0026536870911_0xH00060e=1"
+                         },
+                         {
+                             "id":  25,
+                             "title":  "Wedding Bells",
+                             "description":  "Get married",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG0014ec\u003c1_I:0xG6b3a24\u0026536870911_0xG0014ec\u003e=1"
+                         },
+                         {
+                             "id":  29,
+                             "title":  "Divine Union",
+                             "description":  "Marry the Harvest Goddess or the Harvest King",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300.SI:0xG6b3a24\u0026536870911_d0xH000a07=0_I:0xG6b3a24\u0026536870911_0xH000a07=1SI:0xG6b3a24\u0026536870911_d0xH0009d1=0_I:0xG6b3a24\u0026536870911_0xH0009d1=1"
+                         },
+                         {
+                             "id":  27,
+                             "title":  "Bundle of Joy",
+                             "description":  "Welcome your first child",
+                             "points":  25,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300.SI:0xG6b3a24\u0026536870911_d0xH00093c=0_I:0xG6b3a24\u0026536870911_0xH00093c=1SI:0xG6b3a24\u0026536870911_d0xH000a4c=0_I:0xG6b3a24\u0026536870911_0xH000a4c=1SI:0xG6b3a24\u0026536870911_d0xH000a82=0_I:0xG6b3a24\u0026536870911_0xH000a82=1SI:0xG6b3a24\u0026536870911_d0xH000ab8=0_I:0xG6b3a24\u0026536870911_0xH000ab8=1SI:0xG6b3a24\u0026536870911_d0xH000aee=0_I:0xG6b3a24\u0026536870911_0xH000aee=1SI:0xG6b3a24\u0026536870911_d0xH000b24=0_I:0xG6b3a24\u0026536870911_0xH000b24=1SI:0xG6b3a24\u0026536870911_d0xH000b5a=0_I:0xG6b3a24\u0026536870911_0xH000b5a=1SI:0xG6b3a24\u0026536870911_d0xH000b90=0_I:0xG6b3a24\u0026536870911_0xH000b90=1SI:0xG6b3a24\u0026536870911_d0xH0009a8=0_I:0xG6b3a24\u0026536870911_0xH0009a8=1SI:0xG6b3a24\u0026536870911_d0xH000bc6=0_I:0xG6b3a24\u0026536870911_0xH000bc6=1SI:0xG6b3a24\u0026536870911_d0xH000bfc=0_I:0xG6b3a24\u0026536870911_0xH000bfc=1SI:0xG6b3a24\u0026536870911_d0xH000c32=0_I:0xG6b3a24\u0026536870911_0xH000c32=1SI:0xG6b3a24\u0026536870911_d0xH000c68=0_I:0xG6b3a24\u0026536870911_0xH000c68=1SI:0xG6b3a24\u0026536870911_d0xH000c9e=0_I:0xG6b3a24\u0026536870911_0xH000c9e=1SI:0xG6b3a24\u0026536870911_d0xH000cd4=0_I:0xG6b3a24\u0026536870911_0xH000cd4=1SI:0xG6b3a24\u0026536870911_d0xH000d0a=0_I:0xG6b3a24\u0026536870911_0xH000d0a=1SI:0xG6b3a24\u0026536870911_d0xH000d40=0_I:0xG6b3a24\u0026536870911_0xH000d40=1SI:0xG6b3a24\u0026536870911_d0xH000972=0_I:0xG6b3a24\u0026536870911_0xH000972=1"
+                         },
+                         {
+                             "id":  28,
+                             "title":  "One Year on the Farm",
+                             "description":  "See in your second year",
+                             "points":  10,
+                             "trigger":  "0xG6b3a24\u003e2147483647_R:0xG6b3a24!=d0xG6b3a24_I:0xG6b3a24\u0026536870911_R:0xG001414=0_I:0xG6b3a24\u0026536870911_R:0xG001414!=d0xG001414_I:0xG6b3a24\u0026536870911_R:0xG001418!=d0xG001418_I:0xG6b3a24\u0026536870911_R:0xG0000c4!=d0xG0000c4_I:0xG6b3a24\u0026536870911_0xG001414!=0.300._I:0xG6b3a24\u0026536870911_d0xG001398\u003c2_I:0xG6b3a24\u0026536870911_0xG001398\u003e=2"
+                         }
+                     ]
+}

@@ -43,6 +43,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
 | **Quality of life** | Mods for no area sign when loading ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)) and for faster walking (×1.25 to ×3) and faster actions (×1.25 to ×4). See [docs/MODS.md](docs/MODS.md). |
 | **Cheats** | Infinite stamina, money, lumber, stone and feed, and stop time, in the launcher and in F10 (see the questions below). |
+| **Achievements** | Recomp Achievements, when the game is started from [RecompLauncher](https://recomplauncher.com). [See below](#achievements). |
 | **Five languages** | English, Spanish, French, German and Italian from the same US disc (see below). |
 | **Direct3D 12 or Vulkan** | *F10 > Graphics > Graphics API*. *Automatic* picks Direct3D 12. |
 | **No Wii Remote needed** | An emulated Wii Remote with Nunchuk driven by any connected controller (Xbox, PlayStation and others) or the keyboard; the mouse is the pointer. A real Wii Remote can be paired instead. |
@@ -160,6 +161,26 @@ texture the game draws in `UserData/Cache/texture_dumps`, as `.dds`, already nam
 replacement has to be named. Edit the ones you want, keep the name (`.png` or `.dds`), and put
 them in a folder of `texture_replacements`. Saving takes a lot of space (about 1 GB in a minute of
 play) and makes the game a little slower, so turn it off when you have what you need.
+
+## Achievements
+
+The game has [Recomp Achievements](https://recomplauncher.com/achievements), RecompLauncher's
+achievements (not RetroAchievements). They work when the game is started from
+[RecompLauncher](https://recomplauncher.com), on a computer or on Android: RecompLauncher shows
+each unlock, keeps it with your profile and puts it on its leaderboards. Started any other way
+(the game's own launcher, `play.cmd`, a shortcut), the game plays as always and nothing is
+unlocked.
+
+The list of achievements is written on recomplauncher.com, not in this repository: it is a set of
+rules on the game's memory, checked once a frame, so it can grow or be fixed without a new
+version of the port.
+
+**Cheats make unlocks Casual.** An unlock counts on the leaderboards (Ranked) only when the
+session had no real cheat. These make every unlock after them Casual: the cheats (infinite
+stamina, money, lumber, stone or feed, and stop time, whether on from the start or turned on in
+F10) and the testing buttons of Romance for everyone. Graphics (picture, resolution, frame
+interpolation, anti-aliasing, HD textures), the controls, fast loading, fast-forward, the faster
+walking and faster actions mods and the other mods never do.
 
 ## Play on Windows
 
@@ -326,3 +347,8 @@ change made for this game), [docs/FUNCTION_MAP.md](docs/FUNCTION_MAP.md) (the fu
 GNU General Public License, version 3 or later (GPL-3.0-or-later), like HMMMGC, ModernGekko
 and DolRecomp. The full text is in [LICENSE](LICENSE). The game is not included or
 distributed; the screenshots are from the port running a legally owned disc.
+
+The achievements library in `third_party/RecompAchievements` is under its own Recomp Achievements
+License 1.0 ([its LICENSE](third_party/RecompAchievements/LICENSE)), which lets an open-source
+game use it under the game's own license, and carries rcheevos and cJSON under the MIT license.
+The packages include all three in `licenses/`.

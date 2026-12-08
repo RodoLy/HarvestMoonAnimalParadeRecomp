@@ -320,6 +320,32 @@ explícita en lugar de tramos:
   `[discord] enabled = true` and the `client_id` of a Discord application named
   after the game; then it says "Harvest Moon: Animal Parade". The test plays a
   fake Discord (in GitHub's Linux package).
+- `patches/wiicompiled/runtime-recomp-achievements.patch` añade los logros de
+  RecompLauncher ([Recomp Achievements](https://github.com/elripalda/RecompAchievements),
+  no RetroAchievements) con su biblioteca, copiada en
+  `third_party/RecompAchievements` (`sdk/` sin sus pruebas, y su LICENSE; el
+  commit está en `VERSION.txt`). Los workflows la copian a
+  `runtime/third_party/RecompAchievements` y el parche la compila desde su
+  código en cada computadora, fuera del archivo precompilado del runtime, sin
+  la parte de RetroAchievements. `runtime/src/recomp_achievements.cpp` llama a
+  `rl_ach_init("wii", …)` al arrancar (`main.cpp`), a `rl_ach_frame()` en cada
+  retrazo de VI (`vi.cpp`), a `rl_ach_save_loaded()` cuando se lee una partida
+  (`save/s000N.sv`, en `nand_isfs.cpp` y `nand_api.cpp`) y a `rl_ach_casual()`
+  con los trucos. La memoria se lee como la ordena rcheevos para Wii: MEM1 en
+  `0x00000000`–`0x017FFFFF` (`0x80000000` en la consola) y los primeros 64 MB
+  de MEM2 en `0x10000000`–`0x13FFFFFF` (`0x90000000`), en big-endian. Solo
+  funciona si RecompLauncher abrió el juego (`RL_SESSION`); para probarlo sin
+  él, `RL_ACH_TEST=1` (o la ruta de una lista) escribe cada mensaje en
+  `rl_achievements_test.log`.
+  / Adds RecompLauncher's achievements (Recomp Achievements, not
+  RetroAchievements) with its library, vendored in `third_party/RecompAchievements`
+  (`sdk/` without its tests, and its LICENSE; the commit is in `VERSION.txt`).
+  The workflows copy it to `runtime/third_party/RecompAchievements`, and the
+  patch compiles it from source on every computer, outside the precompiled
+  runtime archive, without the RetroAchievements part. Memory is read the way
+  rcheevos lays out a Wii: MEM1 at `0x00000000`–`0x017FFFFF` and MEM2's first
+  64 MB at `0x10000000`–`0x13FFFFFF`, big-endian. It only works when
+  RecompLauncher started the game; `RL_ACH_TEST=1` tests it without.
 - El primer parche también apaga lo que es solo de *Mario Kart Wii* y correría con
   cualquier juego: su pantalla ancha dinámica (pantallas de EGG), la atenuación
   de música (su gestor de sonido) y la espera por `EGG::sSystem` antes del

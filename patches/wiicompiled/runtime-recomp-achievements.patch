@@ -1,0 +1,467 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 091fda9..3505774 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -133,6 +133,20 @@ add_library(mkw::toml11 ALIAS mkw_toml11)
+ target_include_directories(mkw_toml11 SYSTEM INTERFACE third_party/toml11)
+ target_compile_features(mkw_toml11 INTERFACE cxx_std_17)
+ 
++# Recomp Achievements, RecompLauncher's achievements (src/recomp_achievements.cpp): its library
++# rl-achievements, which the game's repository vendors (third_party/RecompAchievements, Recomp
++# Achievements License 1.0, with rcheevos and cJSON under MIT) and its package workflows copy
++# here. It is compiled from source on every computer, like pugixml, and outside the precompiled
++# runtime archive. Its RetroAchievements part (RL_ACH_RETROACHIEVEMENTS) stays off.
++set(MKW_RL_ACHIEVEMENTS_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party/RecompAchievements/sdk")
++if(NOT EXISTS "${MKW_RL_ACHIEVEMENTS_SDK_DIR}/CMakeLists.txt")
++    message(FATAL_ERROR
++        "Recomp Achievements is missing: copy the game repository's third_party/RecompAchievements "
++        "to ${CMAKE_CURRENT_LIST_DIR}/third_party/RecompAchievements")
++endif()
++add_subdirectory("${MKW_RL_ACHIEVEMENTS_SDK_DIR}" "${CMAKE_BINARY_DIR}/rl_achievements" EXCLUDE_FROM_ALL)
++set_target_properties(rl_achievements PROPERTIES UNITY_BUILD OFF)
++
+ # Wii ES signatures use the standard binary-field sect233r1 curve. Crypto++
+ # supplies that curve, SHA-1, ECDSA and an OS-seeded CSPRNG. The complete 8.9.0
+ # source distribution is vendored. Assembly and algorithm-specific SIMD units
+@@ -440,7 +454,7 @@ else()
+         target_compile_definitions(mkw_macos_native_compile PRIVATE SDL_MAIN_HANDLED TARGET_PC)
+         target_link_libraries(mkw_macos_native_compile PRIVATE
+             aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx
+-            mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
++            mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls rl_achievements)
+         if(MKW_PLATFORM_MACOS_X86_64)
+             target_link_libraries(mkw_macos_native_compile PRIVATE mkw::libco)
+             target_compile_options(mkw_macos_native_compile PRIVATE
+@@ -461,7 +475,7 @@ else()
+         target_compile_definitions(mkw_android_native_compile PRIVATE SDL_MAIN_HANDLED TARGET_PC)
+         target_link_libraries(mkw_android_native_compile PRIVATE
+             aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx
+-            mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls mkw::libco)
++            mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls mkw::libco rl_achievements)
+         set_target_properties(mkw_android_native_compile PROPERTIES UNITY_BUILD OFF)
+     endif()
+     add_custom_target(mkw_platform_paths_check DEPENDS mkw_platform)
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index d4bc8ae..ed8044b 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -187,7 +187,10 @@ function(mkw_configure_product target)
+     target_compile_features(${target} PRIVATE cxx_std_20)
+     mkw_apply_common_compile_options(${target})
+     target_link_libraries(${target} PRIVATE
+-        mkw_platform mkw_base_shared mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
++        mkw_platform mkw_base_shared mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls
++        # Recomp Achievements (recomp_achievements.cpp): like libco below, the runtime's objects come
++        # in as objects, without their own link libraries.
++        rl_achievements)
+ 
+     target_link_libraries(${target} PRIVATE
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+diff --git a/runtime/cmake/RuntimeLibrary.cmake b/runtime/cmake/RuntimeLibrary.cmake
+index 9dc8917..e75356c 100644
+--- a/runtime/cmake/RuntimeLibrary.cmake
++++ b/runtime/cmake/RuntimeLibrary.cmake
+@@ -68,7 +68,8 @@ endfunction()
+ function(mkw_runtime_link_dependencies target scope)
+     target_link_libraries(${target} ${scope}
+         aurora::gx aurora::pad aurora::si aurora::vi aurora::mtx)
+-    target_link_libraries(${target} ${scope} mkw_platform mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls)
++    target_link_libraries(${target} ${scope} mkw_platform mkw::pugixml mkw::toml11 mkw::cryptopp mkw::mbedtls
++        rl_achievements)
+     if(MKW_PLATFORM_WINDOWS)
+         target_link_libraries(${target} ${scope} shell32 windowsapp bthprops)
+     elseif(MKW_PLATFORM_LINUX OR MKW_PLATFORM_MACOS_X86_64)
+diff --git a/runtime/include/recomp_achievements.h b/runtime/include/recomp_achievements.h
+new file mode 100644
+index 0000000..9324a90
+--- /dev/null
++++ b/runtime/include/recomp_achievements.h
+@@ -0,0 +1,42 @@
++#pragma once
++
++// Recomp Achievements: RecompLauncher's achievements (recomplauncher.com/achievements), through its
++// library rl-achievements (third_party/rl_achievements, Recomp Achievements License 1.0, with
++// rcheevos and cJSON under MIT). Not RetroAchievements: that part of the library stays off.
++//
++// The achievement list is written on recomplauncher.com, as rules on the console's memory checked
++// once a frame, and RecompLauncher sends it to the game when it starts the game. Started any other
++// way (play.ps1, the game's own launcher, a shortcut), the library does nothing.
++//
++// Fair play: unlocks count on the leaderboards (Ranked) unless a real cheat was used in the session,
++// which makes them Casual. Graphics options, controls, fast loading, fast-forward, the speed mods
++// (faster_actions, faster_walking) and the mods that hand out no progress never do. What counts as
++// a cheat, and where it is reported:
++//   - the cheats in Config.toml [mods] (cheat_*), on at start or turned on in F10 > Cheats;
++//   - the testing tools of "Romance for everyone" (F10 > Mods): its buttons and the confession at
++//     any hour hand out progress the game did not give.
++//
++// Logros de Recomp Achievements (los de RecompLauncher, no RetroAchievements). La lista se escribe
++// en recomplauncher.com y solo funcionan cuando el juego se abre desde RecompLauncher. Los trucos
++// hacen que los logros cuenten como Casual en lugar de Ranked.
++
++#include <filesystem>
++
++namespace RecompAchievements {
++
++// Once, at start, after Config.toml is read: connects to RecompLauncher when it started the game
++// (RL_SESSION) and reports the cheats that are on from the start.
++void Start();
++
++// Once per VI retrace (the console's frame), on the game's thread (vi.cpp, AdvanceRetrace): checks
++// the list's memory rules and sends what the calls below noted.
++void Frame();
++
++// A real cheat was used ("cheats", "debug"). Any thread; sent at the next frame.
++void NoteCheat(const char* reason);
++
++// The game read from one of its save files (NAND, title/00010000/52424945/data/save/s000N.sv).
++// Any thread; reported to the launcher at the next frame.
++void NoteSaveRead(const std::filesystem::path& hostPath);
++
++} // namespace RecompAchievements
+diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+index 1b40d4e..d45aaeb 100644
+--- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
++++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+@@ -31,6 +31,7 @@
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
+ #include "memory.h"
++#include "recomp_achievements.h"
+ #include "runtime_config.h"
+ 
+ #include <imgui.h>
+@@ -113,6 +114,10 @@ void DrawCheatsMenu() {
+         if (ImGui::Checkbox(cheat.name, &on)) {
+             cheat.on.store(on, std::memory_order_relaxed);
+             RuntimeConfigFile::WriteSetting("mods", cheat.key, on ? "true" : "false");
++            if (on) {
++                // RecompLauncher's achievements are Casual from now on (recomp_achievements.h).
++                RecompAchievements::NoteCheat("cheats");
++            }
+         }
+         ImGui::Indent();
+         ImGui::TextDisabled("%s", cheat.description);
+diff --git a/runtime/src/hle/game_mods/romance_any_gender.cpp b/runtime/src/hle/game_mods/romance_any_gender.cpp
+index ff1de61..787db4c 100644
+--- a/runtime/src/hle/game_mods/romance_any_gender.cpp
++++ b/runtime/src/hle/game_mods/romance_any_gender.cpp
+@@ -30,6 +30,7 @@
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
+ #include "memory.h"
++#include "recomp_achievements.h"
+ #include "runtime_config.h"
+ 
+ #include <imgui.h>
+@@ -587,6 +588,9 @@ void DrawTestPanel() {
+     }
+     ImGui::BeginDisabled(!GameLoaded());
+     if (ImGui::Button("Ready to propose")) {
++        // These testing buttons hand out progress: RecompLauncher's achievements are Casual from
++        // now on (recomp_achievements.h).
++        RecompAchievements::NoteCheat("debug");
+         const uint32_t character = kCandidates[chosen].id;
+         Memory::Write32(VillagerValueAddress(character, 1), 1000);
+         std::vector<uint32_t> toClear;
+@@ -614,6 +618,7 @@ void DrawTestPanel() {
+     }
+     ImGui::SameLine();
+     if (ImGui::Button("Hold a Blue Feather")) {
++        RecompAchievements::NoteCheat("debug");
+         result = HoldBlueFeather()
+             ? "A Blue Feather in the rucksack and the player's hands (it may not show). Give it to the candidate."
+             : "The player is not on screen.";
+@@ -636,6 +641,7 @@ void DrawTestPanel() {
+         ImGui::TextDisabled("Preview now: %s.", kCandidates[g_previewCandidate.load()].name);
+     }
+     if (ImGui::Button("Finish the story (all bells rung)")) {
++        RecompAchievements::NoteCheat("debug");
+         const std::vector<uint32_t> flags = StoryFlags();
+         const uint32_t state = Memory::Read32(kGameState);
+         for (const uint32_t flag : flags) {
+diff --git a/runtime/src/hle/storage/nand_api.cpp b/runtime/src/hle/storage/nand_api.cpp
+index 39963ce..cde8d34 100644
+--- a/runtime/src/hle/storage/nand_api.cpp
++++ b/runtime/src/hle/storage/nand_api.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "nand_internal.h"
+ 
++#include "recomp_achievements.h"
++
+ #include <atomic>
+ #include <cerrno>
+ 
+@@ -254,6 +256,10 @@ extern "C" int32_t NANDRead_HLE(uint32_t fileInfoPtr, uint32_t bufferPtr, uint32
+     }
+ 
+     size_t bytesRead = std::fread(buffer, 1, length, handle->file);
++    if (bytesRead > 0) {
++        // A save being loaded, for RecompLauncher's achievements (recomp_achievements.h).
++        RecompAchievements::NoteSaveRead(handle->path);
++    }
+     return static_cast<int32_t>(bytesRead);
+ }
+ PPC_NATIVE_OVERRIDE(8019B7A4, NANDRead_HLE, int32_t, (uint32_t fileInfoPtr, uint32_t bufferPtr, uint32_t length), (fileInfoPtr, bufferPtr, length));
+diff --git a/runtime/src/hle/storage/nand_isfs.cpp b/runtime/src/hle/storage/nand_isfs.cpp
+index ade64f0..71a738d 100644
+--- a/runtime/src/hle/storage/nand_isfs.cpp
++++ b/runtime/src/hle/storage/nand_isfs.cpp
+@@ -5,6 +5,7 @@
+ #include "nand_internal.h"
+ 
+ #include "discord_presence.h"
++#include "recomp_achievements.h"
+ #include "runtime_log.h"
+ 
+ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx);
+@@ -489,7 +490,11 @@ extern "C" int32_t NAND_IOS_Read_HLE(uint32_t fd, uint32_t bufferPtr, uint32_t l
+     
+     size_t bytesRead = std::fread(buffer, 1, length, handle->file);
+     handle->position += static_cast<uint32_t>(bytesRead);
+-    
++    if (bytesRead > 0) {
++        // A save being loaded, for RecompLauncher's achievements (recomp_achievements.h).
++        RecompAchievements::NoteSaveRead(handle->path);
++    }
++
+     return static_cast<int32_t>(bytesRead);
+ }
+ PPC_NATIVE_OVERRIDE(80193C80, NAND_IOS_Read_HLE, int32_t, (uint32_t fd, uint32_t bufferPtr, uint32_t length), (fd, bufferPtr, length));
+diff --git a/runtime/src/hle/vi.cpp b/runtime/src/hle/vi.cpp
+index 6165e8f..875029f 100644
+--- a/runtime/src/hle/vi.cpp
++++ b/runtime/src/hle/vi.cpp
+@@ -11,6 +11,7 @@
+ #include "perf_stats.h"
+ #include "thread_load.h"
+ #include "runtime_config.h"
++#include "recomp_achievements.h"
+ 
+ #include <SDL3/SDL_gamepad.h>
+ #include <SDL3/SDL_keyboard.h>
+@@ -504,6 +505,11 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
+         }
+     }
+ 
++    // RecompLauncher's achievements check their memory rules once per retrace, the console's frame,
++    // after the game's retrace callbacks (recomp_achievements.h). Frame interpolation adds
++    // presented frames only, not retraces.
++    RecompAchievements::Frame();
++
+     // Clear re-entry guard
+     s_inAdvanceRetrace.store(false);
+ }
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index 13c255c..f7617cf 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -130,6 +130,7 @@ static bool HasQualcommGpu() {
+ #include "aurora_events.h"
+ #include "wiimote_host.h"
+ #include "discord_presence.h"
++#include "recomp_achievements.h"
+ #include "steam_input_layout.h"
+ #include "fiber_manager.h"
+ #include "gx_worker.h"
+@@ -1457,6 +1458,11 @@ int RuntimeMain(int argc, char** argv) {
+         if (!g_headless && RuntimeConfigFile::DiscordPresenceEnabled()) {
+             DiscordPresence::Initialize(RuntimeConfigFile::DiscordClientId(), "Harvest Moon: Animal Parade");
+         }
++        // RecompLauncher's achievements (recomp_achievements.h): they do nothing unless
++        // RecompLauncher started the game.
++        if (!g_headless) {
++            RecompAchievements::Start();
++        }
+         SystemBridge::Initialize();
+         TranslatedFunctionRegistry::Finalize();
+ 
+diff --git a/runtime/src/recomp_achievements.cpp b/runtime/src/recomp_achievements.cpp
+new file mode 100644
+index 0000000..ce4b0dd
+--- /dev/null
++++ b/runtime/src/recomp_achievements.cpp
+@@ -0,0 +1,182 @@
++// Recomp Achievements (recomp_achievements.h): the game's side of RecompLauncher's achievements.
++
++#include "recomp_achievements.h"
++
++#include "memory.h"
++#include "runtime_config.h"
++#include "runtime_log.h"
++
++#include <rl_achievements.h>
++
++#include <atomic>
++#include <cctype>
++#include <cstdint>
++#include <cstring>
++#include <fstream>
++#include <string>
++
++// Its own namespace: the runtime is built in unity batches, where another file's names can share
++// this file's translation unit.
++namespace RecompAchievements {
++namespace {
++
++// Console memory as RetroAchievements' rcheevos lays out a Wii (rc_consoleinfo.c,
++// _rc_memory_regions_wii), the addresses the lists' rules use:
++//   0x00000000 to 0x017FFFFF   MEM1, the 24 MB at 0x80000000
++//   0x10000000 to 0x13FFFFFF   MEM2's first 64 MB, at 0x90000000
++// Everything else reads as nothing. The bytes go as the console keeps them: big-endian.
++constexpr uint32_t kMem1End = 0x01800000u;
++constexpr uint32_t kMem2Start = 0x10000000u;
++constexpr uint32_t kMem2End = 0x14000000u;
++constexpr uint32_t kCachedMemoryBase = 0x80000000u;  // MEM1 at 0x80000000, MEM2 at 0x90000000
++
++uint32_t ReadConsoleMemory(uint32_t address, uint8_t* buffer, uint32_t count, void*) {
++    if (count == 0) {
++        return 0;
++    }
++    const bool inMem1 = address < kMem1End && count <= kMem1End - address;
++    const bool inMem2 = address >= kMem2Start && address < kMem2End && count <= kMem2End - address;
++    if (!inMem1 && !inMem2) {
++        return 0;
++    }
++    const uint32_t guestAddress = kCachedMemoryBase + address;
++    if (!Memory::Contains(guestAddress, count)) {
++        return 0;
++    }
++    std::memcpy(buffer, Memory::GetPointer(guestAddress, count), count);
++    return count;
++}
++
++// The release's version: version.txt ("v0.2.8") beside portable.txt in every package (on Android
++// the app writes both in its folder). Empty when there is none, as in a build made by hand.
++std::string PackageVersion() {
++    const auto& root = RuntimeConfigFile::PortableRootDirectory();
++    if (!root) {
++        return {};
++    }
++    std::ifstream file(*root / "version.txt");
++    std::string version;
++    std::getline(file, version);
++    version = RuntimeConfigFile::Trim(version);
++    if (!version.empty() && (version[0] == 'v' || version[0] == 'V')) {
++        version.erase(0, 1);
++    }
++    return version;
++}
++
++// The reasons a session's unlocks became Casual, each sent once.
++enum CheatReason : uint32_t { kCheats = 1u, kDebug = 2u };
++constexpr struct {
++    CheatReason bit;
++    const char* name;
++} kReasons[] = {{kCheats, "cheats"}, {kDebug, "debug"}};
++
++std::atomic<bool> g_started{false};
++std::atomic<uint32_t> g_pendingCheats{0};
++uint32_t g_sentCheats = 0;  // the game's thread only
++
++// A save read waits for the next frame, and a save is reported once for every read that comes
++// within kSaveReadFrames of the one before (the game reads a slot in several pieces).
++constexpr uint64_t kSaveReadFrames = 300;  // 5 s of retraces
++std::atomic<bool> g_pendingSaveRead{false};
++uint64_t g_frame = 0;                       // the game's thread only
++uint64_t g_lastSaveReport = 0;              // the game's thread only
++bool g_reportedASave = false;               // the game's thread only
++
++uint32_t ReasonBit(const char* reason) {
++    for (const auto& known : kReasons) {
++        if (std::strcmp(known.name, reason) == 0) {
++            return known.bit;
++        }
++    }
++    return kCheats;
++}
++
++// The save files: s0000.sv, s0001.sv and s0002.sv in the save folder of the game's NAND data.
++bool IsSaveFile(const std::filesystem::path& hostPath) {
++    const std::string name = hostPath.filename().string();
++    if (name.size() != 8 || name[0] != 's' || name.compare(5, 3, ".sv") != 0) {
++        return false;
++    }
++    for (size_t i = 1; i < 5; ++i) {
++        if (!std::isdigit(static_cast<unsigned char>(name[i]))) {
++            return false;
++        }
++    }
++    return hostPath.parent_path().filename() == "save";
++}
++
++void SendCheats() {
++    const uint32_t pending = g_pendingCheats.exchange(0, std::memory_order_acq_rel) & ~g_sentCheats;
++    for (const auto& known : kReasons) {
++        if (pending & known.bit) {
++            g_sentCheats |= known.bit;
++            rl_ach_casual(known.name);
++            RT_LOG(RT_TAG_RUNTIME) << "[achievements] unlocks are Casual from now on: " << known.name
++                                   << std::endl;
++        }
++    }
++}
++
++} // namespace
++
++void Start() {
++    if (g_started.exchange(true)) {
++        return;
++    }
++    const std::string version = PackageVersion();
++    // RecompLauncher's catalog id is not known to this project yet: the launcher then goes by the
++    // build it started.
++    rl_ach_set_info(nullptr, version.empty() ? nullptr : version.c_str());
++    const int connected = rl_ach_init("wii", ReadConsoleMemory, nullptr);
++    RT_LOG(RT_TAG_RUNTIME) << "[achievements] Recomp Achievements: "
++                           << (connected ? "connected to RecompLauncher" : "not started by RecompLauncher")
++                           << " (version " << (version.empty() ? "unknown" : version) << ")" << std::endl;
++
++    // The real cheats that are on from the start (Config.toml [mods]): the launcher, RecompLauncher
++    // and the F10 menu all write these lines.
++    for (const char* cheat : {"cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
++                              "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time"}) {
++        if (RuntimeConfigFile::ModEnabled(cheat)) {
++            NoteCheat("cheats");
++        }
++    }
++    // Romance for everyone's testing switch: the confession at any hour, without its conditions.
++    if (RuntimeConfigFile::ModEnabled("romance_any_gender_test_proposal")) {
++        NoteCheat("debug");
++    }
++    SendCheats();
++}
++
++void Frame() {
++    if (!g_started.load(std::memory_order_acquire)) {
++        return;
++    }
++    ++g_frame;
++    SendCheats();
++    if (g_pendingSaveRead.exchange(false, std::memory_order_acq_rel)) {
++        if (!g_reportedASave || g_frame - g_lastSaveReport >= kSaveReadFrames) {
++            rl_ach_save_loaded();
++            static int s_logged = 0;
++            if (s_logged < 20) {
++                ++s_logged;
++                RT_LOG(RT_TAG_RUNTIME) << "[achievements] a save was loaded" << std::endl;
++            }
++        }
++        g_reportedASave = true;
++        g_lastSaveReport = g_frame;
++    }
++    rl_ach_frame();
++}
++
++void NoteCheat(const char* reason) {
++    g_pendingCheats.fetch_or(ReasonBit(reason ? reason : ""), std::memory_order_acq_rel);
++}
++
++void NoteSaveRead(const std::filesystem::path& hostPath) {
++    if (IsSaveFile(hostPath)) {
++        g_pendingSaveRead.store(true, std::memory_order_release);
++    }
++}
++
++} // namespace RecompAchievements

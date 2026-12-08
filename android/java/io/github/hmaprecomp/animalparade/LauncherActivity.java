@@ -234,7 +234,8 @@ public class LauncherActivity extends Activity {
      */
     private void play(boolean chooseDisc) {
         mLeaving = true;
-        Intent intent = new Intent(this, SetupActivity.class);
+        // RecompLauncher's RL_SESSION goes on to the game (SetupActivity.passSession).
+        Intent intent = SetupActivity.passSession(getIntent(), new Intent(this, SetupActivity.class));
         if (chooseDisc) {
             intent.putExtra(SetupActivity.EXTRA_CHOOSE_DISC, true);
         }
