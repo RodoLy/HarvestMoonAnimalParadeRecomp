@@ -41,7 +41,7 @@ menú **F10** dentro del juego.
 | **Carga rápida** | Siempre activa: el cambio de zona (el fundido a negro, la carga y el letrero del lugar) va hasta ocho veces más rápido, lo que permita la PC, igual que las demás pantallas negras. Mientras la pantalla está en negro no se dibuja el mundo 3D de detrás, así que hasta una PC lenta pasa rápido. Mantener **Tab** (o la tecla o el botón del control que elijas) acelera todo (apagado de inicio; se activa en el launcher o en F10). |
 | **Cámara libre** | Un mod, apagado de inicio (launcher > Mods): al aire libre el stick derecho gira la cámara alrededor del personaje por completo y la inclina, R3 la regresa. [Ver abajo](#cámara-libre). |
 | **Amor para todos** | Un mod: cualquiera de los veinte candidatos, con la Diosa y el Rey de la Cosecha, se puede enamorar y casar sin importar el sexo del jugador. [Ver abajo](#amor-para-todos). |
-| **Calidad de vida** | Mods para quitar el letrero de la zona al cargar ([ver abajo](#pantallas-de-carga-más-cortas)), quitar los avisos de botones en el campo ([ver abajo](#una-pantalla-más-limpia)) y para caminar más rápido (×1.25 a ×3) y actuar más rápido (×1.25 a ×4). Ver [docs/MODS.md](docs/MODS.md). |
+| **Calidad de vida** | Mods para cambiar de zona casi al instante, sin fundidos a negro ni letrero ([ver abajo](#pantallas-de-carga-más-cortas)), quitar los avisos de botones en el campo ([ver abajo](#una-pantalla-más-limpia)), quitar los logos del inicio (directo a la pantalla de título) y para caminar más rápido (×1.25 a ×5, R o LB lo cambian mientras juegas) y actuar más rápido, también pescar (×1.25 a ×5). Ver [docs/MODS.md](docs/MODS.md). |
 | **Trucos** | Estamina, dinero, madera, piedra y alimento infinitos, y detener el tiempo, en el launcher y en F10 (ver las preguntas abajo). |
 | **Logros** | Recomp Achievements, cuando el juego se abre desde [RecompLauncher](https://recomplauncher.com). [Ver abajo](#logros). |
 | **Cinco idiomas** | Inglés, español, francés, alemán e italiano desde el mismo disco de EE. UU. (ver abajo). |
@@ -59,8 +59,9 @@ menú **F10** dentro del juego.
 En la Wii cada cambio de zona tarda: la pantalla se va a negro, carga la zona siguiente, y luego
 aparece un letrero con un dibujo del lugar y su nombre, que se queda un rato y se desvanece antes
 de que puedas moverte. En este port el fundido y la carga van hasta ocho veces más rápido, siempre.
-Y el mod **Sin letrero de las zonas al cargar** (launcher > Mods, apagado de inicio) quita el
-letrero: la zona nueva aparece en cuanto termina de cargar.
+Y el mod **Transiciones más rápidas** (launcher > Mods, apagado de inicio) hace el cambio de zona
+casi instantáneo: sin fundidos, con la carga en negro más rápida y sin el letrero, así que la zona
+nueva aparece en cuanto termina de cargar.
 
 | El letrero que quita el mod |
 |---|
@@ -250,7 +251,7 @@ muestra las novedades; sin internet no cambia nada, y *Buscar versiones nuevas* 
 | ![La pestaña Juego del launcher](docs/images/launcher-game.png) | ![La pestaña Opciones del launcher](docs/images/launcher-options.png) | ![La pestaña Controles del launcher](docs/images/launcher-controls.png) |
 
 En **Mods** cada mod es un interruptor, todos apagados hasta que los actives, así que recién
-instalado el juego es el original; los mods de velocidad tienen una barra de ×1.25 a ×3 (×4 para las acciones).
+instalado el juego es el original; los mods de velocidad tienen una barra de ×1.25 a ×5.
 
 ![La pestaña Mods del launcher](docs/images/launcher-mods.png)
 
@@ -300,11 +301,12 @@ derecho es B. Los botones del mando y del teclado se cambian en la pestaña Cont
 **El juego se cerró con un mensaje.** El mensaje dice por qué. Abre un issue con él y la
 carpeta más reciente de `UserData\Logs`.
 
-**¿Hay trucos?** Seis, en la pestaña Trucos del launcher y en el menú F10 del juego (Cheats, donde
+**¿Hay trucos?** Ocho, en la pestaña Trucos del launcher y en el menú F10 del juego (Cheats, donde
 se activan y desactivan mientras juegas), todos apagados hasta que los
 enciendas: estamina infinita, dinero infinito (se queda en 999,999 G), madera infinita, piedra
-infinita, alimento infinito (heno y pienso) y detener el tiempo (dormir sí lleva al día
-siguiente). Cómo funcionan: [docs/MODS.md](docs/MODS.md). Los códigos que cambian
+infinita, alimento infinito (heno y pienso), detener el tiempo (dormir sí lleva al día
+siguiente), y cariño más rápido de los aldeanos y de los animales (lo que sube los corazones los
+sube de ×2 a ×64). Cómo funcionan: [docs/MODS.md](docs/MODS.md). Los códigos que cambian
 las instrucciones del juego (Gecko, Action Replay) no pueden funcionar en un juego recompilado.
 
 **¿Funciona con RecompLauncher?** Sí. Cada paquete de computadora trae un `recomplauncher.json`:

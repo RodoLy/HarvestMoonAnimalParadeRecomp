@@ -60,7 +60,7 @@ const T = {
     packNoTool: 'Para descomprimir hace falta bsdtar, unzip (.zip) o 7z (.7z).',
     openHdTextures: 'Abrir la carpeta de las texturas HD', openHdTexturesHint: 'UserData\\texture_replacements: pon aquí el pack de texturas tal como viene (puede tener carpetas dentro) y enciende Texturas HD.',
     openSavedTextures: 'Abrir las texturas guardadas', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: las texturas que el juego guardó con Guardar las texturas del juego.',
-    noMods: 'No hay mods.', modNext: 'Se aplica la próxima vez que abras el juego.', modNoSettings: 'Este mod no tiene ajustes.', cheatNoSettings: 'Este truco no tiene ajustes.', noCheats: 'No hay trucos.', modKeys: (setting) => !setting ? 'Enter o ◀ ▶ lo activan o desactivan.' : setting.yesNo ? 'Enter lo activa o desactiva; ◀ ▶ cambian su ajuste.' : 'Enter lo activa o desactiva; ◀ ▶ cambian la velocidad.', yes: 'Sí', no: 'No', noManifest: 'sin manifiesto',
+    noMods: 'No hay mods.', modNext: 'Se aplica la próxima vez que abras el juego.', modNoSettings: 'Este mod no tiene ajustes.', cheatNoSettings: 'Este truco no tiene ajustes.', noCheats: 'No hay trucos.', modKeys: (setting) => !setting ? 'Enter o ◀ ▶ lo activan o desactivan.' : setting.yesNo ? 'Enter lo activa o desactiva; ◀ ▶ cambian su ajuste.' : setting.choices ? 'Enter lo activa o desactiva; ◀ ▶ cambian cuántas veces.' : 'Enter lo activa o desactiva; ◀ ▶ cambian la velocidad.', yes: 'Sí', no: 'No', noManifest: 'sin manifiesto',
     noDescription: 'Este mod no trae descripción.', noManifestHint: 'Un mod sin mod.json: se carga, pero no dice qué hace.',
     keyboard: 'Teclado', keyboardHint: 'Con Sí, el teclado maneja el Wii Remote y el Nunchuk con las teclas de abajo, y el mouse es el puntero. Con No, se juega solo con un control o un Wii Remote real.',
     controller: 'Control', controllerHint: 'Conecta un control (Xbox, PlayStation, Switch y otros) y presiona un botón: el juego lo toma como el Wii Remote y el Nunchuk. Sus botones son la columna Control.',
@@ -70,6 +70,7 @@ const T = {
     bindHint: (name) => 'Enter y luego presiona la tecla o el botón del control para ' + name + '.',
     bindKeyOnly: 'En el control siempre es el stick izquierdo; aquí se cambia la tecla.',
     homeNote: 'Home es + y − a la vez.',
+    walkToggleNote: 'Es del mod Caminar más rápido. Cambia entre su velocidad y la normal; el juego empieza con la del mod. Usa un botón que el juego no use.',
     cameraNote: 'Es del mod Cámara libre: solo sale mientras está activado. En el control puede ser un botón o una dirección de un stick; el stick derecho ya no le llega al juego, otro botón sí. Cuenta al abrir el juego.',
     capture: (name) => 'Presiona una tecla o un botón del control para ' + name + '. Supr la deja sin tecla; Esc cancela.',
     captureKeyOnly: (name) => 'Presiona una tecla para ' + name + '. Supr la deja sin tecla; Esc cancela.',
@@ -79,7 +80,7 @@ const T = {
     reserved: 'F10 abre el menú del juego; elige otra tecla.',
     // The Controls tab's parts.
     colGame: 'Botón del Wii', colKeys: 'Teclado', colPad: 'Control',
-    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Cruceta del Wii Remote', extras: 'Extras', camera: 'Cámara libre (mod)', real: 'Wii Remote de Nintendo (Bluetooth)' },
+    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Cruceta del Wii Remote', extras: 'Extras', camera: 'Cámara libre (mod)', walking: 'Caminar más rápido (mod)', real: 'Wii Remote de Nintendo (Bluetooth)' },
     realNote: 'Los controles de Xbox, PlayStation, Switch y otros, también los inalámbricos, no necesitan esto',
     padNone: 'Ninguno conectado', padSeen: 'Conectado',
     keyboardOn: 'Activado', keyboardOff: 'Desactivado', mouseValue: 'Puntero', realOn: 'Activado', realOff: 'Desactivado',
@@ -140,7 +141,7 @@ const T = {
     packNoTool: 'Unpacking needs bsdtar, unzip (.zip) or 7z (.7z).',
     openHdTextures: 'Open the HD textures folder', openHdTexturesHint: 'UserData\\texture_replacements: put the texture pack here as it comes (it can have folders inside) and turn on HD textures.',
     openSavedTextures: 'Open the saved textures', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: the textures the game saved with Save the game\'s textures.',
-    noMods: 'There are no mods.', modNext: 'It applies the next time the game starts.', modNoSettings: 'This mod has no settings.', cheatNoSettings: 'This cheat has no settings.', noCheats: 'There are no cheats.', modKeys: (setting) => !setting ? 'Enter or ◀ ▶ turn it on or off.' : setting.yesNo ? 'Enter turns it on or off; ◀ ▶ change its setting.' : 'Enter turns it on or off; ◀ ▶ change the speed.', yes: 'Yes', no: 'No', noManifest: 'no manifest',
+    noMods: 'There are no mods.', modNext: 'It applies the next time the game starts.', modNoSettings: 'This mod has no settings.', cheatNoSettings: 'This cheat has no settings.', noCheats: 'There are no cheats.', modKeys: (setting) => !setting ? 'Enter or ◀ ▶ turn it on or off.' : setting.yesNo ? 'Enter turns it on or off; ◀ ▶ change its setting.' : setting.choices ? 'Enter turns it on or off; ◀ ▶ change how many times.' : 'Enter turns it on or off; ◀ ▶ change the speed.', yes: 'Yes', no: 'No', noManifest: 'no manifest',
     noDescription: 'This mod has no description.', noManifestHint: 'A mod without mod.json: it loads, but does not say what it does.',
     keyboard: 'Keyboard', keyboardHint: 'With Yes, the keyboard plays the Wii Remote and Nunchuk with the keys below, and the mouse is the pointer. With No, the game is played only with a controller or a real Wii Remote.',
     controller: 'Controller', controllerHint: 'Connect a controller (Xbox, PlayStation, Switch and others) and press a button: the game takes it as the Wii Remote and Nunchuk. Its buttons are the Controller column.',
@@ -150,6 +151,7 @@ const T = {
     bindHint: (name) => 'Enter, then press the key or the controller button for ' + name + '.',
     bindKeyOnly: 'On a controller it is always the left stick; here the key is changed.',
     homeNote: 'Home is + and − together.',
+    walkToggleNote: 'It belongs to the Faster walking mod. It switches between its speed and the normal one; the game starts at the mod\'s. Use a button the game does not use.',
     cameraNote: 'It belongs to the Free camera mod: it only shows while the mod is on. On a controller it can be a button or a direction of a stick; the right stick no longer reaches the game, any other button still does. It counts when the game starts.',
     capture: (name) => 'Press a key or a controller button for ' + name + '. Delete leaves it without a key; Esc cancels.',
     captureKeyOnly: (name) => 'Press a key for ' + name + '. Delete leaves it without a key; Esc cancels.',
@@ -159,7 +161,7 @@ const T = {
     reserved: 'F10 opens the game\'s menu; choose another key.',
     // The Controls tab's parts.
     colGame: 'Wii button', colKeys: 'Keyboard', colPad: 'Controller',
-    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Wii Remote D-pad', extras: 'Extras', camera: 'Free camera (mod)', real: 'Nintendo Wii Remote (Bluetooth)' },
+    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Wii Remote D-pad', extras: 'Extras', camera: 'Free camera (mod)', walking: 'Faster walking (mod)', real: 'Nintendo Wii Remote (Bluetooth)' },
     realNote: 'Xbox, PlayStation, Switch and other controllers, wireless ones too, do not need this',
     padNone: 'None connected', padSeen: 'Connected',
     keyboardOn: 'On', keyboardOff: 'Off', mouseValue: 'Pointer', realOn: 'On', realOff: 'Off',
@@ -272,12 +274,14 @@ const ACTIONS = [
   { id: 'stickLeft', es: 'Stick izquierda', en: 'Stick left', keyOnly: true, section: 'nunchuk' },
   { id: 'stickRight', es: 'Stick derecha', en: 'Stick right', keyOnly: true, section: 'nunchuk' },
   { id: 'fastForward', es: 'Avance rápido', en: 'Fast-forward', section: 'extras' },
-  // The Free camera mod's controls ([mods] in Config.toml), only while it is on.
-  { id: 'cameraLeft', es: 'Girar a la izquierda', en: 'Turn left', camera: true, section: 'camera' },
-  { id: 'cameraRight', es: 'Girar a la derecha', en: 'Turn right', camera: true, section: 'camera' },
-  { id: 'cameraUp', es: 'Inclinar hacia arriba', en: 'Tilt up', camera: true, section: 'camera' },
-  { id: 'cameraDown', es: 'Inclinar hacia abajo', en: 'Tilt down', camera: true, section: 'camera' },
-  { id: 'cameraReset', es: 'Regresar atrás de ti', en: 'Back behind you', camera: true, section: 'camera' },
+  // A mod's own controls ([mods] in Config.toml), only while that mod ("mod") is on: the Free
+  // camera's, and the Faster walking mod's switch between its speed and the normal one.
+  { id: 'cameraLeft', es: 'Girar a la izquierda', en: 'Turn left', mod: 'free_camera', section: 'camera' },
+  { id: 'cameraRight', es: 'Girar a la derecha', en: 'Turn right', mod: 'free_camera', section: 'camera' },
+  { id: 'cameraUp', es: 'Inclinar hacia arriba', en: 'Tilt up', mod: 'free_camera', section: 'camera' },
+  { id: 'cameraDown', es: 'Inclinar hacia abajo', en: 'Tilt down', mod: 'free_camera', section: 'camera' },
+  { id: 'cameraReset', es: 'Regresar atrás de ti', en: 'Back behind you', mod: 'free_camera', section: 'camera' },
+  { id: 'walkToggle', es: 'Cambiar de velocidad', en: 'Switch the speed', mod: 'faster_walking', section: 'walking' },
 ];
 
 // Keys: the browser's name for each key (KeyboardEvent.code), the game's number for it (an SDL
@@ -318,7 +322,8 @@ function padLabel(name) { return PAD_LABEL[name] || name || '—'; }
 // The game's mods: each one is a line in Config.toml [mods] (host/launcher.cpp kMods), off until it is
 // turned on, and made inside the game itself (WiiCompiled's runtime/src/hle/game_mods). A mod's
 // "setting", when it has one, is a speed kept as a percentage in its own line of [mods] (100 is the
-// original game; it only goes up), shown as ×1, ×1.25, ×1.5… up to ×3; or, with "yesNo", a yes or
+// original game; it only goes up), shown as ×1, ×1.25, ×1.5… up to ×5; or, with "choices", one of
+// those numbers in its own line of [mods], shown as ×2, ×3…; or, with "yesNo", a yes or
 // no in its own line of [mods] (true or false), which is "fallback" while the line is missing. The mods of one "group" are
 // listed together under the group's title; the "cheats" group has a tab of its own (TAB.cheats).
 const MOD_GROUPS = {
@@ -331,24 +336,28 @@ const MODS = [
     summary: { es: 'Cualquier candidato o candidata, seas chico o chica.', en: 'Any bachelor or bachelorette, boy or girl.' },
     hint: { es: 'Cualquier candidato o candidata puede enamorarse de ti y casarse contigo, seas chico o chica. Las parejas del mismo sexo adoptan a sus hijos: la Diosa trae al bebé. En pruebas.',
       en: 'Any bachelor or bachelorette can fall in love with you and marry you, whether you play as a boy or a girl. Couples of the same sex adopt their children: the Harvest Goddess brings the baby. Being tested.' } },
-  { id: 'no_place_sign', group: 'qol', es: 'Sin letrero de las zonas al cargar', en: 'No area sign when loading',
-    summary: { es: 'La zona nueva aparece en cuanto carga.', en: 'The new area appears as soon as it loads.' },
-    hint: { es: 'Al cambiar de zona, el juego muestra un letrero con la foto y el nombre del lugar, y no te deja jugar hasta que aparece, se queda un rato y desaparece. Con este mod no sale: la zona nueva aparece en cuanto termina de cargar.',
-      en: 'When you change area, the game shows a sign with the picture and name of the place, and you cannot play until it has faded in, stayed a while and faded out. With this mod it does not show: the new area appears as soon as it has loaded.' } },
+  { id: 'fast_area_change', group: 'qol', es: 'Transiciones más rápidas', en: 'Faster area changes',
+    summary: { es: 'Sin fundidos a negro ni letrero al cambiar de zona.', en: 'No fades to black or area sign when you change area.' },
+    hint: { es: 'Al cambiar de zona, la pantalla ya no se oscurece y se aclara poco a poco (medio segundo cada vez), la carga en negro va más rápido y no sale el letrero con la foto y el nombre del lugar: el cambio de zona es casi instantáneo. La música sigue cambiando como en el juego original, sin cortes, y la zona nueva carga todo lo que necesita. Incluye lo que hacía el mod Sin letrero. Fundidos y carga rápida: idea de xArtXtrAx. En pruebas.',
+      en: 'When you change area, the screen no longer fades out and back in (half a second each time), the loading behind the black goes faster, and the sign with the picture and name of the place does not show: a change of area is almost instant. The music still changes as in the original game, with no cuts, and the new area loads everything it needs. It includes what the No area sign mod did. Fades and fast loading: an idea by xArtXtrAx. Being tested.' } },
+  { id: 'skip_startup_logos', group: 'qol', es: 'Sin logos al inicio', en: 'No startup logos',
+    summary: { es: 'El juego abre directo en la pantalla de título.', en: 'The game opens straight at the title screen.' },
+    hint: { es: 'Al abrir el juego ya no salen la pantalla de salud y seguridad ni los logos de las compañías: en cuanto termina de cargar, pasa directo a la pantalla de título, con su video y su música como siempre. Lo demás que el juego prepara al abrir se hace igual, y más rápido. Idea de xArtXtrAx. En pruebas.',
+      en: 'When the game opens, the health and safety screen and the companies\' logos no longer show: as soon as it has loaded, it goes straight to the title screen, with its film and music as always. Everything else the game sets up when it opens runs as always, only faster. An idea by xArtXtrAx. Being tested.' } },
   { id: 'no_button_prompts', group: 'qol', es: 'Sin avisos de botones en el campo', en: 'No button prompts on the field',
     summary: { es: 'Una pantalla más limpia, sin los botones 1 y A de la esquina.', en: 'A cleaner screen, without the 1 and A buttons in the corner.' },
     hint: { es: 'Mientras caminas, la esquina de arriba a la derecha dice qué hacen dos botones: el 1, Ayuda, siempre, y el A con la acción del momento (Revisar, Bajarse…). Con este mod no se dibujan, para una pantalla más limpia; los botones hacen lo mismo de siempre. Los menús conservan sus guías de botones, igual que la cámara de fotos y la colocación de muebles, que enseñan sus controles.',
       en: 'While you walk around, the top right corner says what two buttons do: 1, Help, always, and A with the action at hand (Check, Dismount…). With this mod they are not drawn, for a cleaner screen; the buttons do the same as always. The menus keep their button guides, and so do the photo camera and placing furniture, which teach their controls.' } },
   { id: 'faster_actions', group: 'qol', es: 'Acciones más rápidas', en: 'Faster actions',
-    summary: { es: 'Herramientas, animales, recoger y soltar cosas.', en: 'Tools, animals, picking up and putting down.' },
-    hint: { es: 'Recoger y soltar cosas, sacarlas de la mochila, usar las herramientas (la azada, la regadera, la hoz…) y cuidar a los animales (acariciarlos, cepillarlos, cargarlos, ordeñarlos) van a la velocidad que elijas. Solo tu personaje: el reloj, los aldeanos y los animales van igual. ×1 es la velocidad del juego original.',
-      en: 'Picking things up and putting them down, taking them out of the rucksack, using the tools (the hoe, the watering can, the sickle…) and looking after the animals (petting, brushing, carrying, milking) go at the speed you choose. Only your character: the clock, the villagers and the animals are unchanged. ×1 is the original game\'s speed.' },
-    setting: { key: 'faster_actions_percent', es: 'Velocidad de las acciones', en: 'Speed of the actions', min: 100, max: 400, step: 25, fallback: 150 } },
+    summary: { es: 'Herramientas, pesca, animales, recoger y soltar cosas, pláticas.', en: 'Tools, fishing, animals, picking up and putting down, talks.' },
+    hint: { es: 'Recoger y soltar cosas, sacarlas de la mochila, usar las herramientas (la azada, la regadera, la hoz…), pescar y cuidar a los animales (acariciarlos, cepillarlos, cargarlos, ordeñarlos) van a la velocidad que elijas. Al pescar, la espera hasta que pica un pez es la de siempre. Al hablar con alguien, la cámara entra y sale de la plática y el aldeano voltea hacia ti más rápido; el texto va igual. Fuera de eso el reloj, los aldeanos y los animales van igual. ×1 es la velocidad del juego original.',
+      en: 'Picking things up and putting them down, taking them out of the rucksack, using the tools (the hoe, the watering can, the sickle…), fishing and looking after the animals (petting, brushing, carrying, milking) go at the speed you choose. When fishing, the wait until a fish bites is the same as always. When you talk with someone, the camera goes into and out of the talk and the villager turns to you faster; the text is unchanged. Otherwise the clock, the villagers and the animals are unchanged. ×1 is the original game\'s speed.' },
+    setting: { key: 'faster_actions_percent', es: 'Velocidad de las acciones', en: 'Speed of the actions', min: 100, max: 500, step: 25, fallback: 150 } },
   { id: 'faster_walking', group: 'qol', es: 'Caminar más rápido', en: 'Faster walking',
     summary: { es: 'Tu personaje camina y corre más rápido.', en: 'Your character walks and runs faster.' },
-    hint: { es: 'Tu personaje camina y corre a la velocidad que elijas. Solo tu personaje: el reloj, los aldeanos y los animales van igual. ×1 es la velocidad del juego original.',
-      en: 'Your character walks and runs at the speed you choose. Only your character: the clock, the villagers and the animals are unchanged. ×1 is the original game\'s speed.' },
-    setting: { key: 'faster_walking_percent', es: 'Velocidad al caminar', en: 'Walking speed', min: 100, max: 300, step: 25, fallback: 150 } },
+    hint: { es: 'Tu personaje camina y corre a la velocidad que elijas. Mientras juegas, R o LB cambian entre esa velocidad y la normal (se cambian en Controles). Solo tu personaje: el reloj, los aldeanos y los animales van igual. ×1 es la velocidad del juego original.',
+      en: 'Your character walks and runs at the speed you choose. While playing, R or LB switch between that speed and the normal one (change them in Controls). Only your character: the clock, the villagers and the animals are unchanged. ×1 is the original game\'s speed.' },
+    setting: { key: 'faster_walking_percent', es: 'Velocidad al caminar', en: 'Walking speed', min: 100, max: 500, step: 25, fallback: 150 } },
   { id: 'free_camera', group: 'qol', es: 'Cámara libre', en: 'Free camera',
     setting: { key: 'free_camera_talk', yesNo: true, fallback: true,
       es: 'Al hablar, la cámara del juego', en: 'The game\'s camera in talks' },
@@ -379,6 +388,32 @@ const MODS = [
     summary: { es: 'El reloj no avanza.', en: 'The clock does not move.' },
     hint: { es: 'El reloj del juego se queda quieto mientras juegas. Dormir sí te lleva al día siguiente, y las escenas que adelantan la hora siguen haciéndolo.',
       en: 'The game\'s clock stands still while you play. Sleeping still takes you to the next day, and the scenes that move the time on still do.' } },
+  { id: 'cheat_villager_affection', group: 'cheats', es: 'Cariño de los aldeanos más rápido', en: 'Faster villager affection',
+    summary: { es: 'Los corazones de los aldeanos suben más rápido.', en: 'Villagers\' hearts go up faster.' },
+    hint: { es: 'Cada vez que sube el cariño de un aldeano (al hablarle, con un regalo, en un evento), sube las veces que elijas. Lo que baja, baja igual que siempre. Cuenta a la Diosa, al Rey de la Cosecha, al Mago y a la Princesa Bruja.',
+      en: 'Each time a villager\'s affection goes up (talking, a gift, an event), it goes up as many times as you choose. What lowers it lowers it as always. The Harvest Goddess, the Harvest King, the Wizard and the Witch Princess count too.' },
+    setting: { key: 'cheat_villager_affection_times', es: 'Cuántas veces', en: 'How many times', choices: [2, 3, 4, 8, 16, 64], fallback: 2 } },
+  { id: 'cheat_animal_affection', group: 'cheats', es: 'Cariño de los animales más rápido', en: 'Faster animal affection',
+    summary: { es: 'Los corazones de los animales suben más rápido.', en: 'Animals\' hearts go up faster.' },
+    hint: { es: 'Cada vez que sube el cariño de un animal de tu granja o de uno salvaje (al acariciarlo, cepillarlo, alimentarlo…), sube las veces que elijas. Lo que baja, baja igual que siempre.',
+      en: 'Each time the affection of an animal on your farm or a wild one goes up (petting, brushing, feeding…), it goes up as many times as you choose. What lowers it lowers it as always.' },
+    setting: { key: 'cheat_animal_affection_times', es: 'Cuántas veces', en: 'How many times', choices: [2, 3, 4, 8, 16, 64], fallback: 2 } },
+  { id: 'cheat_breed_any', group: 'cheats', es: 'Criar sin límites', en: 'Breed without limits',
+    summary: { es: 'Tus animales se pueden cruzar aunque el juego diga que no.', en: 'Your animals can be bred even when the game says no.' },
+    hint: { es: 'Al pedir una cría para los animales de tu granja, el juego ya no se niega por casi ninguna de sus razones (deja una, igual que el código). Como el código Gecko de TNTkryzt (issue #8). En pruebas.',
+      en: 'When you ask for a newborn for your farm animals, the game no longer refuses for almost any of its reasons (it keeps one, as the code does). Like TNTkryzt\'s Gecko code (issue #8). Being tested.' } },
+  { id: 'cheat_no_aging', group: 'cheats', es: 'Los animales no envejecen', en: 'Animals do not age',
+    summary: { es: 'Los animales de la granja conservan su edad.', en: 'Farm animals keep their age.' },
+    hint: { es: 'Cada día el juego suma edad a tus animales; con este truco se quedan como están. Como el código Gecko de TNTkryzt (issue #8). En pruebas.',
+      en: 'Every day the game adds to your animals\' age; with this cheat they stay as they are. Like TNTkryzt\'s Gecko code (issue #8). Being tested.' } },
+  { id: 'cheat_grow_overnight', group: 'cheats', es: 'Los animales crecen en una noche', en: 'Animals grow up overnight',
+    summary: { es: 'Una cría de la granja amanece ya grande.', en: 'A young farm animal wakes up grown up.' },
+    hint: { es: 'Las crías de tu granja tardan días en crecer; con este truco, al día siguiente ya son adultas. Como el código Gecko de TNTkryzt (issue #8). En pruebas.',
+      en: 'Young farm animals take days to grow up; with this cheat they are grown up the next day. Like TNTkryzt\'s Gecko code (issue #8). Being tested.' } },
+  { id: 'cheat_short_pregnancy', group: 'cheats', es: 'Embarazo más corto', en: 'Shorter pregnancy',
+    summary: { es: 'Un animal embarazado da a luz en 3 días o menos.', en: 'A pregnant animal gives birth within 3 days.' },
+    hint: { es: 'Un animal de tu granja que espera cría da a luz en 3 días o menos, en vez de esperar semanas: más fácil conseguir los otros colores. Idea de sandwich11132 (issue #8). En pruebas.',
+      en: 'A farm animal expecting a newborn gives birth within 3 days instead of weeks: the other colors are easier to get. An idea by sandwich11132 (issue #8). Being tested.' } },
 ];
 
 // The tabs, in the order they are drawn. Mods and Cheats are the same kind of list: the cheats are
@@ -389,8 +424,9 @@ const TAB = { game: 0, options: 1, mods: 2, cheats: 3, controls: 4 };
 // controller's buttons).
 const TAB_COUNT = ANDROID ? 4 : 5;
 const isModList = (tab) => tab === TAB.mods || tab === TAB.cheats;
-// The mods each of those two tabs lists: the cheats group on Cheats, every other group on Mods.
-const modsOfTab = (tab) => MODS.filter((m) => (m.group === 'cheats') === (tab === TAB.cheats));
+// The mods each of those two tabs lists: the cheats group on Cheats, every other group on Mods
+// (those marked notOnAndroid only on a PC).
+const modsOfTab = (tab) => MODS.filter((m) => (m.group === 'cheats') === (tab === TAB.cheats) && !(ANDROID && m.notOnAndroid));
 const ROW_ANIMALS = [['elephant', 'giraffe', 'zebra', 'hippo'], ['cow', 'horse', 'sheep', 'chicken', 'duck', 'chick', 'lion', 'ostrich'], ['cow'], ['cow'], ['sheep', 'chicken', 'duck', 'zebra']];
 const PARADE_BOTTOM = [{ n: 'horse', w: 48, h: 48 }, { n: 'cow', w: 46, h: 46, ml: -4 }, { n: 'sheep', w: 42, h: 42, ml: -4 }, { n: 'chicken', w: 36, h: 36, ml: -4, hop: true },
   { n: 'chick', w: 18, h: 18, ml: -2, hop: true }, { n: 'duck', w: 36, h: 36, hop: true }, { n: 'chick', w: 18, h: 18, ml: -2, hop: true }];
@@ -598,16 +634,16 @@ function rows() {
       { label: w.reset, value: 'Enter', tone: 'key', hint: w.resetHint, activate: () => { send({ cmd: 'resetControls' }); state.toast = w.resetDone; } }];
     let section = '';
     for (const a of ACTIONS) {
-      if (a.camera && !state.modsOn.free_camera) continue;
+      if (a.mod && !state.modsOn[a.mod]) continue;
       if (a.section !== section) { section = a.section; list.push({ section: w.sections[section], columns: true }); }
       const name = actionName(a), waiting = state.capture && state.capture.action === a;
-      const camera = c.camera || { keys: {}, pad: {} };
-      const key = a.camera ? camera.keys[a.id] : a.id === 'fastForward' ? c.fastForwardKey : c.keys[a.id];
-      const pad = a.keyOnly ? null : a.camera ? camera.pad[a.id] : a.id === 'fastForward' ? c.fastForwardButton : c.pad[a.id];
+      const own = c.modControls || { keys: {}, pad: {} };
+      const key = a.mod ? own.keys[a.id] : a.id === 'fastForward' ? c.fastForwardKey : c.keys[a.id];
+      const pad = a.keyOnly ? null : a.mod ? own.pad[a.id] : a.id === 'fastForward' ? c.fastForwardButton : c.pad[a.id];
       let hint = a.id === 'fastForward' ? w.fastForwardHint + ' ' + w.bindHint(name) : w.bindHint(name);
       if (a.keyOnly) hint += ' ' + w.bindKeyOnly;
       if (a.home) hint += ' ' + w.homeNote;
-      if (a.camera) hint += ' ' + w.cameraNote;
+      if (a.mod) hint += ' ' + (a.mod === 'free_camera' ? w.cameraNote : w.walkToggleNote);
       list.push({ label: a[state.lang], hint, binding: true, waiting, action: a,
         keyText: keyLabel(key), padText: a.keyOnly ? null : pad === 'disabled' || pad == null ? w.none : padLabel(pad),
         activate: () => startCapture(a) });
@@ -626,7 +662,7 @@ function rows() {
         send({ cmd: 'setMod', name: m.id, value: !on });
         // Turned on with its bar empty (never moved, or left at ×1): it starts at ×1.5. A speed
         // someone chose before stays as they left it.
-        if (!on && m.setting && !m.setting.yesNo && !(Number(state.modSettings[m.setting.key]) > m.setting.min)) {
+        if (!on && m.setting && !m.setting.yesNo && !m.setting.choices && !(Number(state.modSettings[m.setting.key]) > m.setting.min)) {
           state.modSettings[m.setting.key] = m.setting.fallback;
           send({ cmd: 'setModSetting', name: m.setting.key, value: m.setting.fallback });
         }
@@ -809,6 +845,7 @@ function modSetting(m) {
     return v === true || v === false ? v : m.setting.fallback;
   }
   const v = Number(state.modSettings[m.setting.key]);
+  if (m.setting.choices) return m.setting.choices.includes(v) ? v : m.setting.fallback;
   return Number.isFinite(v) && v >= m.setting.min && v <= m.setting.max ? v : m.setting.fallback;
 }
 
@@ -824,7 +861,9 @@ function changeModSetting(m, step) {
     send({ cmd: 'setModSetting', name: m.setting.key, value: next });
     return;
   }
-  const next = Math.max(m.setting.min, Math.min(m.setting.max, modSetting(m) + step * m.setting.step));
+  const choices = m.setting.choices;
+  const next = choices ? choices[Math.max(0, Math.min(choices.length - 1, choices.indexOf(modSetting(m)) + step))]
+    : Math.max(m.setting.min, Math.min(m.setting.max, modSetting(m) + step * m.setting.step));
   state.modSettings[m.setting.key] = next;
   send({ cmd: 'setModSetting', name: m.setting.key, value: next });
 }
@@ -860,7 +899,8 @@ function modDetails(r, i) {
       arrow('▶', 1) +
     '</div>';
   } else if (m.setting) {
-    const v = modSetting(m), share = (v - m.setting.min) / (m.setting.max - m.setting.min);
+    const v = modSetting(m), choices = m.setting.choices;
+    const share = choices ? choices.indexOf(v) / (choices.length - 1) : (v - m.setting.min) / (m.setting.max - m.setting.min);
     const arrow = (dir, sign) => '<span data-step="' + sign + '" style="flex:none;width:26px;text-align:center;cursor:pointer;font:800 20px/1 \'Baloo 2\',sans-serif;color:#f08a2c">' + dir + '</span>';
     setting = '<div style="display:flex;align-items:center;gap:10px">' +
       '<span style="flex:none;font:700 19px/1.2 Dosis,sans-serif;letter-spacing:.05em;color:#4a2c12;white-space:nowrap">' + esc(m.setting[state.lang]) + '</span>' +
@@ -868,7 +908,7 @@ function modDetails(r, i) {
       '<span style="position:relative;flex:1;height:16px;box-sizing:border-box;border-radius:8px;background:#efe2a0;border:2px solid #b9982e;overflow:hidden">' +
         '<span style="position:absolute;left:0;top:0;bottom:0;width:' + (share * 100).toFixed(1) + '%;background:linear-gradient(#a8d830,#5aae22)"></span></span>' +
       arrow('▶', 1) +
-      '<span style="flex:none;min-width:70px;box-sizing:border-box;text-align:center;padding:2px 10px;border-radius:10px;background:#fff;border:2px solid #5e3712;box-shadow:0 2px 0 #5e3712;font:800 19px/1.3 \'Baloo 2\',sans-serif;color:#5e3712">' + speedText(v) + '</span>' +
+      '<span style="flex:none;min-width:70px;box-sizing:border-box;text-align:center;padding:2px 10px;border-radius:10px;background:#fff;border:2px solid #5e3712;box-shadow:0 2px 0 #5e3712;font:800 19px/1.3 \'Baloo 2\',sans-serif;color:#5e3712">' + (choices ? '×' + v : speedText(v)) + '</span>' +
     '</div>';
   }
   return '<div data-row="' + i + '" class="abs" style="left:640px;top:122px;width:540px;height:340px;box-sizing:border-box;border-radius:12px;background:#fffbe2;border:3px solid #dff29a;box-shadow:inset 0 0 0 2px #f1d250;padding:16px 20px;display:flex;flex-direction:column;gap:12px">' +
@@ -1233,7 +1273,7 @@ function endCapture() { state.capture = null; render(); }
 // The controller walk-through: every Wii Remote and Nunchuk button a controller can have (not the
 // Nunchuk stick, which is the left stick), one after the other, controller buttons only.
 function startPadSetup() {
-  const list = ACTIONS.filter((a) => !a.keyOnly && !a.camera && a.id !== 'fastForward');
+  const list = ACTIONS.filter((a) => !a.keyOnly && !a.mod && a.id !== 'fastForward');
   startCapture(list[0], 'pad', { list, at: 0 });
 }
 function nextSetupStep(setup) {
@@ -1249,21 +1289,21 @@ function captureKey(code) {
   if (code === 'F10') { state.toast = w.reserved; state.capture = null; return render(); }
   const number = code === 'Delete' ? -1 : KEY_NUMBER[code];
   if (number == null) return;
-  if (action.camera) cameraControls().keys[action.id] = number;
+  if (action.mod) modControls().keys[action.id] = number;
   else if (action.id === 'fastForward') state.controls.fastForwardKey = number;
   else { state.controls.keys[action.id] = number; state.controls.keyboard = true; }
   send({ cmd: 'setKey', action: action.id, scancode: number });
   endCapture();
 }
 
-// The free camera's keys and buttons in the page's state (filled by the program's "controls").
-function cameraControls() {
-  if (!state.controls.camera) state.controls.camera = { keys: {}, pad: {} };
-  return state.controls.camera;
+// The mods' own keys and buttons in the page's state (filled by the program's "controls").
+function modControls() {
+  if (!state.controls.modControls) state.controls.modControls = { keys: {}, pad: {} };
+  return state.controls.modControls;
 }
 
 function bindPad(action, name) {
-  if (action.camera) cameraControls().pad[action.id] = name;
+  if (action.mod) modControls().pad[action.id] = name;
   else if (action.id === 'fastForward') state.controls.fastForwardButton = name;
   else state.controls.pad[action.id] = name;
   send({ cmd: 'setPad', action: action.id, value: name });
@@ -1455,9 +1495,9 @@ if (ANDROID) {
     keys: { a: 44, b: 225, x: 30, y: 31, start: 40, z: 42, l: 20, r: 8, up: 82, down: 81, left: 80, right: 79, stickRight: 7, stickLeft: 4, stickUp: 26, stickDown: 22 },
     pad: { a: 'south', b: 'east', x: 'west', y: 'north', start: 'start', z: 'right_shoulder', l: 'left_trigger', r: 'right_trigger',
       up: 'dpad_up', down: 'dpad_down', left: 'dpad_left', right: 'dpad_right' },
-    camera: { keys: { cameraLeft: 13, cameraRight: 15, cameraUp: 12, cameraDown: 14, cameraReset: 24 },
+    modControls: { keys: { cameraLeft: 13, cameraRight: 15, cameraUp: 12, cameraDown: 14, cameraReset: 24, walkToggle: 21 },
       pad: { cameraLeft: 'right_stick_left', cameraRight: 'right_stick_right', cameraUp: 'right_stick_up', cameraDown: 'right_stick_down',
-        cameraReset: 'right_stick' } } };
+        cameraReset: 'right_stick', walkToggle: 'left_shoulder' } } };
   send = (m) => {
     if (m.cmd === 'prepare' || m.cmd === 'chooseDisc') {
       state.hasDisc = true;

@@ -1,0 +1,1573 @@
+diff --git a/runtime/include/hle_stubs.h b/runtime/include/hle_stubs.h
+index 46585bb..a2f94a7 100644
+--- a/runtime/include/hle_stubs.h
++++ b/runtime/include/hle_stubs.h
+@@ -6,6 +6,7 @@
+ // std::fprintf / std::snprintf / std::abort through it.
+ #include <cstdio>
+ #include <cstdlib>
++#include <string>
+ 
+ // VI Utils
+ void VI_HLE_ForceRetrace(CpuContext* ctx);
+@@ -27,6 +28,16 @@ void VI_HLE_SetFastForwardKey(bool enabled);
+ // The key (SDL scancode, 0 = none) and controller button (aurora native button) to hold.
+ void VI_HLE_SetFastForwardBinding(int32_t scancode, uint32_t controllerButton);
+ bool VI_HLE_IsFastForwarding();
++// How many times faster fast loading runs (8 unless a mod asks for more; 0 goes back to 8).
++void VI_HLE_SetFastLoadingSpeed(int speed);
++// Something that wants to know each file the game reads, by its disc path (a game mod: see
++// hle/game_mods/fast_transitions.cpp). Called on the game's thread, before the read.
++void DVD_HLE_SetReadObserver(void (*observer)(const std::string& dvdPath));
++// While above 1, the whole game runs this many times faster, whatever is on screen: a mod's own
++// stretch of waiting, such as the logos at start. 1 ends it.
++void VI_HLE_SetBoostSpeed(int speed);
++// How many times faster than normal the game runs right now (1: normal speed).
++int VI_HLE_CurrentSpeed();
+ void VI_HLE_SetXfbReady(uint32_t xfbAddr); // Called by GXCopyDisp to signal EFB→XFB copy
+ // A perspective projection was set: the frame being built shows the game's 3D world (GXSetProjection).
+ // Fast loading uses it to tell a loading screen (only 2D on black, like the place sign shown when the
+diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+index d45aaeb..48a2025 100644
+--- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
++++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+@@ -23,6 +23,19 @@
+ // The money, the stamina and the four stores are set once a frame, from the player's update
+ // (player_speed.cpp calls AnimalParadeCheatsEveryFrame). The clock is stopped by leaving out the field's tick only, so the
+ // scripts that move the time on still do.
++//
++// Two more raise the affection (the hearts) faster, the same as the Gecko codes in issue #8: what
++// raises it raises it so many times as much, and what lowers it is left alone.
++//   cheat_villager_affection = true   cheat_villager_affection_times = 4   (2, 3, 4, 8, 16 or 64)
++//   cheat_animal_affection = true     cheat_animal_affection_times = 4
++// They wrap the two functions those codes change, and multiply the change on its way in:
++//   0x8010A2E4 (a character in r3, the change in r4): adds the change to that character's affection
++//              (at 0x8010A470) and keeps it between 0 and its most (1000 for a villager). The
++//              villagers are characters 1 to 63, the Harvest Goddess (52), the Witch Princess (59), the
++//              Harvest King (60) and the Wizard (61) among them; any other character is left alone.
++//   0x8008B6D8 (an animal in r3, the change in r4): the same for an animal of the farm or a wild one
++//              (at 0x8008B700), kept between 0 and its most.
++// A raised change is never more than kMostRaised, so the game's own sum cannot overflow.
+ 
+ #include "animal_parade_cheats.h"
+ 
+@@ -33,11 +46,16 @@
+ #include "memory.h"
+ #include "recomp_achievements.h"
+ #include "runtime_config.h"
++#include "runtime_log.h"
+ 
+ #include <imgui.h>
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <cstdint>
++#include <iostream>
++#include <iterator>
++#include <string>
+ 
+ // Its own namespace: the runtime is built in unity batches, where another mod's names can share this
+ // file's translation unit.
+@@ -60,10 +78,12 @@ constexpr uint32_t kFieldTickReturn = 0x80129584u;  // right after the field's c
+ // says; the F10 menu's Cheats can turn one on or off while playing, and saves the change to the same
+ // line, so the launcher shows it too. The game's thread reads them, F10 changes them: atomics.
+ struct Cheat {
+-    const char* key;          // its line in Config.toml [mods]
+-    const char* name;         // in the F10 menu
+-    const char* description;  // under it
++    const char* key;                 // its line in Config.toml [mods]
++    const char* name;                // in the F10 menu
++    const char* description;         // under it
++    const char* timesKey = nullptr;  // the line of how many times, for the affection cheats
+     std::atomic<bool> on{false};
++    std::atomic<int> times{2};
+ };
+ 
+ Cheat g_cheats[] = {
+@@ -73,14 +93,44 @@ Cheat g_cheats[] = {
+     {"cheat_infinite_stone", "Infinite material stone", "The material stone stays at 9,999."},
+     {"cheat_infinite_feed", "Infinite feed", "The fodder and the bird feed stay at 9,999."},
+     {"cheat_stop_time", "Stop time", "The clock stands still (sleeping still goes on to the next day)."},
++    {"cheat_villager_affection", "Faster villager affection",
++     "What raises a villager's affection raises it so many times as much.", "cheat_villager_affection_times"},
++    {"cheat_animal_affection", "Faster animal affection",
++     "What raises an animal's affection raises it so many times as much.", "cheat_animal_affection_times"},
++    {"cheat_breed_any", "Breed without limits", "Farm animals can be bred even when the game would say no."},
++    {"cheat_no_aging", "Animals do not age", "Farm animals keep their age."},
++    {"cheat_grow_overnight", "Animals grow up overnight", "A young farm animal is grown up the next day."},
++    {"cheat_short_pregnancy", "Shorter pregnancy", "A pregnant farm animal gives birth within 3 days."},
++};
++enum CheatIndex {
++    kInfiniteStamina, kInfiniteMoney, kInfiniteLumber, kInfiniteStone, kInfiniteFeed, kStopTime,
++    kVillagerAffection, kAnimalAffection, kBreedAny, kNoAging, kGrowOvernight, kShortPregnancy
+ };
+-enum CheatIndex { kInfiniteStamina, kInfiniteMoney, kInfiniteLumber, kInfiniteStone, kInfiniteFeed, kStopTime };
++
++// How many times the affection cheats can raise it (the launcher offers the same).
++constexpr int kAffectionTimes[] = {2, 3, 4, 8, 16, 64};
++constexpr const char* kAffectionTimesNames[] = {"x2", "x3", "x4", "x8", "x16", "x64"};
++constexpr int32_t kMostRaised = 100000;
++
++// One of kAffectionTimes, or 2 for anything else.
++int AffectionTimes(double value) {
++    for (int times : kAffectionTimes) {
++        if (value == times) {
++            return times;
++        }
++    }
++    return 2;
++}
+ 
+ // Reads Config.toml the first time any cheat is asked about.
+ void LoadOnce() {
+     static const bool loaded = [] {
+         for (Cheat& cheat : g_cheats) {
+             cheat.on.store(RuntimeConfigFile::ModEnabled(cheat.key), std::memory_order_relaxed);
++            if (cheat.timesKey != nullptr) {
++                cheat.times.store(AffectionTimes(RuntimeConfigFile::ModNumber(cheat.timesKey, 2.0)),
++                                  std::memory_order_relaxed);
++            }
+         }
+         return true;
+     }();
+@@ -92,6 +142,25 @@ bool On(CheatIndex index) {
+     return g_cheats[index].on.load(std::memory_order_relaxed);
+ }
+ 
++// A rise of affection as the cheat `index` wants it (`change` itself when it is off).
++int32_t Raised(CheatIndex index, int32_t change) {
++    if (change <= 0 || !On(index)) {
++        return change;
++    }
++    const int64_t raised = static_cast<int64_t>(change) * g_cheats[index].times.load(std::memory_order_relaxed);
++    return static_cast<int32_t>(std::min<int64_t>(raised, kMostRaised));
++}
++
++// The first changes each affection cheat makes go to the log, to see them work.
++void NoteRaised(const char* what, uint32_t who, int32_t change, int32_t raised) {
++    static int s_reported = 0;
++    if (raised != change && s_reported < 40) {
++        ++s_reported;
++        RT_LOG(RT_TAG_VI) << "[affection] " << what << " " << who << ": +" << change << " raised to +" << raised
++                          << std::endl;
++    }
++}
++
+ bool InfiniteStamina() { return On(kInfiniteStamina); }
+ bool InfiniteMoney() { return On(kInfiniteMoney); }
+ bool InfiniteLumber() { return On(kInfiniteLumber); }
+@@ -121,6 +190,22 @@ void DrawCheatsMenu() {
+         }
+         ImGui::Indent();
+         ImGui::TextDisabled("%s", cheat.description);
++        if (cheat.timesKey != nullptr && on) {
++            int chosen = 0;
++            for (int i = 0; i < static_cast<int>(std::size(kAffectionTimes)); ++i) {
++                if (kAffectionTimes[i] == cheat.times.load(std::memory_order_relaxed)) {
++                    chosen = i;
++                }
++            }
++            ImGui::PushID(cheat.key);
++            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
++            if (ImGui::Combo("How many times", &chosen, kAffectionTimesNames,
++                             static_cast<int>(std::size(kAffectionTimesNames)))) {
++                cheat.times.store(kAffectionTimes[chosen], std::memory_order_relaxed);
++                RuntimeConfigFile::WriteSetting("mods", cheat.timesKey, std::to_string(kAffectionTimes[chosen]));
++            }
++            ImGui::PopID();
++        }
+         ImGui::Unindent();
+     }
+     ImGui::Separator();
+@@ -175,3 +260,108 @@ extern "C" void AnimalParadeClockTick(CpuContext* ctx) {
+     GuestFunctions::BaseTranslation(0x80107944u)(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80107944, AnimalParadeClockTick);
++
++// 0x8010A2E4 (a character in r3, the change in r4): a character's affection changes. A villager's
++// rise is multiplied while its cheat is on.
++extern "C" void AnimalParadeChangeAffection(CpuContext* ctx) {
++    using namespace AnimalParadeCheats;
++    const uint32_t character = ctx->gpr[3];
++    if (character >= 1 && character <= 63) {
++        const int32_t change = static_cast<int32_t>(ctx->gpr[4]);
++        const int32_t raised = Raised(kVillagerAffection, change);
++        NoteRaised("villager", character, change, raised);
++        ctx->gpr[4] = static_cast<uint32_t>(raised);
++    }
++    GuestFunctions::BaseTranslation(0x8010A2E4u)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8010A2E4, AnimalParadeChangeAffection);
++
++// 0x8008B6D8 (an animal in r3, the change in r4): an animal's affection changes. Its rise is
++// multiplied while the animals' cheat is on.
++extern "C" void AnimalParadeChangeAnimalAffection(CpuContext* ctx) {
++    using namespace AnimalParadeCheats;
++    const int32_t change = static_cast<int32_t>(ctx->gpr[4]);
++    const int32_t raised = Raised(kAnimalAffection, change);
++    NoteRaised("animal", ctx->gpr[3] != 0 ? Memory::Read32(ctx->gpr[3]) : 0, change, raised);
++    ctx->gpr[4] = static_cast<uint32_t>(raised);
++    GuestFunctions::BaseTranslation(0x8008B6D8u)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8008B6D8, AnimalParadeChangeAnimalAffection);
++
++// The four cheats for breeding, the same as the Gecko codes by TNTkryzt in issue #8, made from the
++// functions around the places those codes change. A farm animal is an object whose word at +4020
++// points to its data: +64 the days it has grown, +72 1 once it is grown up, +80 its age (a float the
++// day adds to), +108 the days left until it gives birth (-1 when it is not pregnant).
++namespace AnimalParadeCheats {
++namespace {
++constexpr uint32_t kAnimalData = 4020u;
++constexpr uint32_t kDaysGrown = 64u;
++constexpr uint32_t kGrownUp = 72u;
++constexpr uint32_t kAge = 80u;
++constexpr uint32_t kDaysToBirth = 108u;
++constexpr uint32_t kBreedCheckReturn = 0x801B52FCu;  // right after the breeding menu's call to the check
++constexpr int32_t kDaysPregnant = 3;
++constexpr uint32_t kGrowsTomorrow = 29;  // the day's +1 makes 30, as the Gecko code sets
++
++// The animal's data, or 0.
++uint32_t AnimalData(uint32_t animal) {
++    if (animal == 0 || !Memory::Contains(animal + kAnimalData, 4)) {
++        return 0;
++    }
++    const uint32_t data = Memory::Read32(animal + kAnimalData);
++    return data != 0 && Memory::Contains(data, kDaysToBirth + 4) ? data : 0;
++}
++} // namespace
++} // namespace AnimalParadeCheats
++
++// 0x801B4660 (the breeding menu in r3): whether the farm's animals can be bred now, 0 when they can,
++// the reason why not otherwise. The menu (0x801B5250) breeds on 0 and shows the reason on anything
++// else; with the cheat on, every reason but 2 becomes 0, as the code at 0x801B52FC does.
++extern "C" void AnimalParadeBreedCheck(CpuContext* ctx) {
++    using namespace AnimalParadeCheats;
++    const uint32_t returnTo = ctx->lr;
++    GuestFunctions::BaseTranslation(0x801B4660u)(ctx);
++    if (returnTo == kBreedCheckReturn && On(kBreedAny) && ctx->gpr[3] != 0 && ctx->gpr[3] != 2) {
++        RT_LOG(RT_TAG_VI) << "[breeding] the game said no (" << ctx->gpr[3] << "): bred anyway" << std::endl;
++        ctx->gpr[3] = 0;
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801B4660, AnimalParadeBreedCheck);
++
++// 0x8009116C (an animal in r3): a farm animal's new day. It adds to the age (0x8009124C), grows the
++// animal (0x80091494) and takes a day off a pregnancy (0x80091270). Without aging the age is put back
++// as it was; a shorter pregnancy has never more than kDaysPregnant days left when the day starts.
++extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
++    using namespace AnimalParadeCheats;
++    const uint32_t animal = ctx->gpr[3];
++    const uint32_t data = AnimalData(animal);
++    const uint32_t age = data != 0 ? Memory::Read32(data + kAge) : 0;
++    if (data != 0 && On(kShortPregnancy)) {
++        const int32_t daysLeft = static_cast<int32_t>(Memory::Read32(data + kDaysToBirth));
++        if (daysLeft > kDaysPregnant) {
++            Memory::Write32(data + kDaysToBirth, static_cast<uint32_t>(kDaysPregnant));
++            RT_LOG(RT_TAG_VI) << "[breeding] pregnancy: " << daysLeft << " days left, now " << kDaysPregnant
++                              << std::endl;
++        }
++    }
++    GuestFunctions::BaseTranslation(0x8009116Cu)(ctx);
++    if (data != 0 && On(kNoAging) && AnimalData(animal) == data && Memory::Read32(data + kAge) != age) {
++        Memory::Write32(data + kAge, age);
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8009116C, AnimalParadeAnimalNewDay);
++
++// 0x80091494 (an animal in r3): a young animal grows a day (+64), and is grown up once the days reach
++// what its kind needs. Growing up overnight starts that day at kGrowsTomorrow, as the code at
++// 0x800914BC does.
++extern "C" void AnimalParadeAnimalGrows(CpuContext* ctx) {
++    using namespace AnimalParadeCheats;
++    const uint32_t data = AnimalData(ctx->gpr[3]);
++    if (data != 0 && On(kGrowOvernight) && Memory::Read32(data + kGrownUp) != 1 &&
++        static_cast<int32_t>(Memory::Read32(data + kDaysGrown)) < static_cast<int32_t>(kGrowsTomorrow)) {
++        Memory::Write32(data + kDaysGrown, kGrowsTomorrow);
++        RT_LOG(RT_TAG_VI) << "[breeding] a young animal grows up tonight" << std::endl;
++    }
++    GuestFunctions::BaseTranslation(0x80091494u)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 80091494, AnimalParadeAnimalGrows);
+diff --git a/runtime/src/hle/game_mods/animal_parade_player.h b/runtime/src/hle/game_mods/animal_parade_player.h
+index bbd9a1f..20c6e06 100644
+--- a/runtime/src/hle/game_mods/animal_parade_player.h
++++ b/runtime/src/hle/game_mods/animal_parade_player.h
+@@ -4,3 +4,7 @@
+ // The player's feet (x, y, z), when the game updated the player in the last moments; false while it
+ // does not (a menu, a scene that holds the player, a change of area).
+ bool AnimalParadePlayerPosition(float feet[3]);
++
++// How many times faster the mod "faster_actions" runs the player's actions (1 when it is off). Talks
++// go faster with it too (player_speed.cpp and free_camera.cpp).
++double AnimalParadeActionSpeed();
+diff --git a/runtime/src/hle/game_mods/fast_transitions.cpp b/runtime/src/hle/game_mods/fast_transitions.cpp
+new file mode 100644
+index 0000000..2568bb3
+--- /dev/null
++++ b/runtime/src/hle/game_mods/fast_transitions.cpp
+@@ -0,0 +1,361 @@
++// Harvest Moon: Animal Parade mods "fast_area_change" and "skip_startup_logos": less waiting between
++// areas and at start. Each off unless Config.toml says
++//   [mods]
++//   fast_area_change = true
++//   skip_startup_logos = true
++// The ideas, and the addresses they start from, come from xArtXtrAx's proposal (pull request #10).
++//
++// A change of area (0x801259F4, and 0x80126B84 for the other kind; see no_place_sign.cpp) is a list
++// of steps kept at 0x8050C590, +0x30 the step it is on. One step runs per frame:
++//    0      a wipe fades the screen to black (0x80105DA4, inlined), half a second
++//    1      waits for the wipe (0x80105E64)
++//    2      loads the next area (0x8010B10C) and, for some areas, fades the music out over 30 frames
++//           (0x8021D6D4 with 30 in r3)
++//    3      waits for that music to end (0x8021DD40), takes the old area down, then waits 5 more
++//           frames (+0x60 counts them, up to 6)
++//    4 to 9 builds the new area: the files it needs (5) and the scene (8) are real work; the new
++//           area's music starts here, and the old one fades out under it
++//   10..13  the place sign; each does nothing when +0x68 ("show the place sign") is 0
++//   14      a wipe fades the new area in (0x80105CE8, inlined), half a second
++//   15      waits for the wipe
++//   16      done: the step function returns 0 (1 before)
++// fast_area_change keeps every step that does real work, takes the place sign away and shortens the
++// waits around it; the music still changes as in the original game:
++//  - the place sign is never made (see no_place_sign.cpp, which was a mod of its own until 0.2.8),
++//    and steps 10 to 13 are skipped (they would do nothing, one frame each);
++//  - while a change of area runs, each wipe ends in the frame it starts (its update, 0x80104094,
++//    gets the wipe's whole length as the time step): the screen goes black and comes back at once;
++//  - fast loading (vi.cpp) runs at 24 times the speed instead of 8 while the screen is black;
++//  - sounds keep their real pace through it: the game moves the fades of every sound on by one step
++//    per frame (0x803838A0; 0x803972A0 for streamed music, which also fades its tracks), so at 24
++//    times the speed a second of music fading out would last 40 ms and sound cut. While the change
++//    runs faster than normal, they move once per 1/30 s of real time (see HoldSoundFades): the old
++//    music fades out over its real time while the new one starts, as on the console;
++//  - the music fade of step 2 takes 6 frames instead of 30 (a fifth of a second), so step 3 waits
++//    less;
++//  - step 3 waits 1 frame after taking the old area down instead of 5.
++//
++// The wipes (animal_parade_loading.cpp): the manager at 0x80502148 keeps 7, pointers at +0x18. In
++// each: +0x58 its length and +0x5C the time gone, in seconds; +0x74 is 1 once it has ended. Every frame
++// 0x80105C28 calls the update 0x80104094 (a wipe in r3, the time since the last frame in f1) for each.
++// A sound (nw4r BasicSound) keeps its volume fade at +100 (from), +104 (to), +108 (frames) and +112
++// (frames gone).
++//
++// skip_startup_logos: at start the game shows the health and safety screen (system/strap/) and the
++// logos (cg/2d/logo/: the publisher's, the developer's), still pictures held up between fades, about
++// half a minute together. The mod skips both (see SkipStartupScreens): after its loading the game goes
++// straight on to the title screen, whose film (op_title.thp) keeps its pace and sound. What runs
++// between them (the game's setup, the wait for its loading, the start's own checks) runs as always;
++// from the first logo being read from the disc to the first film, the whole game runs 30 times faster
++// (VI_HLE_SetBoostSpeed) and each frame counts 30 times its time (0x8004D470 measures it, a float at
++// r13-28136). Never for longer than 20 s.
++
++#include "fast_transitions.h"
++
++#include "game_mods.h"
++#include "mods_menu.h"
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "hle_stubs.h"
++#include "memory.h"
++#include "runtime_config.h"
++#include "runtime_log.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cctype>
++#include <chrono>
++#include <cstdint>
++#include <cstring>
++#include <iostream>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++
++namespace FastTransitions {
++namespace {
++
++constexpr uint32_t kAreaChange = 0x8050C590u;
++constexpr uint32_t kStep = kAreaChange + 0x30;
++constexpr uint32_t kSettleFrames = kAreaChange + 0x60;
++constexpr uint32_t kShowPlaceSign = kAreaChange + 0x68;
++constexpr uint32_t kWipeLength = 0x58;
++constexpr int kLoadingSpeed = 24;
++constexpr uint32_t kMusicFadeFrames = 6;
++
++constexpr int kLogoSpeed = 30;
++constexpr std::chrono::seconds kLongestLogos{20};
++
++using Clock = std::chrono::steady_clock;
++
++// On or off: as Config.toml says when the game starts ("no_place_sign" was a mod of its own until
++// 0.2.8, see no_place_sign.cpp), then as the F10 menu sets it (SetAreaChange).
++std::atomic_bool& AreaChangeSwitch() {
++    static std::atomic_bool on{RuntimeConfigFile::ModEnabled("fast_area_change") ||
++                               RuntimeConfigFile::ModEnabled("no_place_sign")};
++    return on;
++}
++
++bool AreaChangeEnabled() {
++    return AreaChangeSwitch().load(std::memory_order_relaxed);
++}
++
++bool LogosEnabled() {
++    static const bool enabled = RuntimeConfigFile::ModEnabled("skip_startup_logos");
++    return enabled;
++}
++
++float ReadFloat(uint32_t address) {
++    const uint32_t bits = Memory::Read32(address);
++    float value;
++    std::memcpy(&value, &bits, sizeof(value));
++    return value;
++}
++
++void WriteFloat(uint32_t address, float value) {
++    uint32_t bits;
++    std::memcpy(&bits, &value, sizeof(bits));
++    Memory::Write32(address, bits);
++}
++
++// While a change of area runs: its step function said "not done" less than half a second ago.
++bool g_inStep = false;
++std::atomic<Clock::rep> g_areaChangeUntil{0};
++
++bool AreaChangeRunning() {
++    return Clock::now().time_since_epoch().count() < g_areaChangeUntil.load(std::memory_order_relaxed);
++}
++
++// Sound fades. Each sound's fades may move once per frame of the game at normal speed (measured while
++// it runs at normal speed; a frame is 1/30 s): a sound earns real time between its fade steps and
++// spends a frame's worth on each. Real time, not a count of frames: while loading, the game runs as
++// fast as the computer lets it, rarely the full 24 times.
++struct FadeClock {
++    Clock::time_point last{};
++    double earned = 0.0;  // seconds
++};
++std::mutex g_soundMutex;
++std::unordered_map<uint32_t, FadeClock> g_fadeClocks;
++double g_frameSeconds = 1.0 / 30.0;
++
++// Whether this frame's fade step of a sound should wait, so that its fades keep their real pace.
++bool HoldSoundFades(uint32_t sound) {
++    if (!AreaChangeEnabled()) {
++        return false;
++    }
++    const Clock::time_point now = Clock::now();
++    const bool fast = AreaChangeRunning() && VI_HLE_CurrentSpeed() > 1;
++    std::lock_guard<std::mutex> lock(g_soundMutex);
++    FadeClock& clock = g_fadeClocks[sound];
++    const double since =
++        clock.last == Clock::time_point{} ? g_frameSeconds : std::chrono::duration<double>(now - clock.last).count();
++    clock.last = now;
++    if (!fast) {
++        if (VI_HLE_CurrentSpeed() <= 1 && since > 0.005 && since < 0.1) {
++            g_frameSeconds += (since - g_frameSeconds) * 0.02;
++        }
++        clock.earned = 0.0;
++        return false;
++    }
++    clock.earned = std::min(clock.earned + since, 2.0 * g_frameSeconds);
++    if (clock.earned >= g_frameSeconds) {
++        clock.earned -= g_frameSeconds;
++        return false;
++    }
++    return true;
++}
++
++thread_local bool t_soundFadesLetThrough = false;
++
++// The fast start: 0 not yet, 1 running (from the first logo read to the first film), 2 over.
++std::atomic_int g_logos{0};
++Clock::time_point g_logosStart{};
++// About when the game started: when the runtime set this file's globals up.
++const Clock::time_point g_gameStart = Clock::now();
++
++void EndLogos(const char* why) {
++    int expected = 1;
++    if (g_logos.compare_exchange_strong(expected, 2)) {
++        VI_HLE_SetBoostSpeed(1);
++        const Clock::time_point now = Clock::now();
++        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_logosStart).count();
++        const auto sinceStart = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_gameStart).count();
++        RT_LOG(RT_TAG_VI) << "[skip-startup-logos] fast start over after " << ms << " ms (" << why << "), "
++                          << sinceStart << " ms after the game started" << std::endl;
++    }
++}
++
++bool StartsWith(const std::string& text, const char* start) {
++    return text.rfind(start, 0) == 0;
++}
++
++// The scenes the main loop runs (0x8024D644), kept at 0x8060D028: +104 the scene (its functions are
++// in the table at 0x803FB6D8, 16 bytes each: init, update, draw, exit), +128 the phase: 0 runs the
++// init and moves to 1; 1 runs the update (and the draw) every frame until it returns 0, then 2; 2 runs
++// the exit and moves on to the next scene. +12 is the step inside a scene. At start: 0 the health and
++// safety screen, 1 the game's setup, 2 waits for its loading, 3 the logos, 4 the start's own checks,
++// 5 the title screen (its init opens the film op_title.thp).
++constexpr uint32_t kScenes = 0x8060D028u;
++constexpr uint32_t kSceneStep = kScenes + 12;
++constexpr uint32_t kScene = kScenes + 104;
++constexpr uint32_t kScenePhase = kScenes + 128;
++constexpr uint32_t kLogoPicture = kScenes + 144;  // the logo on screen (0x801A9668 makes it)
++constexpr uint32_t kStrapPicture = kScenes + 148; // the health and safety screen's pictures
++constexpr uint32_t kStrapScene = 0;
++constexpr uint32_t kLogoScene = 3;
++
++
++// At the end of a frame: moves the health and safety screen and the logos on to their exit, which
++// then runs in the next frame as when they end by themselves.
++//  - The health and safety screen (0x80250384) is skipped right after its init, before its update
++//    has read a file; its exit does nothing.
++//  - The logos (0x8024F614) are skipped once their update's first step has made the first logo
++//    (step 1, +144 set), under the black wipe their init puts up: their exit frees that logo, and
++//    reads +144 without looking whether it is 0, so they are never skipped before that.
++void SkipStartupScreens() {
++    if (Memory::Read32(kScenePhase) != 1) {
++        return;
++    }
++    const uint32_t scene = Memory::Read32(kScene);
++    const uint32_t step = Memory::Read32(kSceneStep);
++    const char* skipped = nullptr;
++    if (scene == kStrapScene && step == 0 && Memory::Read32(kStrapPicture) == 0) {
++        skipped = "the health and safety screen";
++    } else if (scene == kLogoScene && step == 1 && Memory::Read32(kLogoPicture) != 0) {
++        skipped = "the logos";
++    }
++    if (skipped != nullptr) {
++        Memory::Write32(kScenePhase, 2);
++        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - g_gameStart).count();
++        RT_LOG(RT_TAG_VI) << "[skip-startup-logos] " << skipped << " skipped, " << ms << " ms after the game started"
++                          << std::endl;
++    }
++}
++
++// Every file the game reads (dvd.cpp): the logos start with the first of their pictures and end with
++// the first film.
++void NoteRead(const std::string& dvdPath) {
++    if (!LogosEnabled() || g_logos.load() == 2) {
++        return;
++    }
++    std::string path = dvdPath;
++    std::transform(path.begin(), path.end(), path.begin(),
++                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++    if (g_logos.load() == 0 &&
++        (path.find("/system/strap/") != std::string::npos || path.find("/cg/2d/logo/") != std::string::npos)) {
++        g_logosStart = Clock::now();
++        g_logos.store(1);
++        VI_HLE_SetBoostSpeed(kLogoSpeed);
++        RT_LOG(RT_TAG_VI) << "[skip-startup-logos] the start runs " << kLogoSpeed << " times faster" << std::endl;
++    } else if (g_logos.load() == 1 && StartsWith(path, "/movie/")) {
++        EndLogos("a film starts");
++    }
++}
++
++const bool kObserving = (DVD_HLE_SetReadObserver(&NoteRead), true);
++
++} // namespace
++
++void SetAreaChange(bool on) {
++    AreaChangeSwitch().store(on, std::memory_order_relaxed);
++    VI_HLE_SetFastLoadingSpeed(on ? kLoadingSpeed : 0);
++}
++
++void BeforeAreaChangeStep(uint32_t function) {
++    if (!AreaChangeEnabled()) {
++        return;
++    }
++    Memory::Write32(kShowPlaceSign, 0);
++    if (function == 0x801259F4u) {
++        const uint32_t step = Memory::Read32(kStep);
++        if (step >= 10 && step <= 13) {
++            Memory::Write32(kStep, 14);
++        } else if (step == 3 && Memory::Read32(kSettleFrames) >= 2) {
++            Memory::Write32(kSettleFrames, 6);
++        }
++    }
++    g_inStep = true;
++}
++
++void AfterAreaChangeStep(CpuContext* ctx) {
++    g_inStep = false;
++    if (!AreaChangeEnabled()) {
++        return;
++    }
++    const Clock::time_point until = ctx->gpr[3] != 0 ? Clock::now() + std::chrono::milliseconds(500) : Clock::time_point{};
++    g_areaChangeUntil.store(until.time_since_epoch().count(), std::memory_order_relaxed);
++}
++
++} // namespace FastTransitions
++
++// 0x80104094 (a wipe in r3, the time since the last frame in f1): moves a wipe on.
++extern "C" void AnimalParadeWipeUpdate(CpuContext* ctx) {
++    using namespace FastTransitions;
++    static const bool speedSet = [] {
++        if (AreaChangeEnabled()) {
++            VI_HLE_SetFastLoadingSpeed(kLoadingSpeed);
++        }
++        return true;
++    }();
++    (void)speedSet;
++    if (AreaChangeEnabled() && AreaChangeRunning()) {
++        const double length = ReadFloat(ctx->gpr[3] + kWipeLength);
++        ctx->fpr[1].d = std::max(ctx->fpr[1].d, length);
++    }
++    GuestFunctions::BaseTranslation(0x80104094u)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 80104094, AnimalParadeWipeUpdate);
++
++// 0x8021D6D4 (frames in r3): fades the music out. Inside a change of area it takes a fifth of a
++// second.
++extern "C" void AnimalParadeFadeOutMusic(CpuContext* ctx) {
++    using namespace FastTransitions;
++    if (g_inStep && AreaChangeEnabled()) {
++        ctx->gpr[3] = std::min(ctx->gpr[3], kMusicFadeFrames);
++    }
++    GuestFunctions::BaseTranslation(0x8021D6D4u)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8021D6D4, AnimalParadeFadeOutMusic);
++
++// 0x803838A0 (a sound in r3): moves its fades on by one frame.
++extern "C" void AnimalParadeSoundFadeStep(CpuContext* ctx) {
++    using namespace FastTransitions;
++    if (!t_soundFadesLetThrough && HoldSoundFades(ctx->gpr[3])) {
++        return;
++    }
++    GuestFunctions::BaseTranslation(0x803838A0u)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 803838A0, AnimalParadeSoundFadeStep);
++
++// 0x803972A0 (streamed music in r3): moves its fades and its tracks' fades on by one frame (it does
++// 0x803838A0's part itself, which must not be held a second time).
++extern "C" void AnimalParadeStreamFadeStep(CpuContext* ctx) {
++    using namespace FastTransitions;
++    if (HoldSoundFades(ctx->gpr[3])) {
++        return;
++    }
++    t_soundFadesLetThrough = true;
++    GuestFunctions::BaseTranslation(0x803972A0u)(ctx);
++    t_soundFadesLetThrough = false;
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 803972A0, AnimalParadeStreamFadeStep);
++
++// 0x8004D470: once a frame, at its end (0x8024C5E0), measures the time since the last frame
++// (seconds, a float at r13-28136).
++extern "C" void AnimalParadeFrameTime(CpuContext* ctx) {
++    using namespace FastTransitions;
++    GuestFunctions::BaseTranslation(0x8004D470u)(ctx);
++    if (LogosEnabled()) {
++        SkipStartupScreens();
++    }
++    if (g_logos.load() != 1) {
++        return;
++    }
++    if (Clock::now() - g_logosStart > kLongestLogos) {
++        EndLogos("20 s");
++        return;
++    }
++    const uint32_t frameTime = ctx->gpr[13] - 28136;
++    WriteFloat(frameTime, ReadFloat(frameTime) * kLogoSpeed);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8004D470, AnimalParadeFrameTime);
+diff --git a/runtime/src/hle/game_mods/fast_transitions.h b/runtime/src/hle/game_mods/fast_transitions.h
+new file mode 100644
+index 0000000..0b3b780
+--- /dev/null
++++ b/runtime/src/hle/game_mods/fast_transitions.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++// The mod "fast_area_change" (fast_transitions.cpp) works inside the change of area's steps, which
++// no_place_sign.cpp wraps (one wrapper per address), so that wrapper calls these around each step.
++// They also take the place sign away (no_place_sign was a mod of its own until 0.2.8).
++
++#include "guest_abi/cpu_context.h"
++
++#include <cstdint>
++
++namespace FastTransitions {
++
++// Before and after one step of a change of area (0x801259F4 or 0x80126B84).
++void BeforeAreaChangeStep(uint32_t function);
++void AfterAreaChangeStep(CpuContext* ctx);
++
++} // namespace FastTransitions
+diff --git a/runtime/src/hle/game_mods/free_camera.cpp b/runtime/src/hle/game_mods/free_camera.cpp
+index 73b5232..1fae8f0 100644
+--- a/runtime/src/hle/game_mods/free_camera.cpp
++++ b/runtime/src/hle/game_mods/free_camera.cpp
+@@ -618,6 +618,75 @@ bool SkyBefore(float saved[3][4], uint32_t& address) {
+     return true;
+ }
+ 
++// With "faster_actions" on, the camera's way into a talk (mode 3, its counter at 0x805B07E8 going up
++// to 10) and out of it (mode 5, going back down) moves on as many times faster as the mod's speed
++// (from issue #9, by xArtXtrAx). The game moves the counter a step a frame; this adds the steps the
++// speed asks for, by the clock, since this is called more than once a frame.
++constexpr uint32_t kTalkCounter = 0x805B07E8u;
++constexpr uint32_t kTalkSteps = 10;
++
++void HurryTalkCamera() {
++    static std::chrono::steady_clock::time_point s_last{};
++    static double s_owed = 0.0;
++    const auto now = std::chrono::steady_clock::now();
++    const double speed = AnimalParadeActionSpeed();
++    const uint32_t mode = Memory::Read32(kCameraMode);
++    if (speed <= 1.0 || (mode != kIntoTalk && mode != kOutOfTalk)) {
++        s_last = {};
++        s_owed = 0.0;
++        return;
++    }
++    if (s_last != std::chrono::steady_clock::time_point{}) {
++        const double seconds = std::min(std::chrono::duration<double>(now - s_last).count(), 0.1);
++        s_owed += (speed - 1.0) * seconds * 30.0;
++    }
++    s_last = now;
++    for (; s_owed >= 1.0; s_owed -= 1.0) {
++        const uint32_t count = Memory::Read32(kTalkCounter);
++        if (mode == kIntoTalk && count >= 1 && count < kTalkSteps) {
++            Memory::Write32(kTalkCounter, count + 1);
++        } else if (mode == kOutOfTalk && count >= 2 && count <= kTalkSteps) {
++            Memory::Write32(kTalkCounter, count - 1);
++        } else {
++            s_owed = 0.0;
++            break;
++        }
++    }
++}
++
++// A line in the log for each talk: how long the camera took into it (mode 3), the talk itself (mode
++// 4) and the camera out of it (mode 5), with the speed of "faster_actions", so a talk can be timed
++// with the mod on and off.
++void TimeTalk() {
++    using Clock = std::chrono::steady_clock;
++    static uint32_t s_mode = 0;
++    static Clock::time_point s_since{};
++    static double s_seconds[3] = {};
++    const uint32_t mode = Memory::Read32(kCameraMode);
++    if (mode == s_mode) {
++        return;
++    }
++    const auto now = Clock::now();
++    const bool wasTalking = s_mode >= kIntoTalk && s_mode <= kOutOfTalk;
++    const bool talking = mode >= kIntoTalk && mode <= kOutOfTalk;
++    if (wasTalking && s_since != Clock::time_point{}) {
++        s_seconds[s_mode - kIntoTalk] += std::chrono::duration<double>(now - s_since).count();
++    }
++    if (wasTalking && !talking) {
++        const double speed = AnimalParadeActionSpeed();
++        auto ms = [](double seconds) { return static_cast<long>(std::lround(seconds * 1000.0)); };
++        RT_LOG(RT_TAG_VI) << "[talk] camera in " << ms(s_seconds[0]) << " ms, talk " << ms(s_seconds[1])
++                          << " ms, camera out " << ms(s_seconds[2]) << " ms (faster_actions "
++                          << (speed > 1.0 ? std::to_string(std::lround(speed * 100.0)) + "%" : std::string("off"))
++                          << ")" << std::endl;
++    }
++    if (talking && !wasTalking) {
++        s_seconds[0] = s_seconds[1] = s_seconds[2] = 0.0;
++    }
++    s_mode = mode;
++    s_since = now;
++}
++
+ } // namespace
+ } // namespace FreeCamera
+ 
+@@ -627,6 +696,8 @@ bool SkyBefore(float saved[3][4], uint32_t& address) {
+ // has taken a camera, only that one is ever changed.
+ extern "C" void AnimalParadeCameraView(CpuContext* ctx) {
+     using namespace FreeCamera;
++    TimeTalk();
++    HurryTalkCamera();
+     if (Enabled()) {
+         GameMods::SetRightStickTaken(true);
+         const uint32_t camera = ctx->gpr[3];
+diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
+new file mode 100644
+index 0000000..b167a62
+--- /dev/null
++++ b/runtime/src/hle/game_mods/mods_menu.cpp
+@@ -0,0 +1,155 @@
++// The F10 menu's Mods: the launcher's mods (launcher/web/launcher.js, the same names and order), each
++// with a checkbox, and the speed of the two speed mods. Every change is written to Config.toml [mods]
++// as the launcher writes it, so it is kept for the next start. The mods that can take a change while
++// the game runs get it at once (mods_menu.h); the ones that act only when the
++// game opens, or set it up then, say that they wait for the next start.
++
++#include "mods_menu.h"
++
++#include "game_mods.h"
++#include "runtime_config.h"
++
++#include <imgui.h>
++
++#include <algorithm>
++#include <iterator>
++#include <string>
++
++namespace ModsMenu {
++namespace {
++
++struct Mod {
++    const char* key;          // its line in [mods]
++    const char* name;
++    const char* description;
++    void (*apply)(bool on);   // takes a change at once; null: at the next start
++    const char* percentKey;   // a speed mod's percentage, its own line in [mods]
++    void (*applySpeed)(bool on, int percent);
++    bool on = false;
++    int percent = 150;
++};
++
++Mod g_game[] = {
++    {"romance_any_gender", "Romance for everyone", "Any bachelor or bachelorette, boy or girl.", nullptr, nullptr,
++     nullptr},
++};
++
++Mod g_qualityOfLife[] = {
++    {"fast_area_change", "Faster area changes", "No fades to black or area sign when you change area.",
++     FastTransitions::SetAreaChange, nullptr, nullptr},
++    {"skip_startup_logos", "No startup logos", "The game opens straight at the title screen.", nullptr, nullptr,
++     nullptr},
++    {"no_button_prompts", "No button prompts on the field",
++     "A cleaner screen, without the 1 and A buttons in the corner.", NoButtonPrompts::SetEnabled, nullptr, nullptr},
++    {"faster_actions", "Faster actions", "Tools, fishing, animals, picking up and putting down, talks.", nullptr,
++     "faster_actions_percent", PlayerSpeed::SetActions},
++    {"faster_walking", "Faster walking",
++     "Your character walks and runs faster. While playing, R or LB (or the keys set in the launcher's "
++     "Controls) switch between this speed and the normal one.",
++     nullptr,
++     "faster_walking_percent", PlayerSpeed::SetWalking},
++    {"free_camera", "Free camera", "Turn the camera with the right stick, as in today's games.", nullptr, nullptr,
++     nullptr},
++};
++
++// The speeds the launcher offers: x1 (the original game) to x5, a quarter at a time.
++constexpr int kLowestPercent = 100;
++constexpr int kHighestPercent = 500;
++constexpr int kPercentStep = 25;
++constexpr const char* kSpeedNames[] = {"x1",    "x1.25", "x1.5",  "x1.75", "x2",    "x2.25",
++                                       "x2.5",  "x2.75", "x3",    "x3.25", "x3.5",  "x3.75",
++                                       "x4",    "x4.25", "x4.5",  "x4.75", "x5"};
++static_assert(std::size(kSpeedNames) == (kHighestPercent - kLowestPercent) / kPercentStep + 1);
++
++bool g_freeCameraTalk = true;
++
++// What Config.toml says, read the first time the menu is drawn ("no_place_sign" was a mod of its own
++// until 0.2.8 and now turns fast_area_change on).
++void LoadOnce() {
++    static bool loaded = false;
++    if (loaded) {
++        return;
++    }
++    loaded = true;
++    for (Mod& mod : g_game) {
++        mod.on = RuntimeConfigFile::ModEnabled(mod.key);
++    }
++    for (Mod& mod : g_qualityOfLife) {
++        mod.on = RuntimeConfigFile::ModEnabled(mod.key);
++        if (std::string(mod.key) == "fast_area_change") {
++            mod.on = mod.on || RuntimeConfigFile::ModEnabled("no_place_sign");
++        }
++        if (mod.percentKey != nullptr) {
++            const int percent = static_cast<int>(RuntimeConfigFile::ModNumber(mod.percentKey, 150.0));
++            const bool offered = percent >= kLowestPercent && percent <= kHighestPercent &&
++                                 (percent - kLowestPercent) % kPercentStep == 0;
++            mod.percent = offered ? percent : 150;
++        }
++    }
++    const auto& mods = RuntimeConfigFile::Get().mods;
++    const auto talk = mods.find("free_camera_talk");
++    g_freeCameraTalk = talk == mods.end() || talk->second;
++}
++
++void NextStartNote() {
++    ImGui::TextDisabled("Applies the next time the game starts.");
++}
++
++void DrawMod(Mod& mod) {
++    ImGui::PushID(mod.key);
++    if (ImGui::Checkbox(mod.name, &mod.on)) {
++        RuntimeConfigFile::SetModEnabled(mod.key, mod.on);
++        if (std::string(mod.key) == "fast_area_change") {
++            RuntimeConfigFile::SetModEnabled("no_place_sign", false);
++        }
++        if (mod.apply != nullptr) {
++            mod.apply(mod.on);
++        }
++        if (mod.applySpeed != nullptr) {
++            mod.applySpeed(mod.on, mod.percent);
++        }
++    }
++    ImGui::Indent();
++    ImGui::TextDisabled("%s", mod.description);
++    if (mod.apply == nullptr && mod.applySpeed == nullptr) {
++        NextStartNote();
++    }
++    if (mod.percentKey != nullptr && mod.on) {
++        int chosen = (mod.percent - kLowestPercent) / kPercentStep;
++        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
++        if (ImGui::Combo("Speed", &chosen, kSpeedNames, static_cast<int>(std::size(kSpeedNames)))) {
++            mod.percent = kLowestPercent + chosen * kPercentStep;
++            RuntimeConfigFile::WriteSetting("mods", mod.percentKey, std::to_string(mod.percent));
++            mod.applySpeed(true, mod.percent);
++        }
++    }
++    if (std::string(mod.key) == "free_camera" && mod.on) {
++        if (ImGui::Checkbox("The game's camera in talks", &g_freeCameraTalk)) {
++            RuntimeConfigFile::SetModEnabled("free_camera_talk", g_freeCameraTalk);
++        }
++    }
++    ImGui::Unindent();
++    ImGui::PopID();
++}
++
++void DrawModsMenu() {
++    LoadOnce();
++    for (Mod& mod : g_game) {
++        DrawMod(mod);
++    }
++    ImGui::SeparatorText("Quality of life");
++    for (Mod& mod : g_qualityOfLife) {
++        DrawMod(mod);
++    }
++    ImGui::Separator();
++    ImGui::TextDisabled("Changes are kept for the next time you play.");
++}
++
++bool Always() {
++    return true;
++}
++
++const bool kModsMenu = (GameMods::RegisterSettingsPanel({"Game", Always, DrawModsMenu}), true);
++
++} // namespace
++} // namespace ModsMenu
+diff --git a/runtime/src/hle/game_mods/mods_menu.h b/runtime/src/hle/game_mods/mods_menu.h
+new file mode 100644
+index 0000000..a945c0f
+--- /dev/null
++++ b/runtime/src/hle/game_mods/mods_menu.h
+@@ -0,0 +1,20 @@
++#pragma once
++
++// The F10 menu's Mods (mods_menu.cpp) turns these mods on and off, and changes their speeds, while
++// the game runs. Each is in its mod's own file.
++
++namespace FastTransitions {
++// fast_area_change (fast_transitions.cpp).
++void SetAreaChange(bool on);
++} // namespace FastTransitions
++
++namespace NoButtonPrompts {
++// no_button_prompts (no_button_prompts.cpp).
++void SetEnabled(bool on);
++} // namespace NoButtonPrompts
++
++namespace PlayerSpeed {
++// faster_walking and faster_actions (player_speed.cpp): on at a speed in percent (100 to 500), or off.
++void SetWalking(bool on, int percent);
++void SetActions(bool on, int percent);
++} // namespace PlayerSpeed
+diff --git a/runtime/src/hle/game_mods/no_button_prompts.cpp b/runtime/src/hle/game_mods/no_button_prompts.cpp
+index e3b3fda..e55306f 100644
+--- a/runtime/src/hle/game_mods/no_button_prompts.cpp
++++ b/runtime/src/hle/game_mods/no_button_prompts.cpp
+@@ -27,8 +27,10 @@
+ #include "guest_abi/cpu_context.h"
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
++#include "mods_menu.h"
+ #include "runtime_config.h"
+ 
++#include <atomic>
+ #include <cstdint>
+ 
+ // Its own namespace: the runtime is built in unity batches, where another mod's Enabled() can share
+@@ -42,9 +44,14 @@ constexpr uint32_t kDrawPrompt = 0x801504DCu;
+ constexpr uint32_t kFromFieldPrompts = 0x80150848u;
+ constexpr uint32_t kFromCheckState = 0x800D8FE4u;
+ 
++// On or off: as Config.toml says when the game starts, then as the F10 menu sets it (SetEnabled).
++std::atomic_bool& Switch() {
++    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kMod)};
++    return on;
++}
++
+ bool Enabled() {
+-    static const bool enabled = RuntimeConfigFile::ModEnabled(kMod);
+-    return enabled;
++    return Switch().load(std::memory_order_relaxed);
+ }
+ 
+ bool IsFieldPrompt(const CpuContext* ctx) {
+@@ -52,6 +59,11 @@ bool IsFieldPrompt(const CpuContext* ctx) {
+ }
+ 
+ } // namespace
++
++void SetEnabled(bool on) {
++    Switch().store(on, std::memory_order_relaxed);
++}
++
+ } // namespace NoButtonPrompts
+ 
+ // 0x801504DC: draw one button prompt (its picture and its word).
+diff --git a/runtime/src/hle/game_mods/no_place_sign.cpp b/runtime/src/hle/game_mods/no_place_sign.cpp
+index e8ab5aa..eab0f1f 100644
+--- a/runtime/src/hle/game_mods/no_place_sign.cpp
++++ b/runtime/src/hle/game_mods/no_place_sign.cpp
+@@ -1,7 +1,9 @@
+-// Harvest Moon: Animal Parade mod "no_place_sign": no place sign after a change of area. Off unless
+-// Config.toml says
++// Harvest Moon: Animal Parade: the change of area's two step functions, wrapped for the mod
++// "fast_area_change" (fast_transitions.cpp), which also takes the place sign away. Until 0.2.8 that
++// was a mod of its own, "no_place_sign"; the line
+ //   [mods]
+ //   no_place_sign = true
++// in an older Config.toml still turns fast_area_change on.
+ //
+ // What the game does: every time the player walks into another area, the screen fades to black, the
+ // next area loads, and a sign with a picture of the place and its name fades in on the black, stays
+@@ -13,38 +15,28 @@
+ // area), kept at 0x8050C590; +0x30 is the step it is on. Four of the steps are the sign: make it,
+ // show it, count 1.5 s and put it away, wait until it is gone. Each of them first looks at
+ // 0x8050C590+0x68, "show the place sign": when it is 0 the step does nothing and the next one runs.
+-// The game itself clears it for the changes of area that have no sign. This mod clears it before
+-// every step, so the sign is never made and the new area fades in as soon as it has loaded.
++// The game itself clears it for the changes of area that have no sign. fast_area_change clears it
++// before every step, so the sign is never made and the new area fades in as soon as it has loaded.
+ //
+ //   0x8050C590+0x68  show the place sign (1 when a change of area starts, 0x80124C14)
+ 
++#include "fast_transitions.h"
+ #include "game_mods.h"
+ #include "guest_abi/cpu_context.h"
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
+-#include "memory.h"
+-#include "runtime_config.h"
+ 
+ #include <cstdint>
+ 
+-// Its own namespace: the runtime is built in unity batches, where another mod's Enabled() can share
++// Its own namespace: the runtime is built in unity batches, where another mod's helpers can share
+ // this file's translation unit.
+ namespace NoPlaceSign {
+ namespace {
+ 
+-constexpr const char* kMod = "no_place_sign";
+-constexpr uint32_t kShowPlaceSign = 0x8050C590u + 0x68u;
+-
+-bool Enabled() {
+-    static const bool enabled = RuntimeConfigFile::ModEnabled(kMod);
+-    return enabled;
+-}
+-
+ void RunAreaChangeStep(uint32_t function, CpuContext* ctx) {
+-    if (Enabled()) {
+-        Memory::Write32(kShowPlaceSign, 0);
+-    }
++    FastTransitions::BeforeAreaChangeStep(function);
+     GuestFunctions::BaseTranslation(function)(ctx);
++    FastTransitions::AfterAreaChangeStep(ctx);
+ }
+ 
+ } // namespace
+diff --git a/runtime/src/hle/game_mods/player_speed.cpp b/runtime/src/hle/game_mods/player_speed.cpp
+index a6ff5ee..d6a1323 100644
+--- a/runtime/src/hle/game_mods/player_speed.cpp
++++ b/runtime/src/hle/game_mods/player_speed.cpp
+@@ -3,10 +3,15 @@
+ // Config.toml says, for instance,
+ //   [mods]
+ //   faster_actions = true
+-//   faster_actions_percent = 200     (twice as fast; from 100, the original game, to 400)
++//   faster_actions_percent = 200     (twice as fast; from 100, the original game, to 500)
+ //   faster_walking = true
+-//   faster_walking_percent = 150     (from 100 to 300)
++//   faster_walking_percent = 150     (from 100 to 500)
++//   faster_walking_toggle_key = 21                    (R)
++//   faster_walking_toggle_button = "left_shoulder"    (LB)
+ // The launcher's Mods tab writes these lines. A mod turned on without its percentage runs at 150%.
++// The toggle's key and controller button (as they start: R and LB, which the game does not use)
++// switch faster_walking between its speed and the original game's while playing; the launcher's
++// Controls tab changes them. Each start of the game begins at the mod's speed.
+ //
+ // How the game moves the player: the player is a BB_CCharaObjePc (vtable 0x80482454), and every frame
+ // the game calls its update, 0x800CFB30, with the time since the last frame in f1, in seconds.
+@@ -47,7 +52,10 @@
+ //   108 to 114   the axe
+ //   115 to 120, and 139   the watering can (120 from the second level of charge on)
+ //   129 to 131   the brush on the three kinds of animal
+-// 121 to 128 are the fishing rod: not sped up, so a bite comes as in the original game.
++//   121 to 128   the fishing rod (issue #9): 121 to 123 the rod's own actions, started like the other
++//                tools' (0x800BF0B4, 0x800BF0F0, 0x800BF18C), and 124 to 128 the steps of fishing,
++//                each started by its own step of the fishing (0x80145724 to 0x80145A6C). 125 is
++//                waiting for a bite: not sped up, so a fish bites as in the original game.
+ // And two more, found while playing (issue #3) and checked in the game:
+ //   44           cooking at a bonfire: 3.7 s
+ //   190, 191, 192   the player's reaction to a gas from a rock in the mines (1.5 s), empty-handed,
+@@ -61,24 +69,33 @@
+ //   135          an animal's product into the rucksack (then 86 and 87)
+ //   211, 212, 216 then 213   and   203, 208 then 205   the two longer animal care actions (about
+ //                4 s each, in three steps)
+-// Only the actions in the lists below are sped up, so a scene, a talk or anything not listed plays
+-// as in the original game.
++// Only the actions in the lists below are sped up, and the way into and out of a talk (at the end of
++// this file), so a scene or anything not listed plays as in the original game.
+ 
+ #include "animal_parade_cheats.h"
+ #include "animal_parade_player.h"
++#include "controller_button_names.h"
+ #include "game_mods.h"
+ #include "guest_abi/cpu_context.h"
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
+ #include "memory.h"
++#include "mods_menu.h"
+ #include "runtime_config.h"
+ #include "runtime_log.h"
+ 
++#include <SDL3/SDL_gamepad.h>
++#include <SDL3/SDL_keyboard.h>
++
++#include <algorithm>
++#include <atomic>
+ #include <chrono>
++#include <cmath>
+ #include <cstring>
+ #include <cstdint>
+ #include <iostream>
+ #include <set>
++#include <unordered_map>
+ 
+ // Its own namespace: the runtime is built in unity batches, where another mod's names can share this
+ // file's translation unit.
+@@ -97,6 +114,8 @@ const std::set<uint32_t> kQuickActions = {94, 86, 90, 81, 69, 72, 88, 87, 91, 92
+                                           111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 138, 139,
+                                           // cooking at a bonfire, and a gas in the mines
+                                           44, 190, 191, 192,
++                                          // the fishing rod, but for waiting for a bite (125)
++                                          121, 122, 123, 124, 126, 127, 128,
+                                           // the animals
+                                           77, 78, 79, 89, 129, 130, 131, 135, 203, 205, 208, 211, 212, 213, 216};
+ 
+@@ -110,16 +129,95 @@ double Speed(const char* mod, const char* percent, double highest) {
+     return value >= 100.0 && value <= highest ? value / 100.0 : 1.5;
+ }
+ 
+-double WalkingSpeed() {
+-    static const double speed = Speed("faster_walking", "faster_walking_percent", 300.0);
++// Each mod's speed: as Config.toml says when the game starts, then as the F10 menu sets it
++// (SetWalking, SetActions).
++std::atomic<double>& WalkingSwitch() {
++    static std::atomic<double> speed{Speed("faster_walking", "faster_walking_percent", 500.0)};
+     return speed;
+ }
+ 
+-double ActionSpeed() {
+-    static const double speed = Speed("faster_actions", "faster_actions_percent", 400.0);
++std::atomic<double>& ActionSwitch() {
++    static std::atomic<double> speed{Speed("faster_actions", "faster_actions_percent", 500.0)};
+     return speed;
+ }
+ 
++double WalkingSpeed() {
++    return WalkingSwitch().load(std::memory_order_relaxed);
++}
++
++double ActionSpeed() {
++    return ActionSwitch().load(std::memory_order_relaxed);
++}
++
++double MenuSpeed(bool on, int percent) {
++    return on ? std::clamp(percent, 100, 500) / 100.0 : 1.0;
++}
++
++// The walking toggle's key (an SDL scancode, or -1) and controller button (or stick direction).
++struct Toggle {
++    int key = -1;
++    uint32_t button = PAD_NATIVE_BUTTON_DISABLED;
++};
++
++const Toggle& WalkingToggle() {
++    static const Toggle toggle = [] {
++        Toggle chosen;
++        chosen.key = static_cast<int>(RuntimeConfigFile::ModNumber("faster_walking_toggle_key", SDL_SCANCODE_R));
++        const auto* item = ControllerNames::FindNativeButton(
++            RuntimeConfigFile::ModText("faster_walking_toggle_button", "left_shoulder"));
++        chosen.button = item != nullptr ? item->nativeButton : PAD_NATIVE_BUTTON_DISABLED;
++        return chosen;
++    }();
++    return toggle;
++}
++
++// Whether the toggle's key (while the game has the keyboard) or button (on any controller) is down.
++bool WalkingToggleHeld() {
++    const Toggle& toggle = WalkingToggle();
++    if (SDL_GetKeyboardFocus() != nullptr && toggle.key > 0) {
++        int count = 0;
++        const bool* keys = SDL_GetKeyboardState(&count);
++        if (keys != nullptr && toggle.key < count && keys[toggle.key]) {
++            return true;
++        }
++    }
++    if (toggle.button == PAD_NATIVE_BUTTON_DISABLED || toggle.button == PAD_NATIVE_BUTTON_INVALID) {
++        return false;
++    }
++    int count = 0;
++    SDL_JoystickID* ids = SDL_GetGamepads(&count);
++    bool held = false;
++    for (int i = 0; ids != nullptr && i < count && !held; ++i) {
++        SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
++        if (pad == nullptr) {
++            continue;
++        }
++        if (PADIsAxisButton(toggle.button)) {
++            const int value = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(PADAxisButtonAxis(toggle.button)));
++            held = PADAxisButtonNegative(toggle.button) ? value <= -16384 : value >= 16384;
++        } else {
++            held = SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(toggle.button));
++        }
++    }
++    SDL_free(ids);
++    return held;
++}
++
++// Whether walking goes at the mod's speed: it starts so, and each press of the toggle switches it
++// (to the original game's speed and back). Once a frame, from the player's update.
++bool WalkingFast() {
++    static bool s_fast = true;
++    static bool s_held = true;  // held when the game starts: not a press until it is let go
++    const bool held = WalkingToggleHeld();
++    if (held && !s_held) {
++        s_fast = !s_fast;
++        RT_LOG(RT_TAG_VI) << "[faster-walking] " << (s_fast ? "at the mod's speed" : "at the original speed")
++                          << std::endl;
++    }
++    s_held = held;
++    return s_fast;
++}
++
+ // While the mods are being made: every change of the player's action goes to the log with how long
+ // the one before lasted, so the actions to speed up can be told apart. Only with a mod on.
+ void NoteAction(uint32_t action) {
+@@ -146,6 +244,15 @@ uint32_t g_player = 0;
+ std::chrono::steady_clock::time_point g_playerSeen;
+ 
+ } // namespace
++
++void SetWalking(bool on, int percent) {
++    WalkingSwitch().store(MenuSpeed(on, percent), std::memory_order_relaxed);
++}
++
++void SetActions(bool on, int percent) {
++    ActionSwitch().store(MenuSpeed(on, percent), std::memory_order_relaxed);
++}
++
+ } // namespace PlayerSpeed
+ 
+ // The player is a BB_CCharaObjePc; its feet are at +0x08, +0x0C, +0x10.
+@@ -168,7 +275,7 @@ extern "C" void AnimalParadePlayerUpdate(CpuContext* ctx) {
+     AnimalParadeCheatsEveryFrame();  // the cheats' money and stamina, once a frame
+     g_player = ctx->gpr[3];
+     g_playerSeen = std::chrono::steady_clock::now();
+-    const double walking = WalkingSpeed();
++    const double walking = WalkingSpeed() != 1.0 && WalkingFast() ? WalkingSpeed() : 1.0;
+     const double actions = ActionSpeed();
+     if (walking == 1.0 && actions == 1.0) {
+         GuestFunctions::BaseTranslation(0x800CFB30u)(ctx);
+@@ -203,3 +310,95 @@ extern "C" void AnimalParadePlayerUpdate(CpuContext* ctx) {
+     }
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 800CFB30, AnimalParadePlayerUpdate);
++
++double AnimalParadeActionSpeed() {
++    return PlayerSpeed::ActionSpeed();
++}
++
++// Talks, with "faster_actions" (an idea and the addresses from issue #9, by xArtXtrAx):
++// - When the player talks to a villager, the villager (its update 0x800EF940: the villager in r3, the
++//   frame's time step in f1) goes into its state 1 (at +0x5E0) and turns to the player, about half a
++//   second, before the game's camera goes into the talk. While it turns near the player (within 8
++//   units), its time step is multiplied by the mod's speed.
++// - While the camera goes into the talk or comes out of it (0x805B0710: 3 and 5; 4 holds it), a
++//   villager near the player gets the same, so it goes back to what it was doing sooner. So does the
++//   kind of character that issue #9 named (its update 0x800F0DC0).
++// - While the talk holds (4) everyone keeps their own pace, and so do the text, the voices and the
++//   clock; free_camera.cpp moves the camera's way into and out of the talk on as fast.
++namespace PlayerSpeed {
++namespace {
++constexpr uint32_t kCameraMode = 0x805B0710u;
++constexpr uint32_t kIntoTalk = 3;
++constexpr uint32_t kInTalk = 4;
++constexpr uint32_t kOutOfTalk = 5;
++constexpr uint32_t kState = 0x5E0;  // the villager's state: 1 when the player talks to it
++constexpr uint32_t kTalkedTo = 1;
++constexpr uint32_t kFacing = 0x38;  // the sine and the cosine of where it faces, at +0x38 and +0x40
++constexpr float kNearTalk = 8.0f;
++constexpr double kLongestStep = 0.1;  // seconds: anything longer is not a frame's step
++
++// The player's last place: in a talk the player is not updated, but it stands still there.
++bool NearThePlayer(uint32_t villager) {
++    if (g_player == 0 || !Memory::Contains(villager, 0x14) || !Memory::Contains(g_player, 0x14)) {
++        return false;
++    }
++    float feet[3];
++    for (int i = 0; i < 3; ++i) {
++        const uint32_t bits = Memory::Read32(g_player + 0x08 + 4 * i);
++        std::memcpy(&feet[i], &bits, sizeof(float));
++    }
++    float x = 0.0f;
++    float z = 0.0f;
++    const uint32_t xBits = Memory::Read32(villager + 0x08);
++    const uint32_t zBits = Memory::Read32(villager + 0x10);
++    std::memcpy(&x, &xBits, sizeof(x));
++    std::memcpy(&z, &zBits, sizeof(z));
++    const float dx = feet[0] - x;
++    const float dz = feet[2] - z;
++    return std::isfinite(dx) && std::isfinite(dz) && dx * dx + dz * dz < kNearTalk * kNearTalk;
++}
++
++// Whether the villager turned in its last update (where it faces changed).
++bool Turned(uint32_t villager) {
++    static std::unordered_map<uint32_t, uint64_t> s_facing;
++    if (!Memory::Contains(villager + kFacing, 0x0C)) {
++        return false;
++    }
++    const uint64_t facing = (static_cast<uint64_t>(Memory::Read32(villager + kFacing)) << 32) |
++                            Memory::Read32(villager + kFacing + 0x08);
++    if (s_facing.size() > 512) {
++        s_facing.clear();
++    }
++    const auto [it, added] = s_facing.try_emplace(villager, facing);
++    const bool turned = !added && it->second != facing;
++    it->second = facing;
++    return turned;
++}
++
++void CharacterUpdate(CpuContext* ctx, uint32_t address, bool villager) {
++    const uint32_t character = ctx->gpr[3];
++    const bool turned = villager && Turned(character);
++    const double speed = ActionSpeed();
++    if (speed > 1.0) {
++        const uint32_t mode = Memory::Read32(kCameraMode);
++        const double step = ctx->fpr[1].d;
++        const bool turnsToTalk = turned && mode != kInTalk && Memory::Read32(character + kState) == kTalkedTo;
++        if ((mode == kIntoTalk || mode == kOutOfTalk || turnsToTalk) && std::isfinite(step) && step > 0.0 &&
++            step < kLongestStep && NearThePlayer(character)) {
++            ctx->fpr[1].d = step * speed;
++        }
++    }
++    GuestFunctions::BaseTranslation(address)(ctx);
++}
++} // namespace
++} // namespace PlayerSpeed
++
++extern "C" void AnimalParadeVillagerUpdate(CpuContext* ctx) {
++    PlayerSpeed::CharacterUpdate(ctx, 0x800EF940u, true);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 800EF940, AnimalParadeVillagerUpdate);
++
++extern "C" void AnimalParadeCharacterUpdate(CpuContext* ctx) {
++    PlayerSpeed::CharacterUpdate(ctx, 0x800F0DC0u, false);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 800F0DC0, AnimalParadeCharacterUpdate);
+diff --git a/runtime/src/hle/game_mods/romance_any_gender.cpp b/runtime/src/hle/game_mods/romance_any_gender.cpp
+index 787db4c..e833e3d 100644
+--- a/runtime/src/hle/game_mods/romance_any_gender.cpp
++++ b/runtime/src/hle/game_mods/romance_any_gender.cpp
+@@ -668,7 +668,16 @@ void DrawTestPanel() {
+     }
+ }
+ 
+-const bool kPanel = (GameMods::RegisterSettingsPanel({"Romance for everyone (testing)", Enabled, DrawTestPanel}), true);
++// The testing panel is for making the mod, not for playing: it shows only with the mod on and
++//   romance_any_gender_testing = true
++// in [mods].
++bool TestPanelShown() {
++    static const bool shown = Enabled() && RuntimeConfigFile::ModEnabled("romance_any_gender_testing");
++    return shown;
++}
++
++const bool kPanel =
++    (GameMods::RegisterSettingsPanel({"Romance for everyone (testing)", TestPanelShown, DrawTestPanel}), true);
+ 
+ } // namespace
+ 
+diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
+index 95ed9a3..d6ea432 100644
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -20,6 +20,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
+ #include <cstdio>
+ #include <cstring>
+ #include <algorithm>
++#include <atomic>
+ #include <vector>
+ #include <string>
+ #include <map>
+@@ -103,6 +104,22 @@ extern "C" void DVDInit_8015EA1C();
+ extern "C" uint32_t g_dvdFstReservedBase;
+ extern "C" uint32_t g_dvdFstReservedSize;
+ 
++// Who wants to know each file the game reads (DVD_HLE_SetReadObserver, in hle_stubs.h).
++static std::atomic<void (*)(const std::string&)> g_readObserver{nullptr};
++
++void DVD_HLE_SetReadObserver(void (*observer)(const std::string& dvdPath)) {
++    g_readObserver.store(observer, std::memory_order_relaxed);
++}
++
++// A read of a file of the disc, told first to whoever wants to know (above).
++static bool ReadDiscFile(const DVDFileEntry& entry, uint64_t offset, uint32_t length,
++                         std::vector<uint8_t>& destination, DvdReadContract::HostReadFailure& failure) {
++    if (auto* observer = g_readObserver.load(std::memory_order_relaxed)) {
++        observer(entry.dvdPath);
++    }
++    return DvdReadContract::ReadExact(entry.hostPath, offset, length, destination, failure);
++}
++
+ // Byte-wise copy into guest RAM plus the DMA notification the GX caches need.
+ static void CopyToGuestAsDma(uint32_t dest, const uint8_t* data, size_t size) {
+     for (size_t i = 0; i < size; ++i) {
+@@ -867,8 +884,7 @@ extern "C" void DVDInit_8015EA1C()
+     }
+ 
+     g_dvdInitialized = true;
+-    initializing = false;
+-}
++    initializing = false;}
+ PPC_NATIVE_OVERRIDE_VOID(8015EA1C, DVDInit_8015EA1C, (), ());
+ 
+ // FST-only DVD functions run translated so mods can override them safely.
+@@ -925,7 +941,7 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
+ 
+     std::vector<uint8_t> tempBuf;
+     DvdReadContract::HostReadFailure failure;
+-    if (!DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
++    if (!ReadDiscFile(entry, uOffset, uLength, tempBuf, failure)) {
+         return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
+                             DvdReadContract::Describe(failure));
+     }
+@@ -992,7 +1008,7 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
+         } else {
+             std::vector<uint8_t> tempBuf;
+             DvdReadContract::HostReadFailure failure;
+-            if (!DvdReadContract::ReadExact(readInfo.entry->hostPath,
++            if (!ReadDiscFile(*readInfo.entry,
+                                             readInfo.fileOffset,
+                                             readInfo.readLength,
+                                             tempBuf,
+@@ -1123,7 +1139,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
+ 
+     std::vector<uint8_t> tempBuf;
+     DvdReadContract::HostReadFailure failure;
+-    if (!DvdReadContract::ReadExact(readInfo.entry->hostPath,
++    if (!ReadDiscFile(*readInfo.entry,
+                                     readInfo.fileOffset,
+                                     readInfo.readLength,
+                                     tempBuf,
+diff --git a/runtime/src/hle/vi.cpp b/runtime/src/hle/vi.cpp
+index 875029f..79d2d7c 100644
+--- a/runtime/src/hle/vi.cpp
++++ b/runtime/src/hle/vi.cpp
+@@ -230,8 +230,12 @@ void SleepPreciselyUntil(Clock::time_point deadline, bool finishWithSpin = false
+ // were faster. Sound keeps its own pace. The machine still sets the real limit: the game cannot go
+ // faster than it can be computed.
+ constexpr int kFastForwardSpeed = 4;
+-// Fast loading goes further: nothing can be played while it runs.
++// Fast loading goes further: nothing can be played while it runs. A mod can ask for more
++// (VI_HLE_SetFastLoadingSpeed), and for a stretch of its own at any speed (VI_HLE_SetBoostSpeed).
+ constexpr int kFastLoadingSpeed = 8;
++std::atomic_int g_fastLoadingSpeed{kFastLoadingSpeed};
++std::atomic_int g_boostSpeed{1};
++std::atomic_int g_currentSpeed{1};  // what the last retrace interval was divided by (1: normal)
+ 
+ // Fast loading covers three stretches, all of them waits the player cannot use:
+ // - the black screen itself (VISetBlack);
+@@ -321,6 +325,11 @@ std::chrono::microseconds RetraceIntervalLocked() {
+         StartLoadingScreenLocked();
+     }
+     g_wasCovered = covered;
++    const int boost = g_boostSpeed.load(std::memory_order_relaxed);
++    if (boost > 1) {
++        g_currentSpeed.store(boost, std::memory_order_relaxed);
++        return g_vi.retraceInterval / boost;
++    }
+     const bool loading =
+         g_fastLoading.load(std::memory_order_relaxed) && (covered || g_loadingScreen.load(std::memory_order_relaxed));
+     const bool blackScreen = loading;
+@@ -336,10 +345,9 @@ std::chrono::microseconds RetraceIntervalLocked() {
+                               << std::endl;
+         }
+     }
+-    if (!fast) {
+-        return g_vi.retraceInterval;
+-    }
+-    return g_vi.retraceInterval / (loading ? kFastLoadingSpeed : kFastForwardSpeed);
++    const int speed = !fast ? 1 : loading ? g_fastLoadingSpeed.load(std::memory_order_relaxed) : kFastForwardSpeed;
++    g_currentSpeed.store(speed, std::memory_order_relaxed);
++    return g_vi.retraceInterval / speed;
+ }
+ 
+ void ViSetR3(CpuContext* ctx, uint32_t value)
+@@ -559,6 +567,21 @@ void VI_HLE_SetFastLoading(bool enabled) {
+     g_fastLoading.store(enabled, std::memory_order_relaxed);
+ }
+ 
++void VI_HLE_SetFastLoadingSpeed(int speed) {
++    g_fastLoadingSpeed.store(speed > 0 ? speed : kFastLoadingSpeed, std::memory_order_relaxed);
++}
++
++void VI_HLE_SetBoostSpeed(int speed) {
++    const int previous = g_boostSpeed.exchange(std::max(speed, 1), std::memory_order_relaxed);
++    if (previous != std::max(speed, 1)) {
++        RT_LOG(RT_TAG_VI) << "boost " << (speed > 1 ? "on, x" + std::to_string(speed) : std::string("off")) << std::endl;
++    }
++}
++
++int VI_HLE_CurrentSpeed() {
++    return g_currentSpeed.load(std::memory_order_relaxed);
++}
++
+ void VI_HLE_SetFastForwardKey(bool enabled) {
+     g_fastForwardKey.store(enabled, std::memory_order_relaxed);
+ }
+@@ -810,9 +833,22 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
+         // cadence, and zero only happens when production outruns VI. "Kept up" means <=1 retrace
+         // elapsed; 2+ means a boundary was missed, so Aurora seals that frame without its interpolated
+         // slots (a windowed backstop lowers the slot target only under sustained overload).
+-        TrackGuestFramePeriod(retracesElapsed);
++        // A frame made while the game runs faster than normal (fast loading behind a covered screen, the
++        // fast-forward key, the boost at start) lasts several of its shortened retraces by design, and
++        // so does the first normal frame after it. Counted, they would read as a machine that cannot
++        // keep up: the interpolator would drop to 30 FPS after every change of area and take a second
++        // or two to come back. They say nothing about the machine, so they are left out.
++        static bool s_previousFrameFast = false;
++        const bool fastFrame = g_currentSpeed.load(std::memory_order_relaxed) > 1;
++        const bool countFrame = !fastFrame && !s_previousFrameFast;
++        s_previousFrameFast = fastFrame;
++        if (countFrame) {
++            TrackGuestFramePeriod(retracesElapsed);
++        }
+         ReportFrameInterpolation();
+-        aurora_report_producer_paced(GuestFrameKeptUp(retracesElapsed));
++        if (countFrame) {
++            aurora_report_producer_paced(GuestFrameKeptUp(retracesElapsed));
++        }
+         // Stamp the sealed frame's presentation schedule so Aurora paces interpolated slots against
+         // this same VI timeline. Anchor to the NEXT retrace boundary, not the period just produced,
+         // since slots anchored to the current period would already be expired by seal time. Encoding
+diff --git a/runtime/src/recomp_achievements.cpp b/runtime/src/recomp_achievements.cpp
+index ce4b0dd..0cd3096 100644
+--- a/runtime/src/recomp_achievements.cpp
++++ b/runtime/src/recomp_achievements.cpp
+@@ -136,7 +136,9 @@ void Start() {
+     // The real cheats that are on from the start (Config.toml [mods]): the launcher, RecompLauncher
+     // and the F10 menu all write these lines.
+     for (const char* cheat : {"cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
+-                              "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time"}) {
++                              "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
++                              "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",
++                              "cheat_no_aging", "cheat_grow_overnight", "cheat_short_pregnancy"}) {
+         if (RuntimeConfigFile::ModEnabled(cheat)) {
+             NoteCheat("cheats");
+         }

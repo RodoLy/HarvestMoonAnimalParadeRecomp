@@ -12,8 +12,14 @@ saved as a line in `UserData\Config.toml`:
 romance_any_gender = true
 ```
 
-Every mod is off until it is turned on, so out of the box the game is the original. A change
-applies the next time the game starts.
+Every mod is off until it is turned on, so out of the box the game is the original. A change in
+the launcher applies the next time the game starts.
+
+While playing, the game's **F10** menu has the same mods under **Mods**
+(`runtime/src/hle/game_mods/mods_menu.cpp`), and writes the same lines. Faster area changes,
+no button prompts and the two speed mods change at once; no startup logos,
+romance for everyone and the free camera act when the game opens, so the menu says they apply the
+next time it starts.
 
 ### How a mod is made
 
@@ -46,7 +52,8 @@ What the game does, and what the mod changes:
 | "Is this my candidate?" | `0x801DA2EC`, `0x801DA5BC`, `0x8010F0B0` answer by the player's sex | Wrapped: they answer for the character, as if the player were the sex the original pairs them with |
 | The spouse's clothes | `0x80181FF4` looks for the spouse in the costume table as "wife" or "husband" by the player's sex, and each candidate is only listed in one role | Wrapped: if the role finds nothing, it looks in the other one |
 
-**Testing.** With the mod on, F10 has a **Mods** menu with *Ready to propose*: load a game, choose
+**Testing.** With the mod on and `romance_any_gender_testing = true` in `[mods]` (a line for making
+the mod, not for playing), F10 > **Mods** has a testing part with *Ready to propose*: load a game, choose
 a candidate and press it, then save in the game. It sets that candidate's hearts to the most, marks
 their heart events before the proposal as seen (the flags their conditions in
 `event/prm_love.epc` ask for) and builds the house up once. *Hold a Blue Feather* gives the player the
@@ -171,13 +178,17 @@ spouse's), and the Goddess coming on the birth's day after the scenes were split
 - Try the spouse at home.
 - Check the rest of the places that read the player's sex: the spouse at home and the rivals.
 
-### No area sign when loading (`no_place_sign`)
+### No area sign when loading (`no_place_sign`, now part of `fast_area_change`)
 
-Quality of life. Every change of area fades to black, loads the next area, and then shows a sign
+Quality of life. Until 0.2.8 this was a mod of its own; it is now part of **Faster area changes**
+(`fast_area_change`, below), and `no_place_sign = true` in an older Config.toml turns that one on.
+
+Every change of area fades to black, loads the next area, and then shows a sign
 with a picture of the place and its name: it fades in, stays a while, fades out, and
-only then does the new area appear. With this mod the new area fades in as soon as it has loaded.
+only then does the new area appear. With the mod the new area fades in as soon as it has loaded.
 
-What the game does, and what the mod changes (`runtime/src/hle/game_mods/no_place_sign.cpp`):
+What the game does, and what the mod changes (`runtime/src/hle/game_mods/no_place_sign.cpp` and
+`fast_transitions.cpp`):
 
 - The change of area is a list of steps (0x801259F4, and 0x80126B84 for the other kind of change
   of area), kept at 0x8050C590 with the current step at +0x30.
@@ -187,10 +198,69 @@ What the game does, and what the mod changes (`runtime/src/hle/game_mods/no_plac
   seconds. Each first reads 0x8050C590+0x68, "show the place sign", and does
   nothing when it is 0. The game sets it to 1 when a change of area starts (0x80124C14) and clears
   it itself for the changes of area that have no sign.
-- The mod wraps both step functions and clears that flag before each step, so the sign is never
-  made. Nothing else in the change of area is touched.
+- The mod wraps both step functions (no_place_sign.cpp) and clears that flag before each step, so
+  the sign is never made.
 
 Tried: on a Windows ARM PC, crossing several areas.
+
+### Faster area changes and no startup logos (`fast_area_change`, `skip_startup_logos`)
+
+Quality of life, each off until turned on. The ideas, and the addresses they start from, come from
+xArtXtrAx's proposal (pull request #10).
+
+- `fast_area_change`: a change of area no longer fades out and back in (half a second each): the
+  screen goes black and comes back at once, and the loading behind the black runs at 24 times the
+  speed instead of 8. The music still changes as in the original game: the old one fades out at its
+  own pace while the new one starts. The new area still loads everything it needs. And the place
+  sign (above) is not shown, so a change of area is almost instant.
+- `skip_startup_logos`: when the game opens, the health and safety screen and the companies' logos
+  no longer show: as soon as it has loaded, the game goes straight to the title screen, whose film
+  and music keep their pace. On one PC the title screen's film now starts about 5 s after the
+  game's own loading at start, on a black screen, instead of about 28 s of health and safety screen
+  and logos.
+
+A preload into RAM (`preload_disc`: copying the disc's files into memory, so that changes of area read
+them from there) was tried too and taken out: on a Windows ARM PC, with and without it, every change
+of area spent the same time on a black screen (about 1.0 s, or 0.2 s), so it took 1.5 GB of memory
+for nothing. If it helps on some computer (a slow hard disk, say), an issue saying what you see is
+welcome.
+
+What the game does, and what the mods change (`runtime/src/hle/game_mods/fast_transitions.cpp`):
+
+- A change of area (0x801259F4) runs one step per frame, the step at 0x8050C590+0x30: 0 a wipe
+  fades to black (0x80105DA4), 1 waits for it, 2 loads the next area and, for some areas, fades the
+  music out over 30 frames (0x8021D6D4), 3 waits for that music, takes the old area down and waits 5
+  more frames (+0x60), 4 to 9 build the new area (the files in 5, the scene in 8; its music starts
+  here, the old one fading out under it), 10 to 13 are the place sign, 14 a wipe fades the new area
+  in (0x80105CE8), 15 waits for it, 16 is done.
+- `fast_area_change` keeps every step that does real work and shortens the waits: while a change of
+  area runs, each wipe ends in the frame it starts (the wipes' update, 0x80104094, gets the wipe's
+  whole length, +0x58, as its time step); the music fade of step 2 takes 6 frames; step 3 waits 1 frame instead of 5; the place
+  sign is never made (above) and steps 10 to 13 are skipped (they would do nothing); and
+  `VI_HLE_SetFastLoadingSpeed(24)` raises the speed of fast loading.
+- Sounds keep their real pace through it. The game moves every sound's fades on by one step per frame
+  (0x803838A0; 0x803972A0 for streamed music, which also fades its tracks), so at 24 times the speed
+  a second of music fading out would last 40 ms and sound cut. While a change of area runs faster
+  than normal (`VI_HLE_CurrentSpeed`), they move once per 1/30 s of real time: while loading, the
+  game runs as fast as the computer lets it, rarely the full 24 times.
+- Frame interpolation does not count the frames made while the game runs faster than normal (fast
+  loading, the fast-forward key, the boost at start), nor the first one after (`hle/vi.cpp`). Those
+  frames last several of their shortened retraces by design; counted, they looked like a computer
+  that cannot keep up, and interpolation dropped to 30 FPS at every change of area and took a
+  second or two to come back.
+- `skip_startup_logos` moves the game's own scenes on. The main loop (0x8024D644) runs a list of
+  scenes kept at 0x8060D028: +104 the scene (its init, update, draw and exit are in the table at
+  0x803FB6D8), +128 the phase (0 runs the init; 1 runs the update every frame until it returns 0;
+  2 runs the exit and moves on to the next scene), +12 the step inside the scene. At start: 0 the
+  health and safety screen, 1 the game's setup, 2 waits for its loading, 3 the logos, 4 the start's
+  own checks, 5 the title screen (its init opens the film op_title.thp). At the end of each frame
+  (0x8004D470), the mod sets the phase to 2 for the health and safety screen right after its init,
+  before its update has read a file, and for the logos once their first step has made the first
+  logo (+144 set), under the black wipe their init puts up: their exit frees that logo, and reads
+  +144 without looking whether it is 0, so they are never skipped before that. Scenes 1, 2 and 4
+  run as always. And from the first logo being read (`cg/2d/logo/`, `DVD_HLE_SetReadObserver`) to
+  the first film (`movie/`), the whole game runs 30 times faster (`VI_HLE_SetBoostSpeed`) and each
+  frame counts 30 times the time it took (0x8004D470 measures it); never for more than 20 s.
 
 ### No button prompts on the field (`no_button_prompts`)
 
@@ -222,13 +292,18 @@ Tried: in the cloud, in English and Spanish, in the farmhouse: the prompts are g
 ### Faster actions and faster walking (`faster_actions`, `faster_walking`)
 
 Quality of life. Each is turned on or off and has a speed, a percentage from 100 (the original
-game) to 400 for the actions and 300 for walking, chosen with a bar in the launcher that shows it as
-×1, ×1.25, ×1.5… up to ×4 (×3 for walking). In `[mods]` they are two lines each, for instance
-`faster_walking = true` and `faster_walking_percent = 150` (150 when the percentage is missing).
+game) to 500, chosen with a bar in the launcher that shows it as ×1, ×1.25, ×1.5… up to ×5. In
+`[mods]` they are two lines each, for instance `faster_walking = true` and
+`faster_walking_percent = 150` (150 when the percentage is missing).
 `faster_actions` speeds up picking things up
-and putting them down, taking them out of the rucksack, using the tools and looking after the
-animals (petting, brushing, carrying them, milking); `faster_walking`, the
-player's walking and running. The clock, the villagers and the animals keep their speed.
+and putting them down, taking them out of the rucksack, using the tools, fishing and looking after
+the animals (petting, brushing, carrying them, milking), and a villager turning to you and the camera going into and out of a talk; `faster_walking`, the
+player's walking and running. The clock and the animals keep their speed, and so do the villagers outside a talk.
+
+While playing, R on the keyboard or LB on a controller switches the walking between the mod's speed
+and the original one; the game starts at the mod's. Both can be changed in the launcher's Controls
+tab, which shows them while the mod is on: `faster_walking_toggle_key` (an SDL scancode, -1 for
+none) and `faster_walking_toggle_button` (a `[controller]` name: a button or a stick direction).
 
 What the game does, and what the mods change (`runtime/src/hle/game_mods/player_speed.cpp`):
 
@@ -243,22 +318,37 @@ What the game does, and what the mods change (`runtime/src/hle/game_mods/player_
   the tools, with the charged swings of the better ones: the hoe 95 to 100, the sickle 101 to 107,
   the axe 108 to 114, the watering can 115 to 120 and 139, the hammer 95 to 100 and 138; cooking
   at a bonfire 44; the reaction to a gas in the mines 190, 191 and 192; the animals: petting 77, 78 and 79, picking one up 89, brushing 129 to 131, a product into the
-  rucksack 135, and the two longer care actions 211, 212, 216, 213 and 203, 208, 205). The fishing
-  rod (121 to 128), a scene, a talk or anything not listed plays as in the original game.
+  rucksack 135, and the two longer care actions 211, 212, 216, 213 and 203, 208, 205; the fishing
+  rod: its own actions 121 to 123 and the steps of fishing 124 to 128, but for 125, the wait for a
+  bite, so a fish bites as in the original game). A scene, a talk or anything not listed plays as in
+  the original game.
+- Talks, with `faster_actions` (an idea and the addresses from issue #9, by xArtXtrAx): when you
+  talk to a villager, it goes into its state 1 (+0x5E0) and turns to you for about half a second before
+  the camera goes into the talk. While it turns within 8 units of the player, its update (0x800EF940,
+  the villager in r3, the step in f1) gets its time step multiplied by the mod's speed; so does it while
+  the camera goes into or out of the talk (0x805B0710: 3 and 5, not 4 while it holds). The kind of
+  character issue #9 named (0x800F0DC0) gets the same in 3 and 5. The camera goes in and out as fast:
+  its counter (0x805B07E8, 1 to 10) moves on the extra steps the speed asks for (`free_camera.cpp`).
+  The text, the voices and the clock keep their pace. Measured at 500%: the camera 100 ms in and
+  133 ms out instead of 333 ms each; the log has a `[talk]` line per talk with these times.
+- The walking switch reads the key (while the game has the keyboard) and the button (on any
+  controller) once a frame and switches on each new press; the log says
+  `[faster-walking] at the original speed` or `at the mod's speed`.
 - The tools' numbers were read from the log while playing with the first tools, and the rest (the
   charged swings, the axe) from the game itself: the functions that start each tool's actions
   (0x800BE79C to 0x800BF3E8, each calling the change of action 0x800BB038) and the game's table of
   the player's actions by tool (`param/chara/ActLstH.alh`).
 - Walking advances by the time step, so `faster_walking` hands the player a longer one. The actions'
   animations move one step per update whatever the time, so `faster_actions` runs the player's update
-  more than once in the frame instead (twice at 200%, four times at 400%, and in between twice in
+  more than once in the frame instead (twice at 200%, five times at 500%, and in between twice in
   some frames and once in others: at 150%, twice every other frame) and stops as soon as the action
   is over.
 - The numbers were read from the log while playing: with either mod on, every change of action goes
   there as `[player-action] <action> for <ms> ms, then <next>`.
 
 **Being tested.** Tried at 200% on a Windows ARM PC: walking, and the hoe, the watering can and the
-sickle take half the time.
+sickle take half the time. At 500%: walking, the switch with R and petting an animal. Fishing still
+has to be tried.
 
 ### Free camera (`free_camera`)
 
@@ -272,7 +362,7 @@ original game (`free_camera_talk`). Everything it does runs only while the mod i
 **Known.** By the edge of the sea the camera comes in close: the sea has an invisible wall the
 camera counts as one.
 
-### Cheats (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`)
+### Cheats (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`)
 
 In the launcher's own Cheats tab (next to Mods) and in the game's F10 menu, under Cheats, where
 each can be turned on and off while playing: the change applies at once and is saved to the same
@@ -282,6 +372,14 @@ the stamina bar full; infinite money keeps the money at 999,999 G; infinite lumb
 material stone keep each at 9,999; infinite feed keeps the fodder and the bird feed at 9,999;
 stop time leaves the clock still
 while you play (sleeping still goes on to the next day, and scenes that move the time on still do).
+Faster villager affection and faster animal affection make what raises the hearts raise them so many
+times as much (×2, ×3, ×4, ×8, ×16 or ×64: `cheat_villager_affection_times` and
+`cheat_animal_affection_times`, 2 when missing); what lowers them lowers them as always. In the F10
+menu the number shows under each while it is on.
+For breeding (TNTkryzt's Gecko codes and an idea by sandwich11132, issue #8): breed without limits
+lets the farm's animals be bred when the game would say no; animals do not age keeps their age as
+it is; animals grow up overnight makes a young animal grown up the next day; and shorter pregnancy
+has a pregnant animal give birth within 3 days. **Being tested.**
 
 Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
@@ -296,8 +394,30 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
 - 0x80107944 is the clock's tick (two seconds of game time). The field's update calls it every frame
   while the clock runs (from 0x80129580); stop time leaves out that call only, so a script that moves
   the time on (0x8010EEFC, thirty ticks for a minute) still does.
+- The affection cheats wrap the two functions the Gecko codes of issue #8 change, and multiply the
+  change on its way in when it is more than 0 (never past 100,000, so the game's own sum cannot
+  overflow). 0x8010A2E4 (a character in r3, the change in r4) adds the change to that character's
+  affection (at 0x8010A470) and keeps it between 0 and its most (1000 for a villager); the villagers
+  are characters 1 to 63, the Harvest Goddess (52), the Witch Princess (59), the Harvest King (60)
+  and the Wizard (61) among them, and any other character is left alone. 0x8008B6D8 (an animal in
+  r3, the change in r4) is the same for an animal of the farm or a wild one (at 0x8008B700). Each
+  raised change goes to the log as `[affection] villager <n>: +X raised to +Y` (or `animal`), the
+  first 40.
 
+- The four breeding cheats do what TNTkryzt's Gecko codes in issue #8 do, with the functions around
+  what those codes change. A farm animal keeps at +4020 a pointer to its data: +64 the days it has
+  grown, +72 a 1 once it is grown up, +80 its age (a number the day adds to), +108 the days left until
+  it gives birth (-1 when it is not pregnant). Breed without limits wraps 0x801B4660, the breeding
+  menu's check (0x801B5250, called at 0x801B52FC): it returns 0 when breeding can go on and a reason
+  when not, and with the cheat every reason but 2 becomes 0, as the code at 0x801B52FC does.
+  0x8009116C is an animal's new day: it adds to the age (0x8009124C), grows the animal (0x80091494)
+  and takes a day off a pregnancy (0x80091270). No aging puts the age back as it was; a shorter
+  pregnancy leaves never more than 3 days before that day. Growing up overnight starts that day's
+  growth at 29 days (the day's +1 makes 30, what the code at 0x800914BC sets). Each leaves a
+  `[breeding]` line in the log.
 Tried: the money, the stamina, the lumber, the stone and the feed in the cloud. Stop time still has to be tried outdoors.
+Faster animal affection: petting a wild chipmunk at ×64 (+10 raised to +640). Faster villager
+affection still has to be tried.
 
 ---
 
@@ -311,8 +431,14 @@ del launcher y se guarda como una línea en `UserData\Config.toml`:
 romance_any_gender = true
 ```
 
-Todos los mods empiezan apagados, así que de inicio el juego es el original. Un cambio se aplica
-la próxima vez que se abre el juego.
+Todos los mods empiezan apagados, así que de inicio el juego es el original. Un cambio en el
+launcher se aplica la próxima vez que se abre el juego.
+
+Mientras juegas, el menú **F10** del juego tiene los mismos mods en **Mods**
+(`runtime/src/hle/game_mods/mods_menu.cpp`) y escribe las mismas líneas. Transiciones más rápidas,
+sin avisos de botones y los dos mods de velocidad cambian al momento; sin logos al
+inicio, amor para todos y la cámara libre actúan al abrir el juego, así que el menú dice que se
+aplican la próxima vez que se abra.
 
 ### Cómo se hace un mod
 
@@ -347,7 +473,8 @@ Lo que hace el juego y lo que cambia el mod:
 | «¿Es mi candidato?» | `0x801DA2EC`, `0x801DA5BC` y `0x8010F0B0` responden según el sexo de quien juega | Envueltas: responden por el personaje, como si quien juega fuera del sexo con el que el original lo empareja |
 | La ropa de la pareja | `0x80181FF4` busca a la pareja en la tabla de vestuario como «esposa» o «esposo» según el sexo de quien juega, y cada candidato solo aparece en un papel | Envuelta: si el papel no encuentra nada, busca en el otro |
 
-**Para probar.** Con el mod encendido, F10 tiene un menú **Mods** con *Ready to propose*: carga
+**Para probar.** Con el mod encendido y `romance_any_gender_testing = true` en `[mods]` (una línea
+para hacer el mod, no para jugar), F10 > **Mods** tiene una parte de pruebas con *Ready to propose*: carga
 una partida, elige un candidato, púlsalo y guarda en el juego. Pone los corazones de ese candidato
 al máximo, marca como vistos sus eventos de corazón anteriores a la pedida (las banderas que piden
 sus condiciones en `event/prm_love.epc`) y amplía la casa una vez. *Hold a Blue Feather* le da la pluma
@@ -474,13 +601,17 @@ de la pareja), y la Diosa llegando el día del parto tras separar las escenas; l
 - Probar la pareja en casa.
 - Revisar el resto de los lugares que leen el sexo de quien juega: la pareja en casa y los rivales.
 
-### Sin letrero de las zonas al cargar (`no_place_sign`)
+### Sin letrero de las zonas al cargar (`no_place_sign`, ahora parte de `fast_area_change`)
 
-Calidad de vida. Cada cambio de zona funde a negro, carga la zona siguiente y luego muestra un
+Calidad de vida. Hasta la 0.2.8 era un mod aparte; ahora es parte de **Transiciones más rápidas**
+(`fast_area_change`, abajo), y `no_place_sign = true` en un Config.toml de antes activa ese.
+
+Cada cambio de zona funde a negro, carga la zona siguiente y luego muestra un
 letrero con la foto del lugar y su nombre: aparece, se queda un rato, desaparece, y solo
-entonces sale la zona nueva. Con este mod la zona nueva aparece en cuanto termina de cargar.
+entonces sale la zona nueva. Con el mod la zona nueva aparece en cuanto termina de cargar.
 
-Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/no_place_sign.cpp`):
+Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/no_place_sign.cpp` y
+`fast_transitions.cpp`):
 
 - El cambio de zona es una lista de pasos (0x801259F4, y 0x80126B84 para el otro tipo de cambio de
   zona), guardada en 0x8050C590 con el paso actual en +0x30.
@@ -491,10 +622,71 @@ Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/no_place_sig
   Quitarlo tampoco es rápido: el letrero aparece poco a poco, se queda otros 30 cuadros cuando se le
   pide irse y desaparece poco a poco (0x80173000-0x80173500), así que el letrero entero tarda varios
   segundos.
-- El mod envuelve las dos funciones de pasos y apaga esa bandera antes de cada paso, así que el
-  letrero nunca se crea. No toca nada más del cambio de zona.
+- El mod envuelve las dos funciones de pasos (no_place_sign.cpp) y apaga esa bandera antes de cada
+  paso, así que el letrero nunca se crea.
 
 Probado: en una PC Windows ARM, cruzando varias zonas.
+
+### Transiciones más rápidas y sin logos al inicio (`fast_area_change`, `skip_startup_logos`)
+
+Calidad de vida, cada uno apagado hasta que se activa. Las ideas, y las direcciones de las que
+parten, vienen de la propuesta de xArtXtrAx (pull request #10).
+
+- `fast_area_change`: al cambiar de zona la pantalla ya no se oscurece y se aclara poco a poco (medio
+  segundo cada vez): pasa a negro y vuelve al instante, y la carga en negro va a 24 veces la velocidad
+  en vez de 8. La música sigue cambiando como en el juego original: la anterior baja a su ritmo
+  mientras empieza la nueva. La zona nueva carga todo lo que necesita, como siempre. Y no sale
+  el letrero del lugar (arriba), así que el cambio de zona es casi instantáneo.
+- `skip_startup_logos`: al abrir el juego ya no salen la pantalla de salud y seguridad ni los logos
+  de las compañías: en cuanto termina de cargar, el juego pasa directo a la pantalla de título, con
+  su video y su música a su ritmo. En una PC, el video de la pantalla de título ahora empieza unos 5 s
+  después de la carga del inicio, con la pantalla en negro, en vez de unos 28 s de pantalla de salud
+  y seguridad y logos.
+
+Se probó también una precarga en RAM (`preload_disc`: copiar los archivos del disco a la memoria
+para que los cambios de zona los lean de ahí) y se quitó: en una PC con Windows ARM, con y sin ella,
+cada cambio de zona pasó el mismo tiempo en negro (como 1.0 s, o 0.2 s), así que gastaba 1.5 GB de
+memoria sin ganar nada. Si en alguna computadora sí ayuda (un disco duro lento, por ejemplo), un
+issue con lo que se ve es bienvenido.
+
+Qué hace el juego y qué cambian los mods (`runtime/src/hle/game_mods/fast_transitions.cpp`):
+
+- Un cambio de zona (0x801259F4) corre un paso por cuadro, el paso en 0x8050C590+0x30: 0 un
+  fundido a negro (0x80105DA4), 1 lo espera, 2 carga la zona nueva y, en algunas zonas, baja la
+  música en 30 cuadros (0x8021D6D4), 3 espera a esa música, quita la zona vieja y espera 5 cuadros
+  más (+0x60), 4 a 9 arman la zona nueva (los archivos en el 5, la escena en el 8; aquí empieza su
+  música, con la anterior bajando debajo), 10 a 13 son el letrero, 14 un fundido aclara la zona
+  nueva (0x80105CE8), 15 lo espera, 16 terminó.
+- `fast_area_change` deja todos los pasos que hacen trabajo real y acorta las esperas: mientras
+  corre un cambio de zona, cada fundido termina en el cuadro en que empieza (la actualización de
+  los fundidos, 0x80104094, recibe todo su largo, +0x58, como paso de tiempo); la música del paso 2 baja en 6 cuadros; el paso 3
+  espera 1 cuadro en vez de 5; el letrero nunca se crea (arriba) y los pasos 10 a 13 se saltan (no harían nada); y
+  `VI_HLE_SetFastLoadingSpeed(24)` sube la velocidad de la carga rápida.
+- Los sonidos mantienen su ritmo real. El juego avanza los fundidos de cada sonido un paso por
+  cuadro (0x803838A0; 0x803972A0 para la música en streaming, que también baja sus pistas), así que
+  a 24 veces la velocidad un segundo de música bajando duraría 40 ms y sonaría cortado. Mientras un
+  cambio de zona va más rápido de lo normal (`VI_HLE_CurrentSpeed`), avanzan una vez cada 1/30 s de
+  tiempo real: mientras carga, el juego va tan rápido como la PC le deja, pocas veces las 24 veces
+  completas.
+- La interpolación de cuadros no cuenta los cuadros hechos mientras el juego va más rápido de lo
+  normal (la carga rápida, la tecla de avance rápido, el inicio acelerado), ni el primero después
+  (`hle/vi.cpp`). Esos cuadros duran varias de sus vueltas de pantalla, acortadas, a propósito;
+  contados, parecían una PC que no alcanza, y la interpolación bajaba a 30 FPS en cada cambio de
+  zona y tardaba uno o dos segundos en volver.
+- `skip_startup_logos` hace avanzar las escenas del propio juego. El ciclo principal (0x8024D644)
+  corre una lista de escenas guardada en 0x8060D028: +104 la escena (su inicio, actualización, dibujo
+  y salida están en la tabla de 0x803FB6D8), +128 la fase (0 corre el inicio; 1 corre la
+  actualización cada cuadro hasta que devuelve 0; 2 corre la salida y pasa a la escena siguiente),
+  +12 el paso dentro de la escena. Al abrir: 0 la pantalla de salud y seguridad, 1 la preparación
+  del juego, 2 espera su carga, 3 los logos, 4 las revisiones propias del inicio, 5 la pantalla de
+  título (su inicio abre el video op_title.thp). Al final de cada cuadro (0x8004D470), el mod pone
+  la fase en 2 para la pantalla de salud y seguridad justo después de su inicio, antes de que su
+  actualización lea un archivo, y para los logos en cuanto su primer paso creó el primer logo (+144
+  puesto), bajo el fundido negro que pone su inicio: su salida libera ese logo, y lee +144 sin ver
+  si es 0, así que nunca se saltan antes. Las escenas 1, 2 y 4 corren como siempre. Y desde que se
+  lee el primer logo (`cg/2d/logo/`, `DVD_HLE_SetReadObserver`) hasta el primer video (`movie/`),
+  todo el juego va 30 veces más rápido (`VI_HLE_SetBoostSpeed`) y cada cuadro cuenta 30 veces el
+  tiempo que tomó (0x8004D470 lo mide); nunca más de 20 s.
 
 ### Sin avisos de botones en el campo (`no_button_prompts`)
 
@@ -528,13 +720,18 @@ mapa (el botón +) sigue mostrando su guía de botones.
 ### Acciones más rápidas y caminar más rápido (`faster_actions`, `faster_walking`)
 
 Calidad de vida. Cada uno se activa o desactiva y tiene una velocidad, un porcentaje de 100 (el
-juego original) a 400 para las acciones y 300 para caminar, que se elige con una barra en el launcher
-que lo muestra como ×1, ×1.25, ×1.5… hasta ×4 (×3 para caminar). En `[mods]` son dos líneas cada
-uno, por ejemplo `faster_walking = true` y `faster_walking_percent = 150` (150 si falta el
-porcentaje). `faster_actions` acelera
-recoger y soltar cosas, sacarlas de la mochila, usar las herramientas y cuidar a los animales
-(acariciarlos, cepillarlos, cargarlos, ordeñarlos); `faster_walking`, caminar y
-correr. El reloj, los aldeanos y los animales van a su velocidad de siempre.
+juego original) a 500, que se elige con una barra en el launcher que lo muestra como ×1, ×1.25,
+×1.5… hasta ×5. En `[mods]` son dos líneas cada uno, por ejemplo `faster_walking = true` y
+`faster_walking_percent = 150` (150 si falta el porcentaje). `faster_actions` acelera
+recoger y soltar cosas, sacarlas de la mochila, usar las herramientas, pescar y cuidar a los
+animales (acariciarlos, cepillarlos, cargarlos, ordeñarlos), y en una plática el aldeano que voltea hacia ti y la cámara que entra y sale; `faster_walking`, caminar y
+correr. El reloj y los animales van a su velocidad de siempre, y los aldeanos también fuera de una plática.
+
+Mientras juegas, R en el teclado o LB en el control cambian la caminata entre la velocidad del mod y
+la original; el juego empieza con la del mod. Las dos se pueden cambiar en la pestaña Controles del
+launcher, que las muestra mientras el mod está activado: `faster_walking_toggle_key` (un scancode de
+SDL, -1 para ninguna) y `faster_walking_toggle_button` (un nombre de `[controller]`: un botón o una
+dirección de stick).
 
 Qué hace el juego y qué cambian los mods (`runtime/src/hle/game_mods/player_speed.cpp`):
 
@@ -550,22 +747,37 @@ Qué hace el juego y qué cambian los mods (`runtime/src/hle/game_mods/player_sp
   hacha 108 a 114, la regadera 115 a 120 y 139, el martillo 95 a 100 y 138; cocinar en una fogata
   44; la reacción a un gas en las minas 190, 191 y 192; los animales: acariciar
   77, 78 y 79, levantar uno 89, cepillar 129 a 131, un producto a la mochila 135, y los dos cuidados
-  más largos 211, 212, 216, 213 y 203, 208, 205). La caña de pescar (121 a 128), una escena, una
-  plática o cualquier cosa fuera de las listas va como en el juego original.
+  más largos 211, 212, 216, 213 y 203, 208, 205; la caña de pescar: sus propias acciones 121 a 123
+  y los pasos de la pesca 124 a 128, menos 125, la espera a que pique, así que un pez pica como en
+  el juego original). Una escena, una plática o cualquier cosa fuera de las listas va como en el
+  juego original.
+- Las pláticas, con `faster_actions` (idea y direcciones del issue #9, de xArtXtrAx): cuando le
+  hablas a un aldeano, pasa a su estado 1 (+0x5E0) y voltea hacia ti cerca de medio segundo antes de
+  que la cámara entre a la plática. Mientras gira a menos de 8 unidades del jugador, su actualización
+  (0x800EF940, el aldeano en r3, el paso en f1) recibe el paso multiplicado por la velocidad del mod;
+  igual mientras la cámara entra o sale (0x805B0710: 3 y 5, no 4 mientras la sostiene). El tipo de
+  personaje que nombró el issue #9 (0x800F0DC0) recibe lo mismo en 3 y 5. La cámara entra y sale igual
+  de rápido: su contador (0x805B07E8, de 1 a 10) avanza los pasos de más que pide la velocidad
+  (`free_camera.cpp`). El texto, las voces y el reloj van a su ritmo. Medido al 500 %: la cámara
+  tarda 100 ms en entrar y 133 ms en salir en vez de 333 ms cada una; el log trae una línea `[talk]`
+  por plática con estos tiempos.
+- El cambio de velocidad al caminar lee la tecla (mientras el juego tiene el teclado) y el botón (en
+  cualquier control) una vez por cuadro y cambia con cada pulsación nueva; el log dice
+  `[faster-walking] at the original speed` o `at the mod's speed`.
 - Los números de las herramientas salieron del log jugando con las primeras herramientas, y los
   demás (los golpes cargados, el hacha) del juego mismo: las funciones que empiezan las acciones de
   cada herramienta (0x800BE79C a 0x800BF3E8, que llaman todas al cambio de acción 0x800BB038) y la
   tabla del juego con las acciones de quien juega por herramienta (`param/chara/ActLstH.alh`).
 - Caminar avanza con el paso de tiempo, así que `faster_walking` le da uno más largo. Las animaciones
   de las acciones avanzan un paso por actualización sin importar el tiempo, así que `faster_actions`
-  corre la actualización de quien juega más de una vez en el cuadro (dos veces a 200%, cuatro a 400%,
+  corre la actualización de quien juega más de una vez en el cuadro (dos veces a 200%, cinco a 500%,
   y en medio dos veces en unos cuadros y una en otros: a 150%, dos veces cada dos cuadros) y para en
   cuanto la acción termina.
 - Los números salieron del log jugando: con cualquiera de los dos mods activo, cada cambio de acción
   se anota ahí como `[player-action] <acción> for <ms> ms, then <siguiente>`.
 
 **En pruebas.** Probado a 200% en una PC Windows ARM: caminar, y la azada, la regadera y la hoz tardan
-la mitad.
+la mitad. A 500%: caminar, el cambio con R y acariciar a un animal. La pesca falta probarla.
 
 ### Cámara libre (`free_camera`)
 
@@ -579,7 +791,7 @@ hace corre solo mientras el mod está activado. Cómo funciona: [FREE_CAMERA.md]
 **Conocido.** A la orilla del mar la cámara se acerca: el mar tiene una pared invisible que la
 cámara cuenta como pared.
 
-### Trucos (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`)
+### Trucos (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`)
 
 En su propia pestaña del launcher, Trucos (junto a Mods), y en el menú F10 del juego, en Cheats,
 donde cada uno se activa o desactiva mientras juegas: el cambio se aplica al momento y se guarda en
@@ -588,7 +800,14 @@ la misma línea de `Config.toml`. Todos apagados hasta que se encienden. En
 infinita mantiene llena la barra de estamina; dinero infinito deja el dinero en 999,999 G; madera
 infinita y piedra infinita dejan cada una en 9,999; alimento infinito deja el heno y el pienso en 9,999;
 detener el tiempo deja quieto el reloj mientras juegas (dormir sí lleva al día siguiente, y las escenas que
-adelantan la hora lo siguen haciendo).
+adelantan la hora lo siguen haciendo). Cariño de los aldeanos más rápido y cariño de los animales
+más rápido hacen que lo que sube los corazones los suba varias veces más (×2, ×3, ×4, ×8, ×16 o ×64:
+`cheat_villager_affection_times` y `cheat_animal_affection_times`, 2 si falta); lo que los baja,
+los baja igual que siempre. En el menú F10 el número sale debajo de cada uno mientras está activado.
+Para la cría (códigos Gecko de TNTkryzt e idea de sandwich11132, issue #8): criar sin límites deja
+cruzar a los animales de la granja aunque el juego diría que no; los animales no envejecen les deja la
+edad que tienen; los animales crecen en una noche hace adulta a una cría al día siguiente; y embarazo
+más corto hace que un animal que espera cría dé a luz en 3 días o menos. **En pruebas.**
 
 Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
@@ -604,5 +823,27 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
 - 0x80107944 es el tic del reloj (dos segundos del juego). La actualización del campo lo llama en
   cada cuadro mientras el reloj corre (desde 0x80129580); detener el tiempo quita solo esa llamada,
   así que un guion que adelanta la hora (0x8010EEFC, treinta tics por minuto) lo sigue haciendo.
+- Los trucos de cariño envuelven las dos funciones que cambian los códigos Gecko del issue #8, y
+  multiplican el cambio al entrar cuando es mayor que 0 (nunca más de 100,000, para que la suma del
+  propio juego no se desborde). 0x8010A2E4 (un personaje en r3, el cambio en r4) suma el cambio al
+  cariño de ese personaje (en 0x8010A470) y lo deja entre 0 y su máximo (1000 para un aldeano); los
+  aldeanos son los personajes 1 a 63, entre ellos la Diosa (52), la Princesa Bruja (59), el Rey de la
+  Cosecha (60) y el Mago (61), y cualquier otro personaje se deja igual. 0x8008B6D8 (un animal en
+  r3, el cambio en r4) es lo mismo para un animal de la granja o uno salvaje (en 0x8008B700). Cada
+  cambio aumentado se anota en el log como `[affection] villager <n>: +X raised to +Y` (o `animal`),
+  los primeros 40.
 
+- Los cuatro trucos de cría hacen lo de los códigos Gecko de TNTkryzt del issue #8, con las funciones
+  alrededor de lo que esos códigos cambian. Un animal de la granja guarda en +4020 un puntero a sus
+  datos: +64 los días que lleva creciendo, +72 un 1 cuando ya es adulto, +80 su edad (un número que
+  el día aumenta), +108 los días que le faltan para dar a luz (-1 si no espera cría). Criar sin
+  límites envuelve 0x801B4660, la revisión del menú de cría (0x801B5250, llamada en 0x801B52FC):
+  devuelve 0 cuando se puede y una razón si no, y con el truco toda razón menos la 2 vuelve 0, como
+  el código en 0x801B52FC. 0x8009116C es el día nuevo de un animal: suma a la edad (0x8009124C), lo
+  hace crecer (0x80091494) y le quita un día al embarazo (0x80091270). Sin envejecer deja la edad
+  como estaba; el embarazo más corto le deja nunca más de 3 días antes de ese día. Crecer en una
+  noche empieza el crecimiento de ese día en 29 días (el +1 del día da 30, lo que pone el código en
+  0x800914BC). Cada uno deja una línea `[breeding]` en el log.
 Probado: el dinero, la estamina, la madera, la piedra y el alimento en la nube. Detener el tiempo falta probarlo al aire libre.
+Cariño de los animales más rápido: acariciar a una ardilla salvaje a ×64 (+10 se volvió +640). Cariño
+de los aldeanos más rápido falta probarlo.

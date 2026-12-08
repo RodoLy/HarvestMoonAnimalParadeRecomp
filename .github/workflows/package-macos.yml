@@ -60,7 +60,7 @@ jobs:
         run: |
           # Recomp Achievements' library (third_party/RecompAchievements), which the runtime patch builds.
           cp -R third_party/RecompAchievements "$WIICOMPILED/runtime/third_party/RecompAchievements"
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements; do
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           for patch in aurora-storage-buffer aurora-overrun-layout aurora-interpolation-30fps aurora-wide-picture aurora-thread-load aurora-readback-wait aurora-fifo-batches aurora-copy-filter aurora-wide-finite aurora-msaa-depth-copies aurora-msaa-d3d12; do

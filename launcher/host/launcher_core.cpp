@@ -217,6 +217,11 @@ struct ConfigFile {
         lines.push_back("[" + section + "]");
         lines.push_back(line);
     }
+
+    void Remove(const std::string& section, const std::string& key) {
+        const int i = Find(section, key);
+        if (i >= 0) lines.erase(lines.begin() + i);
+    }
 };
 
 // Each option on the page and where it lives in Config.toml. "fallback" is what the game does
@@ -315,28 +320,32 @@ const char* const kDefaultPad[12] = {"south", "east", "west", "north", "start", 
                                      "dpad_up", "dpad_down", "dpad_left", "dpad_right"};
 constexpr int32_t kDefaultFastForwardKey = 43;  // Tab
 
-// The free camera's controls (mod free_camera), each a key and a controller button or stick
-// direction, kept in [mods] as free_camera_<name>_key and free_camera_<name>_button. The page calls
-// them by its own names (cameraLeft...).
-struct CameraControl {
+// The mods' own controls, each a key and a controller button or stick direction, kept in [mods] as
+// <line>_key and <line>_button: the free camera's (mod free_camera) and the walking toggle (mod
+// faster_walking, which switches between its speed and the original's). The page calls them by its
+// own names (cameraLeft...).
+struct ModControl {
     const char* page;
-    const char* name;
-    int32_t key;         // as it starts: J, L, I, K, U
-    const char* button;  // as it starts: the right stick, and R3
+    const char* line;
+    int32_t key;         // as it starts: J, L, I, K, U for the camera, R for the toggle
+    const char* button;  // as it starts: the right stick and R3 for the camera, LB for the toggle
 };
-const CameraControl kCameraControls[] = {
-    {"cameraLeft", "left", 13, "right_stick_left"},    {"cameraRight", "right", 15, "right_stick_right"},
-    {"cameraUp", "up", 12, "right_stick_up"},          {"cameraDown", "down", 14, "right_stick_down"},
-    {"cameraReset", "reset", 24, "right_stick"},
+const ModControl kModControls[] = {
+    {"cameraLeft", "free_camera_left", 13, "right_stick_left"},
+    {"cameraRight", "free_camera_right", 15, "right_stick_right"},
+    {"cameraUp", "free_camera_up", 12, "right_stick_up"},
+    {"cameraDown", "free_camera_down", 14, "right_stick_down"},
+    {"cameraReset", "free_camera_reset", 24, "right_stick"},
+    {"walkToggle", "faster_walking_toggle", 21, "left_shoulder"},
 };
 
-const CameraControl* FindCameraControl(const std::string& page) {
-    for (const auto& control : kCameraControls) if (page == control.page) return &control;
+const ModControl* FindModControl(const std::string& page) {
+    for (const auto& control : kModControls) if (page == control.page) return &control;
     return nullptr;
 }
 
-std::string CameraKeyLine(const CameraControl& control) { return std::string("free_camera_") + control.name + "_key"; }
-std::string CameraButtonLine(const CameraControl& control) { return std::string("free_camera_") + control.name + "_button"; }
+std::string ModKeyLine(const ModControl& control) { return std::string(control.line) + "_key"; }
+std::string ModButtonLine(const ModControl& control) { return std::string(control.line) + "_button"; }
 
 fs::path KeyboardPath() { return UserData() / "keyboard_bindings.dat"; }
 
@@ -493,28 +502,28 @@ std::string ControlsJson(const ConfigFile& config) {
     const int fastKey = ToInt(config.Get("speed", "fast_forward_key").value_or("43"), kDefaultFastForwardKey);
     json << "},\"fastForwardKey\":" << fastKey
          << ",\"fastForwardButton\":" << JsonString(PadPrimary(config.Get("speed", "fast_forward_button").value_or("disabled")));
-    json << ",\"camera\":{\"keys\":{";
-    for (size_t i = 0; i < std::size(kCameraControls); ++i) {
-        const auto& control = kCameraControls[i];
-        const int key = ToInt(config.Get("mods", CameraKeyLine(control)).value_or(std::to_string(control.key)), control.key);
+    json << ",\"modControls\":{\"keys\":{";
+    for (size_t i = 0; i < std::size(kModControls); ++i) {
+        const auto& control = kModControls[i];
+        const int key = ToInt(config.Get("mods", ModKeyLine(control)).value_or(std::to_string(control.key)), control.key);
         json << (i ? "," : "") << "\"" << control.page << "\":" << key;
     }
     json << "},\"pad\":{";
-    for (size_t i = 0; i < std::size(kCameraControls); ++i) {
-        const auto& control = kCameraControls[i];
+    for (size_t i = 0; i < std::size(kModControls); ++i) {
+        const auto& control = kModControls[i];
         json << (i ? "," : "") << "\"" << control.page << "\":"
-             << JsonString(PadPrimary(config.Get("mods", CameraButtonLine(control)).value_or(control.button)));
+             << JsonString(PadPrimary(config.Get("mods", ModButtonLine(control)).value_or(control.button)));
     }
     json << "}}}";
     return json.str();
 }
 
-// A key for a button, a stick direction, fast-forward or the free camera. The keyboard turns on with
+// A key for a button, a stick direction, fast-forward or a mod's own control. The keyboard turns on with
 // a button's or a stick direction's.
 void SetKey(const std::string& action, int32_t key) {
-    if (const CameraControl* control = FindCameraControl(action)) {
+    if (const ModControl* control = FindModControl(action)) {
         ConfigFile config = ConfigFile::Load();
-        config.Set("mods", CameraKeyLine(*control), std::to_string(key));
+        config.Set("mods", ModKeyLine(*control), std::to_string(key));
         config.Save();
         return;
     }
@@ -540,12 +549,12 @@ void SetKey(const std::string& action, int32_t key) {
     keyboard.Save();
 }
 
-// A controller button ("south", "left_trigger"...) for a button, fast-forward or the free camera. A
+// A controller button ("south", "left_trigger"...) for a button, fast-forward or a mod's own control. A
 // second button someone wrote by hand in Config.toml stays.
 void SetPad(const std::string& action, const std::string& value) {
     ConfigFile config = ConfigFile::Load();
-    if (const CameraControl* control = FindCameraControl(action)) {
-        config.Set("mods", CameraButtonLine(*control), "\"" + PadFileName(value) + "\"");
+    if (const ModControl* control = FindModControl(action)) {
+        config.Set("mods", ModButtonLine(*control), "\"" + PadFileName(value) + "\"");
     } else if (action == "fastForward") {
         config.Set("speed", "fast_forward_button", "\"" + PadFileName(value) + "\"");
     } else if (const int i = ButtonIndex(action); i >= 0) {
@@ -575,32 +584,52 @@ void ResetControls() {
     for (int i = 0; i < 12; ++i) config.Set("controller", kButtonNames[i], "\"" + PadFileName(kDefaultPad[i]) + "\"");
     config.Set("speed", "fast_forward_key", std::to_string(kDefaultFastForwardKey));
     config.Set("speed", "fast_forward_button", "\"disabled\"");
-    for (const auto& control : kCameraControls) {
-        config.Set("mods", CameraKeyLine(control), std::to_string(control.key));
-        config.Set("mods", CameraButtonLine(control), std::string("\"") + control.button + "\"");
+    for (const auto& control : kModControls) {
+        config.Set("mods", ModKeyLine(control), std::to_string(control.key));
+        config.Set("mods", ModButtonLine(control), std::string("\"") + control.button + "\"");
     }
     config.Save();
 }
 
 // The game's mods (runtime/src/hle/game_mods in WiiCompiled's patch): each is a line in [mods] of
-// Config.toml, off unless it says true. Some have a setting, a percentage in a line of its own in
-// [mods] (from 100, the original game, to 400 for the actions and 300 for walking). The page has
-// their names, descriptions and limits.
-const char* const kMods[] = {"romance_any_gender",   "no_place_sign",          "no_button_prompts",
+// Config.toml, off unless it says true. Some have a setting, a number in a line of its own in [mods]:
+// the speed mods' percentage (from 100, the original game, to 500) and how many times the affection
+// cheats raise it (2, 3, 4, 8, 16 or 64). The page has their names, descriptions and limits.
+const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
+                              "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
                               "cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
-                              "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time"};
-const char* const kModSettings[] = {"faster_actions_percent", "faster_walking_percent"};
+                              "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
+                              "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",
+                              "cheat_no_aging",       "cheat_grow_overnight",   "cheat_short_pregnancy"};
+const char* const kModSettings[] = {"faster_actions_percent", "faster_walking_percent",
+                                    "cheat_villager_affection_times", "cheat_animal_affection_times"};
+
+// Whether a number may go in a setting's line (see kModSettings).
+bool ModSettingAllowed(const std::string& name, int value) {
+    if (name == "faster_actions_percent" || name == "faster_walking_percent") {
+        return value >= 100 && value <= 500;
+    }
+    return value == 2 || value == 3 || value == 4 || value == 8 || value == 16 || value == 64;
+}
 // Settings that are a yes or no, in a line of their own in [mods] (true or false); the page knows
 // what each is while its line is missing.
 const char* const kModYesNo[] = {"free_camera_talk"};
+// "no_place_sign" was a mod of its own until 0.2.8 and is now part of "fast_area_change": its line,
+// when it says true, still turns that one on, and goes away when the player switches it.
+constexpr const char* kOldNoPlaceSign = "no_place_sign";
+
+bool ModOn(const ConfigFile& config, const std::string& name) {
+    const auto on = [&](const char* key) { return config.Get("mods", key).value_or("false") != "false"; };
+    return on(name.c_str()) || (name == "fast_area_change" && on(kOldNoPlaceSign));
+}
 
 template <size_t N>
 bool OneOf(const char* const (&list)[N], const std::string& name) {
     return std::find_if(std::begin(list), std::end(list), [&](const char* item) { return name == item; }) != std::end(list);
 }
 
-// A whole number of at most three digits: what a percentage line may hold.
+// A whole number of at most three digits: what a setting's line may hold.
 bool IsPercent(const std::string& text) {
     return !text.empty() && text.size() <= 3 &&
            std::all_of(text.begin(), text.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); });
@@ -667,8 +696,7 @@ std::string StateJson(const char* status, int controllers) {
     }
     json << "},\"controls\":" << ControlsJson(config) << ",\"mods\":{";
     for (size_t i = 0; i < std::size(kMods); ++i) {
-        json << (i ? "," : "") << "\"" << kMods[i] << "\":"
-             << (config.Get("mods", kMods[i]).value_or("false") == "false" ? "false" : "true");
+        json << (i ? "," : "") << "\"" << kMods[i] << "\":" << (ModOn(config, kMods[i]) ? "true" : "false");
     }
     json << "},\"modSettings\":{";
     for (size_t i = 0; i < std::size(kModSettings); ++i) {
@@ -842,14 +870,14 @@ bool HandleSettingsMessage(const std::map<std::string, std::string>& message, bo
         if (OneOf(kMods, name)) {
             ConfigFile config = ConfigFile::Load();
             config.Set("mods", name, Field(message, "value") == "true" ? "true" : "false");
+            if (name == "fast_area_change") config.Remove("mods", kOldNoPlaceSign);
             config.Save();
         }
     } else if (cmd == "setModSetting") {
-        // A mod's percentage, from 100 to 400 for the actions and to 300 for walking, or a yes or no.
+        // A mod's number (ModSettingAllowed), or a yes or no.
         const std::string name = Field(message, "name");
         const std::string value = Field(message, "value");
-        const int highest = name == "faster_actions_percent" ? 400 : 300;
-        if (OneOf(kModSettings, name) && IsPercent(value) && std::stoi(value) >= 100 && std::stoi(value) <= highest) {
+        if (OneOf(kModSettings, name) && IsPercent(value) && ModSettingAllowed(name, std::stoi(value))) {
             ConfigFile config = ConfigFile::Load();
             config.Set("mods", name, value);
             config.Save();

@@ -41,7 +41,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
-| **Quality of life** | Mods for no area sign when loading ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)) and for faster walking (×1.25 to ×3) and faster actions (×1.25 to ×4). See [docs/MODS.md](docs/MODS.md). |
+| **Quality of life** | Mods for almost instant area changes, with no fades to black or area sign ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)), no startup logos (straight to the title screen) and for faster walking (×1.25 to ×5, R or LB switches it while playing) and faster actions, fishing included (×1.25 to ×5). See [docs/MODS.md](docs/MODS.md). |
 | **Cheats** | Infinite stamina, money, lumber, stone and feed, and stop time, in the launcher and in F10 (see the questions below). |
 | **Achievements** | Recomp Achievements, when the game is started from [RecompLauncher](https://recomplauncher.com). [See below](#achievements). |
 | **Five languages** | English, Spanish, French, German and Italian from the same US disc (see below). |
@@ -59,8 +59,9 @@ second, English. Everything below except fast loading is a choice in the launche
 On the Wii every change of area takes a while: the screen fades to black, the next area loads,
 and then a sign with a picture of the place and its name fades in, stays and fades out before you
 can move again. In this port the fade and the loading run up to eight times faster, always. And
-the **No area sign when loading** mod (launcher > Mods, off by default) takes the sign away: the
-new area appears as soon as it has loaded.
+the **Faster area changes** mod (launcher > Mods, off by default) makes a change of area almost
+instant: no fades, faster loading behind the black, and no sign, so the new area appears as soon as
+it has loaded.
 
 | The sign the mod takes away |
 |---|
@@ -246,7 +247,7 @@ new; without internet nothing changes, and *Look for new versions* in Options tu
 | ![The launcher's Game tab](docs/images/launcher-game.png) | ![The launcher's Options tab](docs/images/launcher-options.png) | ![The launcher's Controls tab](docs/images/launcher-controls.png) |
 
 In **Mods** each mod is a switch, all off until you turn them on, so out of the box the game is
-the original; the speed mods have a bar from ×1.25 to ×3 (×4 for the actions).
+the original; the speed mods have a bar from ×1.25 to ×5.
 
 ![The launcher's Mods tab](docs/images/launcher-mods.png)
 
@@ -296,11 +297,12 @@ Copy the whole `UserData` folder to keep them.
 **The game closed with a message.** The message says why. Please open an issue with it and the
 newest folder in `UserData\Logs`.
 
-**Are there cheats?** Six, in the launcher's Cheats tab and in the game's F10 menu (Cheats, where
+**Are there cheats?** Eight, in the launcher's Cheats tab and in the game's F10 menu (Cheats, where
 they can be turned on and off while playing), all off until you turn them
 on: infinite stamina, infinite money (it stays at 999,999 G), infinite lumber, infinite material
-stone, infinite feed (fodder and bird feed) and stop time (sleeping still goes on to the
-next day). How they work: [docs/MODS.md](docs/MODS.md). Codes that change the game's
+stone, infinite feed (fodder and bird feed), stop time (sleeping still goes on to the
+next day), and faster affection for villagers and for animals (what raises the hearts raises them
+×2 to ×64). How they work: [docs/MODS.md](docs/MODS.md). Codes that change the game's
 instructions (Gecko, Action Replay) cannot work in a recompiled game.
 
 **Does it work with RecompLauncher?** Yes. Every desktop package carries a `recomplauncher.json`:

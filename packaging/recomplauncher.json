@@ -359,26 +359,52 @@
       }
     },
     {
-      "id": "no_place_sign",
-      "label": "No area sign when loading",
-      "help": "The new area shows as soon as it has loaded, without the sign with its name.",
+      "id": "fast_area_change",
+      "label": "Faster area changes",
+      "help": "No fades to black and no sign with the place's name when you change area, and the loading behind the black goes faster: a change of area is almost instant. The music still changes as in the original game. It includes what the No area sign mod did. Being tested.",
       "group": "Mods",
       "choices": [
         {
           "label": "Off",
           "set": {
+            "mods/fast_area_change": "false",
             "mods/no_place_sign": "false"
           }
         },
         {
           "label": "On",
           "set": {
-            "mods/no_place_sign": "true"
+            "mods/fast_area_change": "true",
+            "mods/no_place_sign": "false"
           }
         }
       ],
       "defaults": {
+        "mods/fast_area_change": "false",
         "mods/no_place_sign": "false"
+      }
+    },
+    {
+      "id": "skip_startup_logos",
+      "label": "No startup logos",
+      "help": "The game opens without the health and safety screen or the logos and goes straight to the title screen. Being tested.",
+      "group": "Mods",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/skip_startup_logos": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/skip_startup_logos": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/skip_startup_logos": "false"
       }
     },
     {
@@ -407,7 +433,7 @@
     {
       "id": "faster_actions",
       "label": "Faster actions",
-      "help": "Tools, picking things up and putting them down, and looking after the animals, at the speed you choose. Only your character.",
+      "help": "Tools, fishing (the wait for a bite is the same as always), picking things up and putting them down, looking after the animals, and going into and out of a talk, at the speed you choose.",
       "group": "Mods",
       "choices": [
         {
@@ -499,6 +525,34 @@
             "mods/faster_actions": "true",
             "mods/faster_actions_percent": "400"
           }
+        },
+        {
+          "label": "×4.25",
+          "set": {
+            "mods/faster_actions": "true",
+            "mods/faster_actions_percent": "425"
+          }
+        },
+        {
+          "label": "×4.5",
+          "set": {
+            "mods/faster_actions": "true",
+            "mods/faster_actions_percent": "450"
+          }
+        },
+        {
+          "label": "×4.75",
+          "set": {
+            "mods/faster_actions": "true",
+            "mods/faster_actions_percent": "475"
+          }
+        },
+        {
+          "label": "×5",
+          "set": {
+            "mods/faster_actions": "true",
+            "mods/faster_actions_percent": "500"
+          }
         }
       ],
       "defaults": {
@@ -509,7 +563,7 @@
     {
       "id": "faster_walking",
       "label": "Faster walking",
-      "help": "Your character walks and runs at the speed you choose. Only your character.",
+      "help": "Your character walks and runs at the speed you choose. While playing, R or LB switch between that speed and the normal one. Only your character.",
       "group": "Mods",
       "choices": [
         {
@@ -572,6 +626,62 @@
           "set": {
             "mods/faster_walking": "true",
             "mods/faster_walking_percent": "300"
+          }
+        },
+        {
+          "label": "×3.25",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "325"
+          }
+        },
+        {
+          "label": "×3.5",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "350"
+          }
+        },
+        {
+          "label": "×3.75",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "375"
+          }
+        },
+        {
+          "label": "×4",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "400"
+          }
+        },
+        {
+          "label": "×4.25",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "425"
+          }
+        },
+        {
+          "label": "×4.5",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "450"
+          }
+        },
+        {
+          "label": "×4.75",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "475"
+          }
+        },
+        {
+          "label": "×5",
+          "set": {
+            "mods/faster_walking": "true",
+            "mods/faster_walking_percent": "500"
           }
         }
       ],
@@ -740,7 +850,220 @@
       "defaults": {
         "mods/cheat_stop_time": "false"
       }
+    },
+    {
+      "id": "cheat_villager_affection",
+      "label": "Faster villager affection",
+      "help": "Each time a villager's affection goes up, it goes up as many times as you choose; what lowers it is unchanged. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_villager_affection": "false"
+          }
+        },
+        {
+          "label": "×2",
+          "set": {
+            "mods/cheat_villager_affection": "true",
+            "mods/cheat_villager_affection_times": "2"
+          }
+        },
+        {
+          "label": "×3",
+          "set": {
+            "mods/cheat_villager_affection": "true",
+            "mods/cheat_villager_affection_times": "3"
+          }
+        },
+        {
+          "label": "×4",
+          "set": {
+            "mods/cheat_villager_affection": "true",
+            "mods/cheat_villager_affection_times": "4"
+          }
+        },
+        {
+          "label": "×8",
+          "set": {
+            "mods/cheat_villager_affection": "true",
+            "mods/cheat_villager_affection_times": "8"
+          }
+        },
+        {
+          "label": "×16",
+          "set": {
+            "mods/cheat_villager_affection": "true",
+            "mods/cheat_villager_affection_times": "16"
+          }
+        },
+        {
+          "label": "×64",
+          "set": {
+            "mods/cheat_villager_affection": "true",
+            "mods/cheat_villager_affection_times": "64"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_villager_affection": "false",
+        "mods/cheat_villager_affection_times": "2"
+      }
+    },
+    {
+      "id": "cheat_animal_affection",
+      "label": "Faster animal affection",
+      "help": "Each time the affection of a farm or wild animal goes up, it goes up as many times as you choose; what lowers it is unchanged. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_animal_affection": "false"
+          }
+        },
+        {
+          "label": "×2",
+          "set": {
+            "mods/cheat_animal_affection": "true",
+            "mods/cheat_animal_affection_times": "2"
+          }
+        },
+        {
+          "label": "×3",
+          "set": {
+            "mods/cheat_animal_affection": "true",
+            "mods/cheat_animal_affection_times": "3"
+          }
+        },
+        {
+          "label": "×4",
+          "set": {
+            "mods/cheat_animal_affection": "true",
+            "mods/cheat_animal_affection_times": "4"
+          }
+        },
+        {
+          "label": "×8",
+          "set": {
+            "mods/cheat_animal_affection": "true",
+            "mods/cheat_animal_affection_times": "8"
+          }
+        },
+        {
+          "label": "×16",
+          "set": {
+            "mods/cheat_animal_affection": "true",
+            "mods/cheat_animal_affection_times": "16"
+          }
+        },
+        {
+          "label": "×64",
+          "set": {
+            "mods/cheat_animal_affection": "true",
+            "mods/cheat_animal_affection_times": "64"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_animal_affection": "false",
+        "mods/cheat_animal_affection_times": "2"
+      }
+    },
+    {
+      "id": "cheat_breed_any",
+      "label": "Breed without limits",
+      "help": "Farm animals can be bred even when the game would say no.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_breed_any": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_breed_any": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_breed_any": "false"
+      }
+    },
+    {
+      "id": "cheat_no_aging",
+      "label": "Animals do not age",
+      "help": "Farm animals keep their age.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_no_aging": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_no_aging": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_no_aging": "false"
+      }
+    },
+    {
+      "id": "cheat_grow_overnight",
+      "label": "Animals grow up overnight",
+      "help": "A young farm animal is grown up the next day.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_grow_overnight": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_grow_overnight": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_grow_overnight": "false"
+      }
+    },
+    {
+      "id": "cheat_short_pregnancy",
+      "label": "Shorter pregnancy",
+      "help": "A pregnant farm animal gives birth within 3 days.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_short_pregnancy": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_short_pregnancy": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_short_pregnancy": "false"
+      }
     }
+
   ],
   "saves": [
     "{install}/UserData/NAND/title/00010000/52424945/data"
