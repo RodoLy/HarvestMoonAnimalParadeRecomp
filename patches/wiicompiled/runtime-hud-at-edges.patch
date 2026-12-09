@@ -1,0 +1,431 @@
+diff --git a/runtime/include/hud_at_edges.h b/runtime/include/hud_at_edges.h
+new file mode 100644
+index 0000000..ca0cb96
+--- /dev/null
++++ b/runtime/include/hud_at_edges.h
+@@ -0,0 +1,24 @@
++#pragma once
++
++#include <cstdint>
++
++// Harvest Moon: Animal Parade mod "hud_at_edges" (runtime/src/hle/game_mods/hud_at_edges.cpp): with the
++// wide picture, the field's corners (the clock and the date, the money and the stamina) go to the
++// sides of the window instead of staying at the sides of the 4:3 picture in the middle.
++namespace HudAtEdges {
++
++// On or off, from the F10 menu.
++void SetEnabled(bool on);
++
++// While a piece of the field's corners is being placed (GXLoadPosMtxImm), moves it to its side: `mtx`
++// is the 3x4 matrix the game loads, `scaleX` and `offsetX` the x of the flat projection in use.
++void PlaceFlatPiece(float* mtx, float scaleX, float offsetX);
++
++// At the copy to the display: the frame is drawn, and no layout of the field is being drawn.
++void EndFrame();
++
++// How far, in the 640 units of the game's screen, a field button prompt drawn at `x` moves to the
++// right side (0 when it stays).
++int32_t PromptShift(int32_t x);
++
++} // namespace HudAtEdges
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+new file mode 100644
+index 0000000..2075e68
+--- /dev/null
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -0,0 +1,255 @@
++// Harvest Moon: Animal Parade mod "hud_at_edges": with the wide picture, the field's corners go to
++// the sides of the window. Off unless Config.toml says
++//   [mods]
++//   hud_at_edges = true
++//
++// The wide picture shows more of the 3D world at the sides and keeps every flat drawing (text boxes,
++// menus, the clock) at its place in the 4:3 picture in the middle, so the clock and the money stay
++// far from the corners of a wide window. This mod moves only those two corners (and the button
++// prompts at the top right) to the sides; the menus, the text boxes and everything else stay in the
++// middle.
++//
++// What the game does: the field's corners are NW4R layouts. menu_FLD_000 holds the clock, the date,
++// the weather and the windmill at the top left, the money and the stamina at the bottom right, and
++// the compass; menu_FLD_000a to d hold the face of each character next to the money. Their panes
++// are named FLD_000_... and FLD_000a_... Each frame the game draws its layouts in lists
++// (0x8006CB04, called from 0x8024C71C): for each one 0x80068954 sets up its DrawInfo (r3 the
++// DrawInfo, r4 the lyt::Layout) and then Layout::Draw draws its panes, each placed by
++// Pane::LoadMtx: GXLoadPosMtxImm, returning to 0x803721F0, with the pane's place around the middle
++// of the screen (x from -320 to 320).
++//
++// The mod wraps 0x80068954 to tell whether the layout about to be drawn is one of the field's (a
++// pane named FLD_000...), and while it is, every pane Pane::LoadMtx places is moved by the wide
++// picture's extra width to the side it is on: left of the middle to the left, right of it to the
++// right. A pane at the middle stays.
++//
++// The texts of those corners (the time, the date, the money) are not the layout's: 0x80174C5C writes
++// them each frame into the frame's list of texts (0x8022304C, x in r4 on the 640-wide screen), by way
++// of 0x8016F880. The mod wraps 0x8022304C, and a text whose callers include 0x80174C5C moves the same
++// way, to the side of the screen it is on; that function's text at the top middle (the call
++// returning to 0x80174D1C) stays. The button prompts of the field (no_button_prompts.cpp) are drawn
++// by other code with their x in r3, and move to the right.
++//
++// NW4R panes (lyt::Pane): +0x00 its vtable, +0x04 its place in its parent's list of children (a
++// ut::LinkList node: next, previous), +0x10 its own list of children (a count, then the list's end
++// node at +0x14), +0xBC its name (17 bytes). lyt::Layout: +0x00 its vtable, +0x10 its root pane.
++
++#include "hud_at_edges.h"
++
++#include "../gx/gx_frame_trace.h"
++#include "aurora_events.h"
++#include "game_mods.h"
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "hle_stubs.h"
++#include "memory.h"
++#include "runtime_config.h"
++
++#include <atomic>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++
++namespace HudAtEdges {
++namespace {
++
++constexpr const char* kMod = "hud_at_edges";
++constexpr uint32_t kSetUpLayoutDraw = 0x80068954u;
++// Where Pane::LoadMtx's call to GXLoadPosMtxImm returns to.
++constexpr uint32_t kFromPaneLoadMtx = 0x803721F0u;
++// The game's code that writes the texts of the field's corners (FieldTextShift).
++constexpr uint32_t kFieldTexts = 0x80174C5Cu;
++constexpr uint32_t kFieldTextsEnd = 0x80174D44u;
++constexpr uint32_t kFieldTextsMiddle = 0x80174D1Cu;
++constexpr uint32_t kQueueText = 0x8022304Cu;
++
++constexpr uint32_t kLayoutRootPane = 0x10;
++constexpr uint32_t kPaneNode = 0x04;
++constexpr uint32_t kPaneChildrenEnd = 0x14;
++constexpr uint32_t kPaneName = 0xBC;
++constexpr char kFieldPrefix[] = "FLD_000";
++
++std::atomic_bool& Switch() {
++    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kMod)};
++    return on;
++}
++
++bool Enabled() {
++    return Switch().load(std::memory_order_relaxed);
++}
++
++// Whether the layout being drawn is one of the field's corners. Set and read on the game's thread.
++bool g_fieldLayout = false;
++
++// How many times wider than 4:3 the picture is (1 when the wide picture is off).
++float WideFactor() {
++    return WidePictureAspectScale(4.0f / 3.0f);
++}
++
++bool Read32(uint32_t address, uint32_t& value) {
++    return MemoryInline::TryReadMappedScalar(address, value);
++}
++
++bool NameStartsWith(uint32_t pane, const char* prefix) {
++    for (uint32_t i = 0; prefix[i] != '\0'; ++i) {
++        uint8_t c = 0;
++        if (!MemoryInline::TryReadMappedScalar(pane + kPaneName + i, c) || c != static_cast<uint8_t>(prefix[i])) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// Whether a pane or one of the panes under it is named FLD_000... `budget` bounds the walk.
++bool HasFieldPane(uint32_t pane, int depth, int& budget) {
++    if (pane == 0 || --budget < 0) {
++        return false;
++    }
++    if (NameStartsWith(pane, kFieldPrefix)) {
++        return true;
++    }
++    if (depth >= 8) {
++        return false;
++    }
++    const uint32_t end = pane + kPaneChildrenEnd;
++    uint32_t node = 0;
++    if (!Read32(end, node)) {
++        return false;
++    }
++    while (node != end && node != 0 && budget > 0) {
++        if (HasFieldPane(node - kPaneNode, depth + 1, budget)) {
++            return true;
++        }
++        if (!Read32(node, node)) {
++            return false;
++        }
++    }
++    return false;
++}
++
++bool IsFieldLayout(uint32_t layout) {
++    uint32_t root = 0;
++    if (layout == 0 || !Read32(layout + kLayoutRootPane, root) || !NameStartsWith(root, "RootPane")) {
++        return false;
++    }
++    int budget = 400;
++    return HasFieldPane(root, 0, budget);
++}
++
++} // namespace
++
++void SetEnabled(bool on) {
++    Switch().store(on, std::memory_order_relaxed);
++}
++
++void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
++    if (!g_fieldLayout || !Enabled() || scaleX == 0.0f) {
++        return;
++    }
++    const CpuContext* cpu = TryGetCpuContext();
++    if (cpu == nullptr || cpu->lr != kFromPaneLoadMtx) {
++        return;
++    }
++    const float factor = WideFactor();
++    if (!(factor > 1.001f)) {
++        return;
++    }
++    // Where the pane lands on the 4:3 screen, from -1 (left) to 1 (right). The wide picture puts that
++    // at x / factor; moving it by (1 - 1 / factor) brings it as close to the window's side as it was
++    // to the 4:3 picture's.
++    const float x = mtx[3] * scaleX + offsetX;
++    if (std::fabs(x) < 0.02f) {
++        return;
++    }
++    const float shift = (factor - 1.0f) / std::fabs(scaleX);
++    mtx[3] += x < 0.0f ? -shift : shift;
++}
++
++void EndFrame() {
++    g_fieldLayout = false;
++}
++
++// The return addresses of the guest code that called the function `ctx` is in, nearest first.
++void CallerChain(const CpuContext* ctx, uint32_t (&chain)[4]) {
++    uint32_t sp = ctx->gpr[1];
++    for (uint32_t& saved : chain) {
++        saved = 0;
++    }
++    for (uint32_t& saved : chain) {
++        uint32_t previous = 0;
++        if (!Read32(sp, previous) || previous <= sp || previous - sp > 0x20000u || !Read32(previous + 4u, saved)) {
++            break;
++        }
++        sp = previous;
++    }
++}
++
++// How far a text of the field's corners moves: one queued by 0x80174C5C, which writes the clock,
++// the date and the money each frame (straight, or through 0x80170BF0 for numbers, both by way of
++// 0x8016F880). Its text at the top middle, from the call returning to 0x80174D1C, stays.
++int32_t FieldTextShift(const CpuContext* ctx, int32_t x) {
++    uint32_t chain[4];
++    CallerChain(ctx, chain);
++    const uint32_t from[] = {ctx->lr, chain[0], chain[1], chain[2]};
++    for (uint32_t address : from) {
++        if (address > kFieldTexts && address < kFieldTextsEnd) {
++            if (address == kFieldTextsMiddle) {
++                return 0;
++            }
++            const float factor = WideFactor();
++            if (!(factor > 1.001f) || x == 320) {
++                return 0;
++            }
++            const int32_t shift = static_cast<int32_t>(std::lround(320.0f * (factor - 1.0f)));
++            return x < 320 ? -shift : shift;
++        }
++    }
++    return 0;
++}
++
++int32_t PromptShift(int32_t x) {
++    if (!Enabled() || x < 320) {
++        return 0;
++    }
++    const float factor = WideFactor();
++    if (!(factor > 1.001f)) {
++        return 0;
++    }
++    return static_cast<int32_t>(std::lround(320.0f * (factor - 1.0f)));
++}
++
++} // namespace HudAtEdges
++
++// 0x80068954: set up the DrawInfo of the next layout to draw (r4 the lyt::Layout).
++extern "C" void AnimalParadeSetUpLayoutDraw(CpuContext* ctx) {
++    HudAtEdges::g_fieldLayout = HudAtEdges::Enabled() && HudAtEdges::IsFieldLayout(ctx->gpr[4]);
++    GuestFunctions::BaseTranslation(HudAtEdges::kSetUpLayoutDraw)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 80068954, AnimalParadeSetUpLayoutDraw);
++
++// 0x8022304C: queue a text in the frame's list of texts (r3 its list, r4 x, r5 y, r6 the text, r7
++// its size), drawn later by 0x80222D4C, at its place on the 640-wide screen. The texts of the field's
++// corners move with them; while F9 traces a frame, each text is noted with who asked for it.
++extern "C" void AnimalParadeQueueText(CpuContext* ctx) {
++    if (GxFrameTrace::Active()) {
++        char text[25] = {};
++        for (uint32_t i = 0; i + 1 < sizeof(text); ++i) {
++            uint8_t c = 0;
++            if (!MemoryInline::TryReadMappedScalar(ctx->gpr[6] + i, c) || c == 0) {
++                break;
++            }
++            text[i] = (c >= 0x20 && c < 0x7F) ? static_cast<char>(c) : '.';
++        }
++        uint32_t chain[4];
++        HudAtEdges::CallerChain(ctx, chain);
++        GxFrameTrace::Note("text %u at (%d, %d) \"%s\" lr=%08X up %08X %08X %08X %08X", ctx->gpr[3],
++                           static_cast<int32_t>(ctx->gpr[4]), static_cast<int32_t>(ctx->gpr[5]), text, ctx->lr,
++                           chain[0], chain[1], chain[2], chain[3]);
++    }
++    if (HudAtEdges::Enabled()) {
++        const int32_t x = static_cast<int32_t>(ctx->gpr[4]);
++        ctx->gpr[4] = static_cast<uint32_t>(x + HudAtEdges::FieldTextShift(ctx, x));
++    }
++    GuestFunctions::BaseTranslation(HudAtEdges::kQueueText)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8022304C, AnimalParadeQueueText);
+diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
+index b167a62..65a0dbd 100644
+--- a/runtime/src/hle/game_mods/mods_menu.cpp
++++ b/runtime/src/hle/game_mods/mods_menu.cpp
+@@ -7,6 +7,7 @@
+ #include "mods_menu.h"
+ 
+ #include "game_mods.h"
++#include "hud_at_edges.h"
+ #include "runtime_config.h"
+ 
+ #include <imgui.h>
+@@ -41,6 +42,10 @@ Mod g_qualityOfLife[] = {
+      nullptr},
+     {"no_button_prompts", "No button prompts on the field",
+      "A cleaner screen, without the 1 and A buttons in the corner.", NoButtonPrompts::SetEnabled, nullptr, nullptr},
++    {"hud_at_edges", "Clock and money at the sides",
++     "With the wide picture, the clock and the money go to the sides of the window. Menus and text stay in "
++     "the middle.",
++     HudAtEdges::SetEnabled, nullptr, nullptr},
+     {"faster_actions", "Faster actions", "Tools, fishing, animals, picking up and putting down, talks.", nullptr,
+      "faster_actions_percent", PlayerSpeed::SetActions},
+     {"faster_walking", "Faster walking",
+diff --git a/runtime/src/hle/game_mods/no_button_prompts.cpp b/runtime/src/hle/game_mods/no_button_prompts.cpp
+index e55306f..c7ddbca 100644
+--- a/runtime/src/hle/game_mods/no_button_prompts.cpp
++++ b/runtime/src/hle/game_mods/no_button_prompts.cpp
+@@ -27,6 +27,7 @@
+ #include "guest_abi/cpu_context.h"
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
++#include "hud_at_edges.h"
+ #include "mods_menu.h"
+ #include "runtime_config.h"
+ 
+@@ -71,6 +72,11 @@ extern "C" void AnimalParadeDrawButtonPrompt(CpuContext* ctx) {
+     if (NoButtonPrompts::Enabled() && NoButtonPrompts::IsFieldPrompt(ctx)) {
+         return;
+     }
++    if (NoButtonPrompts::IsFieldPrompt(ctx)) {
++        // hud_at_edges: with the wide picture, the prompts go to the right side of the window.
++        const int32_t x = static_cast<int32_t>(ctx->gpr[3]);
++        ctx->gpr[3] = static_cast<uint32_t>(x + HudAtEdges::PromptShift(x));
++    }
+     GuestFunctions::BaseTranslation(NoButtonPrompts::kDrawPrompt)(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 801504DC, AnimalParadeDrawButtonPrompt);
+diff --git a/runtime/src/hle/gx/gx_copy.cpp b/runtime/src/hle/gx/gx_copy.cpp
+index 17767c1..8420c1b 100644
+--- a/runtime/src/hle/gx/gx_copy.cpp
++++ b/runtime/src/hle/gx/gx_copy.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "gx_copies_to_ram.h"
+ #include "gx_frame_trace.h"
++#include "hud_at_edges.h"
+ #include "settings_overlay.h"
+ 
+ #include <dolphin/gx/GXAurora.h>
+@@ -305,6 +306,7 @@ PPC_NATIVE_OVERRIDE_VOID(8016fc24, GX__SetDispCopyGamma_8016fc24, (uint32_t g),
+ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
+     GxFrameTrace::Note("CopyDisp to 0x%08X clear=%u", da, c);
+     GxFrameTrace::EndFrame();
++    HudAtEdges::EndFrame();
+     EnsureAuroraFrameActive();
+     if (GxWorker::ShouldDefer()) {
+         // The copy is ordered with draws in Aurora's FIFO; frame end drains it.
+diff --git a/runtime/src/hle/gx/gx_transform.cpp b/runtime/src/hle/gx/gx_transform.cpp
+index b9d49b0..2eae4e0 100644
+--- a/runtime/src/hle/gx/gx_transform.cpp
++++ b/runtime/src/hle/gx/gx_transform.cpp
+@@ -4,8 +4,10 @@
+ #include "gx_frame_trace.h"
+ #include "hle_stubs.h"
+ #include "aurora_events.h"
++#include "hud_at_edges.h"
+ 
+ #include <cmath>
++#include <cstdio>
+ #include <unordered_map>
+ 
+ namespace {
+@@ -213,6 +215,11 @@ extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
+         // x and y scales and their skews.
+         GxFrameTrace::Note("SetProjection %s x=%.5f,%.5f y=%.5f,%.5f", pt == GX_PERSPECTIVE ? "perspective" : "ortho",
+                            m[0], pt == GX_PERSPECTIVE ? m[2] : m[3], m[5], pt == GX_PERSPECTIVE ? m[6] : m[7]);
++        if (pt == GX_PERSPECTIVE && m[10] != 0.0f && m[10] != 1.0f) {
++            // GX keeps -n/(f-n) and -fn/(f-n): the far plane is their ratio, the near one follows.
++            const float farPlane = m[11] / m[10];
++            GxFrameTrace::Note("  near %.2f far %.2f", -m[10] * farPlane / (1.0f - m[10]), farPlane);
++        }
+     }
+     if (pt == GX_PERSPECTIVE && m[0] <= kWorldProjectionMaxScale) {
+         VI_HLE_NoteWorldDrawn();
+@@ -248,9 +255,37 @@ PPC_NATIVE_OVERRIDE_VOID(801730cc, GX__GetProjectionv_801730cc, (uint32_t pa), (
+ // Matrix Loading
+ // ============================================================================
+ 
++// While F9 traces a frame: where a flat (orthographic) piece of the picture is placed and the game code
++// that asked for it, the return addresses up the guest stack. The pieces of the picture on top (a clock,
++// a money panel) can then be told apart by who draws them.
++static void NoteFlatPiece(const char* what, const float* m) {
++    if (!GxFrameTrace::Active() || g_projectionVector[0] == 0.0f) {
++        return;
++    }
++    char chain[160] = "";
++    if (const CpuContext* cpu = TryGetCpuContext()) {
++        int at = std::snprintf(chain, sizeof(chain), " lr=%08X up", cpu->lr);
++        uint32_t sp = cpu->gpr[1];
++        for (int i = 0; i < 6 && at > 0 && at < static_cast<int>(sizeof(chain)) - 10; ++i) {
++            uint32_t previous = 0, saved = 0;
++            if (!MemoryInline::TryReadMappedScalar(sp, previous) || previous <= sp || previous - sp > 0x20000u ||
++                !MemoryInline::TryReadMappedScalar(previous + 4u, saved)) {
++                break;
++            }
++            at += std::snprintf(chain + at, sizeof(chain) - at, " %08X", saved);
++            sp = previous;
++        }
++    }
++    GxFrameTrace::Note("%s at (%.1f, %.1f) scale (%.3f, %.3f)%s", what, m[3], m[7], m[0], m[5], chain);
++}
++
+ extern "C" void GX__LoadPosMtxImm_8017310c(uint32_t ma, uint32_t id) {
+     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(ma); float m[12];
+     SwapBeF32ArrayToHost(raw, m, 12);
++    if (g_projectionVector[0] != 0.0f) {
++        HudAtEdges::PlaceFlatPiece(m, g_projectionVector[1], g_projectionVector[2]);
++    }
++    NoteFlatPiece("flat piece", m);
+     GxWorker::Run([mtx = std::to_array(m), id]() mutable { GXLoadPosMtxImm((float(*)[4])mtx.data(), id); });
+ }
+ PPC_NATIVE_OVERRIDE_VOID(8017310c, GX__LoadPosMtxImm_8017310c, (uint32_t ma, uint32_t id), (ma, id));
+@@ -276,6 +311,7 @@ extern "C" void GX__LoadPosMtxIndx_8017315c(uint32_t mi, uint32_t id) {
+     const uint32_t* raw=(const uint32_t*)GuestToHostPtr(base+mi*stride, 48);
+     if(raw){
+         float m[12]; SwapBeF32ArrayToHost(raw,m,12);
++        NoteFlatPiece("flat piece (indexed)", m);
+         GxWorker::Run([mtx = std::to_array(m), id]() mutable { GXLoadPosMtxImm((float(*)[4])mtx.data(), id); });
+     }
+ }

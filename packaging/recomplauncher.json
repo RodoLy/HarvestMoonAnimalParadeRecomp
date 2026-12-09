@@ -431,6 +431,29 @@
       }
     },
     {
+      "id": "hud_at_edges",
+      "label": "Clock and money at the sides",
+      "help": "With the wide picture, the clock and the money (and the button prompts at the top right) go to the sides of the window. Menus and text boxes stay in the middle.",
+      "group": "Mods",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/hud_at_edges": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/hud_at_edges": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/hud_at_edges": "false"
+      }
+    },
+    {
       "id": "faster_actions",
       "label": "Faster actions",
       "help": "Tools, fishing (the wait for a bite is the same as always), picking things up and putting them down, looking after the animals, and going into and out of a talk, at the speed you choose.",
@@ -711,6 +734,29 @@
       ],
       "defaults": {
         "mods/free_camera": "false"
+      }
+    },
+    {
+      "id": "save_state_buttons",
+      "label": "Save states on the controller",
+      "help": "Windows only. Hold Back / Select / Create / - and press RB / R1 / R to save a state, LB / L1 / L to load it or the D-pad's right to change the slot (F5, F7 and F6 on the keyboard always work). States last until the game closes; loading one counts as a cheat. The buttons are changed in the game's launcher or F10 > Save states.",
+      "group": "Mods",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/save_state_buttons": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/save_state_buttons": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/save_state_buttons": "false"
       }
     },
     {

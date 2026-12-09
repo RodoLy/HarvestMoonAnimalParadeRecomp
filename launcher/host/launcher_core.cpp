@@ -337,6 +337,13 @@ const ModControl kModControls[] = {
     {"cameraDown", "free_camera_down", 14, "right_stick_down"},
     {"cameraReset", "free_camera_reset", 24, "right_stick"},
     {"walkToggle", "faster_walking_toggle", 21, "left_shoulder"},
+    // The save states' (runtime save_states.cpp): F5, F7 and F6, and on the controller Back held with
+    // RB, LB or the D-pad's right; the hold button has no key. The buttons only work with
+    // save_state_buttons on (Windows only for now).
+    {"saveStateSave", "save_state_save", 62, "right_shoulder"},
+    {"saveStateLoad", "save_state_load", 64, "left_shoulder"},
+    {"saveStateSlot", "save_state_slot", 63, "dpad_right"},
+    {"saveStateHold", "save_state_hold", -1, "back"},
 };
 
 const ModControl* FindModControl(const std::string& page) {
@@ -596,8 +603,10 @@ void ResetControls() {
 // the speed mods' percentage (from 100, the original game, to 500) and how many times the affection
 // cheats raise it (2, 3, 4, 8, 16 or 64). The page has their names, descriptions and limits.
 const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
+                              "hud_at_edges",
                               "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
+                              "save_state_buttons",
                               "cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
                               "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
                               "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",
@@ -688,6 +697,12 @@ std::string StateJson(const char* status, int controllers) {
     const std::string seen = config.Get("launcher", "notes_seen").value_or("");
     if (IsVersion(bare) && seen != bare) json << ",\"whatsNewFor\":" << JsonString(bare);
     json << ",\"uiLanguage\":" << JsonString(config.Get("launcher", "language").value_or("en"));
+    // Save states, and so their controls and mod, are only in the game on Windows for now.
+#if defined(_WIN32)
+    json << ",\"saveStates\":true";
+#else
+    json << ",\"saveStates\":false";
+#endif
     json << ",\"options\":{";
     bool first = true;
     for (const auto& option : kOptions) {

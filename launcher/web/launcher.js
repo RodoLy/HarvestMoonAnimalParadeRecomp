@@ -71,6 +71,9 @@ const T = {
     bindKeyOnly: 'En el control siempre es el stick izquierdo; aquí se cambia la tecla.',
     homeNote: 'Home es + y − a la vez.',
     walkToggleNote: 'Es del mod Caminar más rápido. Cambia entre su velocidad y la normal; el juego empieza con la del mod. Usa un botón que el juego no use.',
+    saveStateNote: 'Estados guardados (F10 > Save states): el teclado siempre; el control solo con el mod Estados guardados con el control. En el control se mantiene el botón de Mantener y se presiona este; mientras, el juego no recibe el control.',
+    saveStateHoldNote: 'Es el botón que se mantiene para que los otros guarden, carguen o cambien de espacio. No tiene tecla.',
+    saveStatePadOff: 'Apagado', saveStatePadOffHint: 'Enciende el mod Estados guardados con el control (en Mods) para usar el control.',
     cameraNote: 'Es del mod Cámara libre: solo sale mientras está activado. En el control puede ser un botón o una dirección de un stick; el stick derecho ya no le llega al juego, otro botón sí. Cuenta al abrir el juego.',
     capture: (name) => 'Presiona una tecla o un botón del control para ' + name + '. Supr la deja sin tecla; Esc cancela.',
     captureKeyOnly: (name) => 'Presiona una tecla para ' + name + '. Supr la deja sin tecla; Esc cancela.',
@@ -80,7 +83,7 @@ const T = {
     reserved: 'F10 abre el menú del juego; elige otra tecla.',
     // The Controls tab's parts.
     colGame: 'Botón del Wii', colKeys: 'Teclado', colPad: 'Control',
-    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Cruceta del Wii Remote', extras: 'Extras', camera: 'Cámara libre (mod)', walking: 'Caminar más rápido (mod)', real: 'Wii Remote de Nintendo (Bluetooth)' },
+    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Cruceta del Wii Remote', extras: 'Extras', camera: 'Cámara libre (mod)', walking: 'Caminar más rápido (mod)', saveStates: 'Estados guardados', real: 'Wii Remote de Nintendo (Bluetooth)' },
     realNote: 'Los controles de Xbox, PlayStation, Switch y otros, también los inalámbricos, no necesitan esto',
     padNone: 'Ninguno conectado', padSeen: 'Conectado',
     keyboardOn: 'Activado', keyboardOff: 'Desactivado', mouseValue: 'Puntero', realOn: 'Activado', realOff: 'Desactivado',
@@ -152,6 +155,9 @@ const T = {
     bindKeyOnly: 'On a controller it is always the left stick; here the key is changed.',
     homeNote: 'Home is + and − together.',
     walkToggleNote: 'It belongs to the Faster walking mod. It switches between its speed and the normal one; the game starts at the mod\'s. Use a button the game does not use.',
+    saveStateNote: 'Save states (F10 > Save states): the keyboard always; the controller only with the Save states on the controller mod. On the controller, hold the Hold button and press this one; meanwhile the game does not get the controller.',
+    saveStateHoldNote: 'The button held so the others save, load or change the slot. It has no key.',
+    saveStatePadOff: 'Off', saveStatePadOffHint: 'Turn on the Save states on the controller mod (in Mods) to use the controller.',
     cameraNote: 'It belongs to the Free camera mod: it only shows while the mod is on. On a controller it can be a button or a direction of a stick; the right stick no longer reaches the game, any other button still does. It counts when the game starts.',
     capture: (name) => 'Press a key or a controller button for ' + name + '. Delete leaves it without a key; Esc cancels.',
     captureKeyOnly: (name) => 'Press a key for ' + name + '. Delete leaves it without a key; Esc cancels.',
@@ -161,7 +167,7 @@ const T = {
     reserved: 'F10 opens the game\'s menu; choose another key.',
     // The Controls tab's parts.
     colGame: 'Wii button', colKeys: 'Keyboard', colPad: 'Controller',
-    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Wii Remote D-pad', extras: 'Extras', camera: 'Free camera (mod)', walking: 'Faster walking (mod)', real: 'Nintendo Wii Remote (Bluetooth)' },
+    sections: { general: 'General', remote: 'Wii Remote', nunchuk: 'Nunchuk', dpad: 'Wii Remote D-pad', extras: 'Extras', camera: 'Free camera (mod)', walking: 'Faster walking (mod)', saveStates: 'Save states', real: 'Nintendo Wii Remote (Bluetooth)' },
     realNote: 'Xbox, PlayStation, Switch and other controllers, wireless ones too, do not need this',
     padNone: 'None connected', padSeen: 'Connected',
     keyboardOn: 'On', keyboardOff: 'Off', mouseValue: 'Pointer', realOn: 'On', realOff: 'Off',
@@ -282,6 +288,12 @@ const ACTIONS = [
   { id: 'cameraDown', es: 'Inclinar hacia abajo', en: 'Tilt down', mod: 'free_camera', section: 'camera' },
   { id: 'cameraReset', es: 'Regresar atrás de ti', en: 'Back behind you', mod: 'free_camera', section: 'camera' },
   { id: 'walkToggle', es: 'Cambiar de velocidad', en: 'Switch the speed', mod: 'faster_walking', section: 'walking' },
+  // The save states' (only where the game has them: state.saveStates). Kept with the mods' own
+  // controls in [mods]; the hold button is controller only ("padOnly").
+  { id: 'saveStateSave', es: 'Guardar el estado', en: 'Save the state', saveState: true, section: 'saveStates' },
+  { id: 'saveStateLoad', es: 'Cargar el estado', en: 'Load the state', saveState: true, section: 'saveStates' },
+  { id: 'saveStateSlot', es: 'Cambiar de espacio', en: 'Next slot', saveState: true, section: 'saveStates' },
+  { id: 'saveStateHold', es: 'Mantener', en: 'Hold', saveState: true, padOnly: true, section: 'saveStates' },
 ];
 
 // Keys: the browser's name for each key (KeyboardEvent.code), the game's number for it (an SDL
@@ -317,7 +329,23 @@ const PAD_LABEL = { south: 'A', east: 'B', west: 'X', north: 'Y', left_shoulder:
   left_stick_left: 'L-stick ←', left_stick_right: 'L-stick →', left_stick_up: 'L-stick ↑', left_stick_down: 'L-stick ↓',
   right_stick_left: 'R-stick ←', right_stick_right: 'R-stick →', right_stick_up: 'R-stick ↑', right_stick_down: 'R-stick ↓',
   disabled: '—', unmapped: '—' };
-function padLabel(name) { return PAD_LABEL[name] || name || '—'; }
+// What the buttons are called on the first controller the page has seen: the ones above are an Xbox
+// controller's; a PlayStation or Nintendo controller has its own. The names kept are the button's
+// place, the same on all of them (the bottom button is A on Xbox, ✕ on PlayStation, B on Nintendo).
+const PAD_MAKER_LABEL = {
+  playstation: { south: '✕', east: '○', west: '□', north: '△', left_shoulder: 'L1', right_shoulder: 'R1', left_trigger: 'L2',
+    right_trigger: 'R2', back: 'Create', start: 'Options', guide: 'PS' },
+  nintendo: { south: 'B', east: 'A', west: 'Y', north: 'X', left_shoulder: 'L', right_shoulder: 'R', left_trigger: 'ZL',
+    right_trigger: 'ZR', back: '−', start: '+', guide: 'Home', left_stick: 'LS', right_stick: 'RS' },
+};
+function padMaker() {
+  const id = (state.pads[0] || '').toLowerCase();
+  if (/xbox|xinput|045e/.test(id)) return '';
+  if (/054c|playstation|dualsense|dualshock|wireless controller/.test(id)) return 'playstation';
+  if (/057e|nintendo|switch|pro controller|joy-con/.test(id)) return 'nintendo';
+  return '';
+}
+function padLabel(name) { const own = PAD_MAKER_LABEL[padMaker()]; return (own && own[name]) || PAD_LABEL[name] || name || '—'; }
 
 // The game's mods: each one is a line in Config.toml [mods] (host/launcher.cpp kMods), off until it is
 // turned on, and made inside the game itself (WiiCompiled's runtime/src/hle/game_mods). A mod's
@@ -348,6 +376,10 @@ const MODS = [
     summary: { es: 'Una pantalla más limpia, sin los botones 1 y A de la esquina.', en: 'A cleaner screen, without the 1 and A buttons in the corner.' },
     hint: { es: 'Mientras caminas, la esquina de arriba a la derecha dice qué hacen dos botones: el 1, Ayuda, siempre, y el A con la acción del momento (Revisar, Bajarse…). Con este mod no se dibujan, para una pantalla más limpia; los botones hacen lo mismo de siempre. Los menús conservan sus guías de botones, igual que la cámara de fotos y la colocación de muebles, que enseñan sus controles.',
       en: 'While you walk around, the top right corner says what two buttons do: 1, Help, always, and A with the action at hand (Check, Dismount…). With this mod they are not drawn, for a cleaner screen; the buttons do the same as always. The menus keep their button guides, and so do the photo camera and placing furniture, which teach their controls.' } },
+  { id: 'hud_at_edges', group: 'qol', es: 'Reloj y dinero a las orillas', en: 'Clock and money at the sides',
+    summary: { es: 'Con la imagen ancha, el reloj y el dinero van a las orillas de la ventana.', en: 'With the wide picture, the clock and the money go to the sides of the window.' },
+    hint: { es: 'Con la imagen ancha (Gráficos, Imagen: Ancha), el juego deja todo lo plano en el cuadro 4:3 del centro, así que el reloj con la fecha y el clima quedan lejos de la esquina de arriba a la izquierda, y el dinero con la estamina lejos de la de abajo a la derecha. Con este mod esas esquinas y los avisos de botones de arriba a la derecha se van a las orillas de la ventana. Los menús, los cuadros de texto y lo demás se quedan en el centro. Con la imagen 4:3 no cambia nada. Idea de CzArtz. En pruebas.',
+      en: 'With the wide picture (Graphics, Picture: Wide), the game keeps everything flat in the 4:3 picture in the middle, so the clock with the date and the weather sit far from the top left corner, and the money with the stamina far from the bottom right one. With this mod those corners and the button prompts at the top right go to the sides of the window. The menus, the text boxes and everything else stay in the middle. With the 4:3 picture nothing changes. An idea by CzArtz. Being tested.' } },
   { id: 'faster_actions', group: 'qol', es: 'Acciones más rápidas', en: 'Faster actions',
     summary: { es: 'Herramientas, pesca, animales, recoger y soltar cosas, pláticas.', en: 'Tools, fishing, animals, picking up and putting down, talks.' },
     hint: { es: 'Recoger y soltar cosas, sacarlas de la mochila, usar las herramientas (la azada, la regadera, la hoz…), pescar y cuidar a los animales (acariciarlos, cepillarlos, cargarlos, ordeñarlos) van a la velocidad que elijas. Al pescar, la espera hasta que pica un pez es la de siempre. Al hablar con alguien, la cámara entra y sale de la plática y el aldeano voltea hacia ti más rápido; el texto va igual. Fuera de eso el reloj, los aldeanos y los animales van igual. ×1 es la velocidad del juego original.',
@@ -364,6 +396,12 @@ const MODS = [
     summary: { es: 'Gira la cámara con el stick derecho, como en los juegos de hoy.', en: 'Turn the camera with the right stick, as in today\'s games.' },
     hint: { es: 'Al aire libre, el stick derecho gira la cámara alrededor de tu personaje y la inclina; R3 (apretar el stick derecho) la regresa atrás de ti. Caminas con el stick izquierdo como siempre, hacia donde mira la cámara. Con teclado: J y L giran, I y K inclinan, U la regresa; estas teclas y botones se cambian en Controles. Dentro de los edificios, las minas y las escenas se queda la cámara del juego. Con el ajuste en Sí, al hablar con alguien la cámara se pone como en el juego original y al terminar vuelve a donde la tenías. En pruebas.',
       en: 'Outdoors, the right stick turns the camera around your character and tilts it; R3 (pressing the right stick) puts it back behind you. You walk with the left stick as always, towards where the camera looks. On the keyboard: J and L turn, I and K tilt, U puts it back; these keys and buttons are changed in Controls. In buildings, the mines and scenes the game\'s camera stays. With the setting on Yes, talking with someone puts the camera as in the original game, and it goes back to where you had it when the talk ends. Being tested.' } },
+  // Not a change to the game: it turns on the save states' controller combinations (F10 > Save
+  // states; runtime save_states.cpp). Only where the game has save states (state.saveStates).
+  { id: 'save_state_buttons', group: 'qol', saveStates: true, es: 'Estados guardados con el control', en: 'Save states on the controller',
+    summary: { es: 'Guarda y carga estados con una combinación del control.', en: 'Save and load states with a combination on the controller.' },
+    hint: { es: 'Los estados guardados (F10 > Save states) guardan el juego entero tal como va, hasta que lo cierras. Con el teclado siempre se usan F5 (guardar), F7 (cargar) y F6 (cambiar de espacio). Con esto, también el control: mantén Back / Select / Create / − y presiona RB / R1 / R para guardar, LB / L1 / L para cargar o la cruceta a la derecha para cambiar de espacio. Mientras lo mantienes, el juego no recibe el control. Los botones y las teclas se cambian en Controles. Cargar un estado cuenta como truco para los logros (Casual).',
+      en: 'Save states (F10 > Save states) keep the whole game as it is, until you close it. On the keyboard F5 (save), F7 (load) and F6 (change the slot) always work. With this, the controller too: hold Back / Select / Create / − and press RB / R1 / R to save, LB / L1 / L to load or the D-pad\'s right to change the slot. While you hold it, the game does not get the controller. The buttons and keys are changed in Controls. Loading a state counts as a cheat for achievements (Casual).' } },
   { id: 'cheat_infinite_stamina', group: 'cheats', es: 'Estamina infinita', en: 'Infinite stamina',
     summary: { es: 'Trabajar nunca te cansa.', en: 'Work never tires you.' },
     hint: { es: 'La barra de estamina siempre está llena: puedes trabajar todo el día sin cansarte ni desmayarte.',
@@ -426,7 +464,8 @@ const TAB_COUNT = ANDROID ? 4 : 5;
 const isModList = (tab) => tab === TAB.mods || tab === TAB.cheats;
 // The mods each of those two tabs lists: the cheats group on Cheats, every other group on Mods
 // (those marked notOnAndroid only on a PC).
-const modsOfTab = (tab) => MODS.filter((m) => (m.group === 'cheats') === (tab === TAB.cheats) && !(ANDROID && m.notOnAndroid));
+const modsOfTab = (tab) => MODS.filter((m) => (m.group === 'cheats') === (tab === TAB.cheats) && !(ANDROID && m.notOnAndroid) &&
+  !(m.saveStates && !state.saveStates));
 const ROW_ANIMALS = [['elephant', 'giraffe', 'zebra', 'hippo'], ['cow', 'horse', 'sheep', 'chicken', 'duck', 'chick', 'lion', 'ostrich'], ['cow'], ['cow'], ['sheep', 'chicken', 'duck', 'zebra']];
 const PARADE_BOTTOM = [{ n: 'horse', w: 48, h: 48 }, { n: 'cow', w: 46, h: 46, ml: -4 }, { n: 'sheep', w: 42, h: 42, ml: -4 }, { n: 'chicken', w: 36, h: 36, ml: -4, hop: true },
   { n: 'chick', w: 18, h: 18, ml: -2, hop: true }, { n: 'duck', w: 36, h: 36, hop: true }, { n: 'chick', w: 18, h: 18, ml: -2, hop: true }];
@@ -635,18 +674,25 @@ function rows() {
     let section = '';
     for (const a of ACTIONS) {
       if (a.mod && !state.modsOn[a.mod]) continue;
+      if (a.saveState && !state.saveStates) continue;
       if (a.section !== section) { section = a.section; list.push({ section: w.sections[section], columns: true }); }
       const name = actionName(a), waiting = state.capture && state.capture.action === a;
-      const own = c.modControls || { keys: {}, pad: {} };
-      const key = a.mod ? own.keys[a.id] : a.id === 'fastForward' ? c.fastForwardKey : c.keys[a.id];
-      const pad = a.keyOnly ? null : a.mod ? own.pad[a.id] : a.id === 'fastForward' ? c.fastForwardButton : c.pad[a.id];
+      const own = c.modControls || { keys: {}, pad: {} }, kept = a.mod || a.saveState;
+      // The save states' controller buttons do nothing until their mod is on.
+      const padOff = a.saveState && !state.modsOn.save_state_buttons;
+      const key = kept ? own.keys[a.id] : a.id === 'fastForward' ? c.fastForwardKey : c.keys[a.id];
+      const pad = a.keyOnly || padOff ? null : kept ? own.pad[a.id] : a.id === 'fastForward' ? c.fastForwardButton : c.pad[a.id];
       let hint = a.id === 'fastForward' ? w.fastForwardHint + ' ' + w.bindHint(name) : w.bindHint(name);
       if (a.keyOnly) hint += ' ' + w.bindKeyOnly;
       if (a.home) hint += ' ' + w.homeNote;
       if (a.mod) hint += ' ' + (a.mod === 'free_camera' ? w.cameraNote : w.walkToggleNote);
+      if (a.saveState) hint = (a.padOnly ? w.saveStateHoldNote : w.bindHint(name) + ' ' + w.saveStateNote) + (padOff ? ' ' + w.saveStatePadOffHint : '');
+      const off = () => { state.toast = w.saveStatePadOffHint; render(); };
       list.push({ label: a[state.lang], hint, binding: true, waiting, action: a,
-        keyText: keyLabel(key), padText: a.keyOnly ? null : pad === 'disabled' || pad == null ? w.none : padLabel(pad),
-        activate: () => startCapture(a) });
+        keyText: a.padOnly ? null : keyLabel(key),
+        padText: a.keyOnly || padOff ? null : pad === 'disabled' || pad == null ? w.none : padLabel(pad),
+        padMuted: padOff ? w.saveStatePadOff : null,
+        activate: () => (a.padOnly && padOff ? off() : startCapture(a, padOff ? 'keys' : a.padOnly ? 'pad' : undefined)) });
     }
     list.push({ section: w.sections.real, note: w.realNote });
     for (const o of OPTS.filter((o) => o.controls)) list.push(optionRow(o, ''));
@@ -818,7 +864,7 @@ function controlsRow(r, i, chosen) {
       ? '<span style="font:800 18px \'Baloo 2\',sans-serif;color:#d2401a">' + w.pressNow + '</span>'
       : muted ? '<span style="font-size:18px;letter-spacing:.04em;color:#a08a4a">' + esc(text) + '</span>'
       : '<span style="min-width:140px;max-width:' + (CELL - 10) + 'px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;padding:1px 12px;border-radius:9px;background:#fff;border:2px solid #5e3712;box-shadow:0 2px 0 #5e3712;font:800 18px/1.4 \'Baloo 2\',sans-serif;color:#5e3712">' + esc(text) + '</span>') + '</span>';
-    right = '<div style="position:relative;flex:none;display:flex;gap:16px;margin-right:20px">' + cell(r.keyText, false, 'keys') + cell(r.padText == null ? w.leftStick : r.padText, r.padText == null, 'pad') + '</div>';
+    right = '<div style="position:relative;flex:none;display:flex;gap:16px;margin-right:20px">' + cell(r.keyText == null ? '—' : r.keyText, r.keyText == null, 'keys') + cell(r.padText == null ? r.padMuted || w.leftStick : r.padText, r.padText == null, 'pad') + '</div>';
   } else {
     const value = r.tone === 'key'
       ? '<span style="min-width:58px;box-sizing:border-box;text-align:center;padding:2px 12px;border-radius:8px;background:#5e3712;color:#fff3d0;font:700 19px/1.3 Dosis,sans-serif;letter-spacing:.05em">' + esc(r.value) + '</span>'
@@ -932,6 +978,8 @@ function renderMods(list, sel) {
     (list[sel] ? modDetails(list[sel], sel) : '');
 }
 
+// The "What's new" window now on the page (its version and language), or ''.
+let shownWhatsNew = '';
 function render() {
   uid = 0;
   const w = t(), tab = state.tab, list = rows();
@@ -987,7 +1035,10 @@ function render() {
     html += '<div class="abs" style="left:62px;top:122px;width:1124px;height:340px;box-sizing:border-box;border-radius:6px;border:3px dashed #c9a83a;display:grid;place-items:center;font-size:25px;letter-spacing:.06em;color:#8a6a2a">' + (tab === TAB.cheats ? w.noCheats : w.noMods) + '</div>';
   }
   $('content').innerHTML = html;
-  $('whatsNew').innerHTML = state.whatsNew ? whatsNewWindow() : '';
+  // Built only when it opens (or the language changes): built again on every render, it would rise
+  // in again each time, as if it opened twice.
+  const whatsNewKey = state.whatsNew ? state.whatsNew.version + '|' + state.lang : '';
+  if (whatsNewKey !== shownWhatsNew) { shownWhatsNew = whatsNewKey; $('whatsNew').innerHTML = whatsNewKey ? whatsNewWindow() : ''; }
   $('whatsNew').style.display = state.whatsNew ? 'block' : 'none';
   applyScroll(false);
   blinkEyes($('stage'));
@@ -997,7 +1048,7 @@ function render() {
   if (state.capture) {
     const c = state.capture, name = actionName(c.action);
     message = c.setup ? w.setupStep(name, c.setup.at + 1, c.setup.list.length)
-      : c.only === 'pad' ? w.capturePad(name) : c.only === 'keys' || c.action.keyOnly ? w.captureKeys(name) : w.capture(name);
+      : c.only === 'pad' || c.action.padOnly ? w.capturePad(name) : c.only === 'keys' || c.action.keyOnly ? w.captureKeys(name) : w.capture(name);
   }
   if (!message && !list.length) message = (tab === TAB.cheats ? w.noCheats : w.noMods);
   if (!message && list[sel]) message = list[sel].hint || '';
@@ -1273,7 +1324,7 @@ function endCapture() { state.capture = null; render(); }
 // The controller walk-through: every Wii Remote and Nunchuk button a controller can have (not the
 // Nunchuk stick, which is the left stick), one after the other, controller buttons only.
 function startPadSetup() {
-  const list = ACTIONS.filter((a) => !a.keyOnly && !a.mod && a.id !== 'fastForward');
+  const list = ACTIONS.filter((a) => !a.keyOnly && !a.mod && !a.saveState && a.id !== 'fastForward');
   startCapture(list[0], 'pad', { list, at: 0 });
 }
 function nextSetupStep(setup) {
@@ -1285,11 +1336,11 @@ function nextSetupStep(setup) {
 function captureKey(code) {
   const action = state.capture.action, w = t();
   if (code === 'Escape') return endCapture();
-  if (state.capture.only === 'pad') return;
+  if (state.capture.only === 'pad' || action.padOnly) return;
   if (code === 'F10') { state.toast = w.reserved; state.capture = null; return render(); }
   const number = code === 'Delete' ? -1 : KEY_NUMBER[code];
   if (number == null) return;
-  if (action.mod) modControls().keys[action.id] = number;
+  if (action.mod || action.saveState) modControls().keys[action.id] = number;
   else if (action.id === 'fastForward') state.controls.fastForwardKey = number;
   else { state.controls.keys[action.id] = number; state.controls.keyboard = true; }
   send({ cmd: 'setKey', action: action.id, scancode: number });
@@ -1303,7 +1354,7 @@ function modControls() {
 }
 
 function bindPad(action, name) {
-  if (action.mod) modControls().pad[action.id] = name;
+  if (action.mod || action.saveState) modControls().pad[action.id] = name;
   else if (action.id === 'fastForward') state.controls.fastForwardButton = name;
   else state.controls.pad[action.id] = name;
   send({ cmd: 'setPad', action: action.id, value: name });
@@ -1327,7 +1378,7 @@ window.addEventListener('resize', fit);
 function receive(message) {
   const w = t();
   if (message.type === 'state') {
-    for (const key of ['status', 'hasDisc', 'discId', 'error', 'controllers', 'version', 'controls', 'recompLauncher', 'whatsNewFor']) if (key in message) state[key] = message[key];
+    for (const key of ['status', 'hasDisc', 'discId', 'error', 'controllers', 'version', 'controls', 'recompLauncher', 'whatsNewFor', 'saveStates']) if (key in message) state[key] = message[key];
     if (message.mods) state.modsOn = message.mods;
     if (message.modSettings) state.modSettings = message.modSettings;
     if (message.packs) state.packs = message.packs;
@@ -1495,9 +1546,11 @@ if (ANDROID) {
     keys: { a: 44, b: 225, x: 30, y: 31, start: 40, z: 42, l: 20, r: 8, up: 82, down: 81, left: 80, right: 79, stickRight: 7, stickLeft: 4, stickUp: 26, stickDown: 22 },
     pad: { a: 'south', b: 'east', x: 'west', y: 'north', start: 'start', z: 'right_shoulder', l: 'left_trigger', r: 'right_trigger',
       up: 'dpad_up', down: 'dpad_down', left: 'dpad_left', right: 'dpad_right' },
-    modControls: { keys: { cameraLeft: 13, cameraRight: 15, cameraUp: 12, cameraDown: 14, cameraReset: 24, walkToggle: 21 },
+    modControls: { keys: { cameraLeft: 13, cameraRight: 15, cameraUp: 12, cameraDown: 14, cameraReset: 24, walkToggle: 21, saveStateSave: 62, saveStateLoad: 64, saveStateSlot: 63, saveStateHold: -1 },
       pad: { cameraLeft: 'right_stick_left', cameraRight: 'right_stick_right', cameraUp: 'right_stick_up', cameraDown: 'right_stick_down',
-        cameraReset: 'right_stick', walkToggle: 'left_shoulder' } } };
+        cameraReset: 'right_stick', walkToggle: 'left_shoulder',
+        saveStateSave: 'right_shoulder', saveStateLoad: 'left_shoulder', saveStateSlot: 'dpad_right', saveStateHold: 'back' } } };
+  state.saveStates = true;
   send = (m) => {
     if (m.cmd === 'prepare' || m.cmd === 'chooseDisc') {
       state.hasDisc = true;

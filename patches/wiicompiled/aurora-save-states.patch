@@ -1,0 +1,55 @@
+diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
+index 8e58167..46babd0 100644
+--- a/cmake/aurora_gx.cmake
++++ b/cmake/aurora_gx.cmake
+@@ -32,6 +32,7 @@ add_library(aurora_gx STATIC
+         ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/dl.cpp
+         ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/fifo.cpp
+         ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/gx.cpp
++        ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/save_state.cpp
+         ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/texture.cpp
+         ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/pipeline.cpp
+         ${CMAKE_CURRENT_LIST_DIR}/../lib/gx/readback.cpp
+diff --git a/lib/gx/save_state.cpp b/lib/gx/save_state.cpp
+new file mode 100644
+index 0000000..8cfe2f9
+--- /dev/null
++++ b/lib/gx/save_state.cpp
+@@ -0,0 +1,37 @@
++#include "gx.hpp"
++
++#include "command_processor.hpp"
++#include "texture.hpp"
++
++#include <utility>
++
++// Save states (the runtime's save_states.cpp): a copy of the decoded GX state, put back later in the
++// same process. The GPU resources bound now stay bound and are redone from the restored state, and
++// the texture and draw caches are dropped, since guest memory changed under them. All three run on
++// the GX worker, between draws.
++namespace aurora::gx::save_state {
++
++void* capture() noexcept { return new GXState(g_gxState); }
++
++void restore(const void* state) noexcept {
++  const auto& saved = *static_cast<const GXState*>(state);
++  auto textures = g_gxState.textures;
++  auto copyTextures = std::move(g_gxState.copyTextures);
++  auto displayCopyTexture = g_gxState.displayCopyTexture;
++  const bool displayCopyProduced = g_gxState.displayCopyProduced;
++  auto wideHeldDraws = std::move(g_gxState.wideHeldDraws);
++  g_gxState = saved;
++  g_gxState.textures = textures;
++  g_gxState.copyTextures = std::move(copyTextures);
++  g_gxState.displayCopyTexture = displayCopyTexture;
++  g_gxState.displayCopyProduced = displayCopyProduced;
++  g_gxState.wideHeldDraws = std::move(wideHeldDraws);
++  g_gxState.dirty = DirtyAll;
++  g_gxState.clearVtxSizeCache();
++  texture::invalidate_sources();
++  fifo::clear_draw_cache();
++}
++
++void release(void* state) noexcept { delete static_cast<GXState*>(state); }
++
++} // namespace aurora::gx::save_state

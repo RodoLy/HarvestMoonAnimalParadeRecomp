@@ -346,6 +346,57 @@ explícita en lugar de tramos:
   rcheevos lays out a Wii: MEM1 at `0x00000000`–`0x017FFFFF` and MEM2's first
   64 MB at `0x10000000`–`0x13FFFFFF`, big-endian. It only works when
   RecompLauncher started the game; `RL_ACH_TEST=1` tests it without.
+- `patches/wiicompiled/runtime-save-states.patch` y `aurora-save-states.patch`
+  añaden los estados guardados (*F10 > Save states*, F5 y F7): 3 copias del
+  juego entero, solo en memoria. Se hacen en el bucle ocioso del planificador
+  (`os_scheduler.cpp`), donde ningún hilo del juego corre, desde un contexto
+  propio (`save_states.cpp`): copian la memoria del juego en trozos de 64 KiB
+  (sin los que son puros ceros), cada hilo con su pila de host
+  (`host_context.cpp`, que lee la estructura de fibra de Windows y se niega si
+  no la reconoce), y lo que cada parte guarda fuera de la memoria
+  (`save_state_hooks.h`: base de tiempo, timers, interrupciones, VI, AI, AX y
+  el estado de GX del runtime y de aurora, `lib/gx/save_state.cpp`). Las pilas
+  tienen direcciones del host, por eso un estado no sobrevive al cerrar el
+  juego. Espera a que no haya una lista de dibujo grabándose ni un archivo
+  NAND abierto. Solo Windows por ahora (en los demás el menú no sale); cargar
+  marca los logros como Casual. Las teclas (F5, F7, F6) y, con
+  `save_state_buttons`, las combinaciones del control (mantener Back y presionar
+  RB, LB o la cruceta a la derecha) están en `[mods]` como
+  `save_state_<acción>_key` y `_button`, igual que los controles de los mods
+  (`launcher_core.cpp` kModControls); mientras se mantiene el botón, el juego no
+  recibe el control (`ApplyInputBlockState`).
+  / Adds save states (*F10 > Save states*, F5 and F7): 3 snapshots of the whole
+  game, in memory only. They are taken at the scheduler's idle loop, where no
+  guest thread runs, from a host context of their own: guest memory in 64 KiB
+  chunks (all-zero ones left out), every guest thread with its host stack
+  (Windows fiber layout, refused when unknown), and each part's state outside
+  guest memory (time base, timers, interrupts, VI, AI, AX, and the runtime's and
+  aurora's GX state). Host stacks hold host addresses, so a state does not
+  outlive the process. Windows only for now; loading one marks achievements
+  Casual. Keys (F5, F7, F6) and, with `save_state_buttons`, controller
+  combinations (Back held with RB, LB or the D-pad's right) are kept in `[mods]`
+  like the mods' own controls; while the hold button is down the game gets no
+  controller input.
+- `patches/wiicompiled/runtime-hud-at-edges.patch` añade el mod `hud_at_edges`
+  (`game_mods/hud_at_edges.cpp`): con la imagen ancha, las esquinas del campo
+  van a las orillas de la ventana. Envuelve `0x80068954` (prepara el dibujo de
+  cada layout NW4R) para saber si el layout es del campo (un panel
+  `FLD_000...`); mientras lo es, `GXLoadPosMtxImm` llamado desde
+  `Pane::LoadMtx` (regresa a `0x803721F0`) corre cada panel hacia su lado.
+  Envuelve también `0x8022304C` (la lista de textos del cuadro): los textos que
+  escribe `0x80174C5C` (hora, fecha y dinero) se corren igual, menos el de
+  arriba al centro. Los avisos de botones del campo se van a la derecha. El
+  rastreo F9 anota además cada pieza plana con quien la pidió, cada texto y el
+  plano cercano y lejano de cada cámara.
+  / Adds the `hud_at_edges` mod: with the wide picture, the field's corners go
+  to the sides of the window. It wraps `0x80068954` (sets up each NW4R layout's
+  draw) to tell the field's layouts (a pane named `FLD_000...`), and while one
+  is drawn, each pane `Pane::LoadMtx` places is moved toward its side. It also
+  wraps `0x8022304C` (the frame's list of texts): the texts `0x80174C5C` writes
+  (time, date, money) move the same way, all but the one at the top middle.
+  The field's button prompts move to the right. The F9 trace also notes each
+  flat piece with who asked for it, each text and each camera's near and far
+  planes.
 - El primer parche también apaga lo que es solo de *Mario Kart Wii* y correría con
   cualquier juego: su pantalla ancha dinámica (pantallas de EGG), la atenuación
   de música (su gestor de sonido) y la espera por `EGG::sSystem` antes del

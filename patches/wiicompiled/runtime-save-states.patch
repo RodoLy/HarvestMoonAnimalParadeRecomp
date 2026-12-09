@@ -1,0 +1,1699 @@
+diff --git a/runtime/include/fiber_manager.h b/runtime/include/fiber_manager.h
+index bf44203..e30a5d5 100644
+--- a/runtime/include/fiber_manager.h
++++ b/runtime/include/fiber_manager.h
+@@ -18,6 +18,7 @@
+ #include <windows.h>
+ #endif
+ 
++#include "host_context.h"
+ #include "ppc_runtime.h"
+ 
+ // Forward declarations
+@@ -49,6 +50,17 @@ struct GuestFiber {
+     bool terminated = false;            // Thread has exited
+ };
+ 
++// Save states (save_states.cpp): the fiber table and every parked host context, taken and put back
++// while all of them are parked.
++struct SaveStateImage {
++    std::unordered_map<uint32_t, GuestFiber> fibers;
++    std::unordered_map<uint32_t, uint64_t> threadGenerations;
++    uint64_t nextThreadGeneration = 1;
++    uint32_t currentGuestThread = 0;
++    uint32_t viRetracePending = 0;
++    std::vector<HostContext::ParkedImage> hosts;
++};
++
+ class GuestFiberManager {
+ public:
+     // Initialize the fiber system - must be called from main thread
+@@ -99,6 +111,11 @@ public:
+     // May be captured before the default thread is registered as a fiber.
+     static uint64_t GetThreadGeneration(uint32_t guestThreadAddr);
+ 
++    // Save states: call only from a host context of its own, with every guest fiber parked.
++    static bool CaptureForSaveState(SaveStateImage* image, const char** why);
++    // Checks first and changes nothing when it fails.
++    static bool RestoreForSaveState(const SaveStateImage& image, const char** why);
++
+ private:
+     // The fiber entry point wrapper
+ #if defined(_WIN32)
+diff --git a/runtime/include/guest_abi/flat_memory.h b/runtime/include/guest_abi/flat_memory.h
+index 504c695..f3cb913 100644
+--- a/runtime/include/guest_abi/flat_memory.h
++++ b/runtime/include/guest_abi/flat_memory.h
+@@ -56,4 +56,9 @@ extern bool g_requiresCheckedAccess;
+ inline bool RequiresCheckedAccess() noexcept { return g_requiresCheckedAccess; }
+ #endif
+ 
++// Save states: every section of guest storage (MEM1, MEM2 and the rest, each once whatever its
++// mirrors), with a key that stays the same for the process.
++using StorageVisitor = void (*)(void* user, uint64_t key, uint8_t* hostView, uint64_t size);
++void ForEachStorageSection(StorageVisitor visit, void* user);
++
+ } // namespace GuestFlat
+diff --git a/runtime/include/host_context.h b/runtime/include/host_context.h
+index a0ac7f5..98cceed 100644
+--- a/runtime/include/host_context.h
++++ b/runtime/include/host_context.h
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
+ #include <cstddef>
++#include <cstdint>
++#include <vector>
+ 
+ // HostContext is the deliberately small boundary between the guest scheduler
+ // and the host's cooperative-context facility. Windows uses native Fibers;
+@@ -21,4 +23,22 @@ void Destroy(Handle context);
+ bool IsCurrent(Handle context);
+ void Switch(Handle target);
+ 
++// The context running now, or null where the backend cannot say.
++Handle Current();
++
++// Save states: the bytes of a parked context (its saved registers and the live part of its stack),
++// put back into the same context later in the same process. The capture and the restore both need
++// the context parked, and the restore fails, changing nothing, if its stack is not the one captured.
++// Only Windows has them for now; elsewhere they fail with `why` set.
++struct ParkedImage {
++    Handle handle = nullptr;
++    std::vector<unsigned char> header;
++    std::uintptr_t stackLow = 0;
++    std::uintptr_t stackBase = 0;
++    std::vector<unsigned char> stack;
++};
++bool CaptureParked(Handle context, ParkedImage* out, const char** why);
++bool CanRestoreParked(const ParkedImage& image, const char** why);
++void RestoreParked(const ParkedImage& image);
++
+ } // namespace HostContext
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index 57c104b..b1ef0db 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -1252,6 +1252,17 @@ inline bool SetModEnabled(std::string_view name, bool value) {
+     return WriteSetting("mods", name, value ? "true" : "false");
+ }
+ 
++// A game mod's number or words in [mods] (a key's scancode, a button's name), written as such.
++inline bool SetModNumber(std::string_view name, long long value) {
++    Mutable().modNumbers[std::string(name)] = static_cast<double>(value);
++    return WriteSetting("mods", name, std::to_string(value));
++}
++
++inline bool SetModText(std::string_view name, std::string value) {
++    Mutable().modTexts[std::string(name)] = value;
++    return WriteSetting("mods", name, FormatString(value));
++}
++
+ inline int32_t FastForwardScancode(int32_t fallback) {
+     return Get().fastForwardScancode.value_or(fallback);
+ }
+diff --git a/runtime/include/save_state_hooks.h b/runtime/include/save_state_hooks.h
+new file mode 100644
+index 0000000..76a5847
+--- /dev/null
++++ b/runtime/include/save_state_hooks.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++// What each part of the runtime keeps outside guest memory, for save states (save_states.cpp).
++// A Capture returns a copy of that part's state and the matching Restore puts it back; both run on
++// the guest host thread while every guest thread is parked, the GX worker has drained and the
++// audio mix has finished. Each part lives next to the state it copies.
++
++#include <any>
++#include <cstdint>
++
++// The time base, and the shadow of the special purpose registers (ppc_helpers.cpp). Restoring the
++// time base moves it to the saved value from then on, so the guest's alarms keep their place.
++uint64_t SaveStateTimeBase();
++void SaveStateResumeTimeBase(uint64_t timeBase);
++std::any SaveStateCaptureCpuShadow();
++void SaveStateRestoreCpuShadow(const std::any& state);
++
++// The OS: sleeping threads' timers and the interrupt mirror (os_sleep.cpp, os_interrupt.cpp).
++std::any SaveStateCaptureSleepTimers();
++void SaveStateRestoreSleepTimers(const std::any& state);
++std::any SaveStateCaptureInterrupts();
++void SaveStateRestoreInterrupts(const std::any& state);
++
++// VI (vi.cpp).
++std::any SaveStateCaptureVi();
++void SaveStateRestoreVi(const std::any& state);
++
++// Audio: the AI DMA (audio.cpp) and the AX DSP (ax_mix.cpp).
++std::any SaveStateCaptureAi();
++void SaveStateRestoreAi(const std::any& state);
++std::any SaveStateCaptureAx();
++void SaveStateRestoreAx(const std::any& state);
++
++// GX: the runtime's own state (gx_state.cpp) and Aurora's (its save_state functions). Neither
++// may be saved while a display list is being recorded.
++bool SaveStateGxIdle();
++std::any SaveStateCaptureGx();
++void SaveStateRestoreGx(const std::any& state);
++
++// NAND: no file open and no callback waiting (nand_fs.cpp).
++bool SaveStateNandIdle();
+diff --git a/runtime/include/save_states.h b/runtime/include/save_states.h
+new file mode 100644
+index 0000000..bb86751
+--- /dev/null
++++ b/runtime/include/save_states.h
+@@ -0,0 +1,74 @@
++#pragma once
++
++#include <cstdint>
++#include <ctime>
++#include <string>
++
++struct CpuContext;
++
++// Save states: the whole running game, kept in memory and put back later in the same session.
++//
++// A save or a load is asked for from anywhere (the F10 menu, F5 and F7) and happens on the guest
++// host thread the next time the guest scheduler is idle (os_scheduler.cpp), where no guest code is
++// running and every guest thread is parked. From there it switches to a host context of its own, so
++// that every guest thread's host context is parked as well, and copies or puts back:
++//   - guest memory (MEM1, MEM2 and the rest);
++//   - every guest thread: its registers and the live part of its host stack (host_context.cpp),
++//     which is why a state cannot outlive the process: those stacks hold host addresses;
++//   - what each part of the runtime keeps outside guest memory (save_state_hooks.h): the time
++//     base, sleep timers, interrupts, VI, the AI DMA, the AX DSP and the GX state.
++// Loading marks the achievements Casual, like a cheat.
++namespace SaveStates {
++
++constexpr int kSlotCount = 3;
++
++// True where they can work at all (Windows for now).
++bool Supported();
++
++// Asks for a save to or a load from a slot (0 to kSlotCount - 1); the newest ask wins.
++void RequestSave(int slot);
++void RequestLoad(int slot);
++
++// The slot F5 and F7 use.
++int CurrentSlot();
++void SetCurrentSlot(int slot);
++
++// The slot after the current one (the last goes back to the first).
++void NextSlot();
++
++// The keys and the controller buttons, kept in Config.toml [mods] next to the mods' own controls
++// (the launcher's Controls tab writes the same lines): save_state_<action>_key, an SDL scancode
++// (-1 for none), and save_state_<action>_button, a controller button by where it is
++// (controller_button_names.h), so it is the same button on an Xbox, PlayStation or Nintendo
++// controller. On the controller they are a combination: the hold button kept down and another one
++// pressed, and only with save_state_buttons = true (off at first).
++enum class Action : int { Save = 0, Load = 1, Slot = 2, Hold = 3, Count = 4 };
++struct Controls {
++    bool padOn = false;
++    int32_t keys[static_cast<int>(Action::Count)] = {};
++    uint32_t buttons[static_cast<int>(Action::Count)] = {};
++};
++Controls GetControls();
++void SetPadOn(bool on);
++void SetKey(Action action, int32_t scancode);
++void SetButton(Action action, uint32_t nativeButton);
++const char* ActionName(Action action);
++
++// Once a frame on the main thread: reads the controller for the combinations.
++void PollController();
++// True while a combination is being made (from the hold button going down until every button of
++// it is let go): the game gets no controller input then, so neither button does what it does in the
++// game.
++bool ControllerComboHeld();
++
++// When the slot was saved, or 0 when it is empty.
++std::time_t SavedAt(int slot);
++
++// What happened to the last ask, for the F10 menu, and when (steady seconds, 0 for never).
++std::string LastMessage();
++double LastMessageTime();
++
++// Called by the guest scheduler's idle loop.
++void AtIdle(CpuContext* cpu);
++
++} // namespace SaveStates
+diff --git a/runtime/src/fiber_manager.cpp b/runtime/src/fiber_manager.cpp
+index 9018296..52fcc38 100644
+--- a/runtime/src/fiber_manager.cpp
++++ b/runtime/src/fiber_manager.cpp
+@@ -569,6 +569,62 @@ uint64_t GuestFiberManager::GetThreadGeneration(uint32_t guestThreadAddr) {
+     return it->second;
+ }
+ 
++
++bool GuestFiberManager::CaptureForSaveState(SaveStateImage* image, const char** why) {
++    std::lock_guard<std::mutex> lock(s_mutex);
++    image->fibers = s_fibers;
++    image->threadGenerations = s_threadGenerations;
++    image->nextThreadGeneration = s_nextThreadGeneration;
++    image->currentGuestThread = s_currentGuestThread;
++    image->viRetracePending = g_viRetracePendingCount.load(std::memory_order_acquire);
++    image->hosts.clear();
++    std::vector<void*> handles;
++    for (const auto& [address, fiber] : s_fibers) {
++        if (fiber.fiber && !fiber.terminated &&
++            std::find(handles.begin(), handles.end(), fiber.fiber) == handles.end()) {
++            handles.push_back(fiber.fiber);
++        }
++    }
++    if (s_schedulerFiber && std::find(handles.begin(), handles.end(), s_schedulerFiber) == handles.end()) {
++        handles.push_back(s_schedulerFiber);
++    }
++    for (void* handle : handles) {
++        HostContext::ParkedImage parked;
++        if (!HostContext::CaptureParked(handle, &parked, why)) {
++            image->hosts.clear();
++            return false;
++        }
++        image->hosts.push_back(std::move(parked));
++    }
++    return true;
++}
++
++bool GuestFiberManager::RestoreForSaveState(const SaveStateImage& image, const char** why) {
++    std::lock_guard<std::mutex> lock(s_mutex);
++    for (const auto& parked : image.hosts) {
++        if (!HostContext::CanRestoreParked(parked, why)) {
++            return false;
++        }
++        const bool live = parked.handle == s_schedulerFiber ||
++                          std::any_of(s_fibers.begin(), s_fibers.end(), [&](const auto& entry) {
++                              return entry.second.fiber == parked.handle && !entry.second.terminated;
++                          });
++        if (!live) {
++            *why = "a thread of the game has ended since";
++            return false;
++        }
++    }
++    for (const auto& parked : image.hosts) {
++        HostContext::RestoreParked(parked);
++    }
++    // Fibers made after the save stay parked for good: nothing in the restored game knows them.
++    s_fibers = image.fibers;
++    s_threadGenerations = image.threadGenerations;
++    s_nextThreadGeneration = std::max(s_nextThreadGeneration, image.nextThreadGeneration);
++    s_currentGuestThread = image.currentGuestThread;
++    g_viRetracePendingCount.store(image.viRetracePending, std::memory_order_release);
++    return true;
++}
+ bool GuestFiberManager::RegisterMainThreadAsFiber(uint32_t guestThreadAddr, CpuContext* cpu) {
+     if (!s_initialized) {
+         RT_LOG(RT_TAG_OS) << "RegisterMainThreadAsFiber called before initialization!" << std::endl;
+diff --git a/runtime/src/guest_flat_memory.cpp b/runtime/src/guest_flat_memory.cpp
+index 119b35d..98f058a 100644
+--- a/runtime/src/guest_flat_memory.cpp
++++ b/runtime/src/guest_flat_memory.cpp
+@@ -503,6 +503,15 @@ void ReportUnmappedCommit(uint32_t guestAddress, uint64_t blockBase, bool isWrit
+ 
+ } // namespace
+ 
++void ForEachStorageSection(StorageVisitor visit, void* user) {
++    std::lock_guard<std::mutex> lock(StateMutex());
++    for (auto& [key, section] : Sections()) {
++        if (section.hostView != nullptr && section.size != 0) {
++            visit(user, (static_cast<uint64_t>(key.backing) << 32) | key.ownedBase, section.hostView, section.size);
++        }
++    }
++}
++
+ bool IsActive() {
+     return g_initialized;
+ }
+diff --git a/runtime/src/hle/audio/audio.cpp b/runtime/src/hle/audio/audio.cpp
+index fc8d08b..ff2c973 100644
+--- a/runtime/src/hle/audio/audio.cpp
++++ b/runtime/src/hle/audio/audio.cpp
+@@ -6,6 +6,7 @@
+ #include "ax_dsp.h"
+ #include "music_attenuation.h"
+ #include "runtime_log.h"
++#include "save_state_hooks.h"
+ 
+ #include <algorithm>
+ #include <cstdint>
+@@ -553,3 +554,37 @@ void Audio_HLE_PollDeferred()
+     }
+     OS_HLE_EndDeferredGuestCallbacks();
+ }
++
++namespace {
++struct AiSaveState {
++    uint32_t startAddr = 0;
++    uint32_t registerStartAddr = 0;
++    uint32_t length = 0;
++    uint32_t callback = 0;
++    bool enabled = false;
++    uint32_t sampleRate = 0;
++    uint32_t bytesLeft = 0;
++    bool tickActive = false;
++};
++} // namespace
++
++std::any SaveStateCaptureAi() {
++    std::lock_guard<std::mutex> lock(g_ai.mutex);
++    return AiSaveState{g_ai.startAddr, g_ai.registerStartAddr, g_ai.length, g_ai.callback,
++                       g_ai.enabled,   g_ai.sampleRate,        g_ai.bytesLeft, g_ai.tickActive};
++}
++
++void SaveStateRestoreAi(const std::any& state) {
++    const auto& saved = std::any_cast<const AiSaveState&>(state);
++    std::lock_guard<std::mutex> lock(g_ai.mutex);
++    g_ai.startAddr = saved.startAddr;
++    g_ai.registerStartAddr = saved.registerStartAddr;
++    g_ai.length = saved.length;
++    g_ai.callback = saved.callback;
++    g_ai.enabled = saved.enabled;
++    g_ai.sampleRate = saved.sampleRate;
++    g_ai.bytesLeft = saved.bytesLeft;
++    g_ai.tickActive = saved.tickActive;
++    // What the backend was owed belongs to the time before the load.
++    g_ai.accumulatorSeconds = 0.0;
++}
+diff --git a/runtime/src/hle/audio/ax_mix.cpp b/runtime/src/hle/audio/ax_mix.cpp
+index d1d9e55..fad2683 100644
+--- a/runtime/src/hle/audio/ax_mix.cpp
++++ b/runtime/src/hle/audio/ax_mix.cpp
+@@ -11,6 +11,7 @@
+ #include "ppc_runtime.h"
+ #include "runtime_config.h"
+ #include "runtime_log.h"
++#include "save_state_hooks.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -1449,6 +1450,64 @@ private:
+     uint32_t m_auxInCount = 0;
+     std::array<AuxBlock, 24> m_auxOut{};
+     std::array<AuxBlock, 24> m_auxIn{};
++
++public:
++    // Save states: what the DSP keeps between command lists. The mix worker is idle (JoinMixWorker)
++    // whenever these run.
++    struct SaveState {
++        MailState mailState = MailState::WaitingForCmdListSize;
++        bool toDspBusy = false;
++        uint32_t cmdListSize = 0;
++        std::array<uint16_t, 512> cmdList{};
++        std::deque<uint32_t> cpuMails;
++        uint32_t lastCpuMail = 0;
++        uint32_t compressorPos = 0;
++        uint32_t deferredResumeCallbacks = 0;
++        uint32_t ucodeCrc = 0;
++        PBLayout pbLayout = PBLayout::Unknown;
++        AXCommandLayout commandLayout = AXCommandLayout::Auto;
++        std::array<std::array<int, kAxSamplesPerFrame>, kAxRegularBusCount> bus{};
++        std::array<std::array<int, kAxWiimoteSamplesPerFrame>, kAxWiimoteBusCount> wmBus{};
++        uint16_t lastMainVolume = 0x8000;
++        std::array<uint16_t, 3> lastAuxVolumes{};
++        bool deferredAux = false;
++        uint32_t auxOutCount = 0;
++        uint32_t auxInCount = 0;
++        std::array<AuxBlock, 24> auxOut{};
++        std::array<AuxBlock, 24> auxIn{};
++    };
++
++    SaveState CaptureForSaveState() const {
++        std::lock_guard<std::mutex> lock(m_mutex);
++        return SaveState{m_mailState, m_toDspBusy, m_cmdListSize, m_cmdList, m_cpuMails, m_lastCpuMail,
++                         m_compressorPos, m_deferredResumeCallbacks, m_ucodeCrc, m_pbLayout, m_commandLayout,
++                         m_bus, m_wmBus, m_lastMainVolume, m_lastAuxVolumes, m_deferredAux, m_auxOutCount,
++                         m_auxInCount, m_auxOut, m_auxIn};
++    }
++
++    void RestoreForSaveState(const SaveState& saved) {
++        std::lock_guard<std::mutex> lock(m_mutex);
++        m_mailState = saved.mailState;
++        m_toDspBusy = saved.toDspBusy;
++        m_cmdListSize = saved.cmdListSize;
++        m_cmdList = saved.cmdList;
++        m_cpuMails = saved.cpuMails;
++        m_lastCpuMail = saved.lastCpuMail;
++        m_compressorPos = saved.compressorPos;
++        m_deferredResumeCallbacks = saved.deferredResumeCallbacks;
++        m_ucodeCrc = saved.ucodeCrc;
++        m_pbLayout = saved.pbLayout;
++        m_commandLayout = saved.commandLayout;
++        m_bus = saved.bus;
++        m_wmBus = saved.wmBus;
++        m_lastMainVolume = saved.lastMainVolume;
++        m_lastAuxVolumes = saved.lastAuxVolumes;
++        m_deferredAux = saved.deferredAux;
++        m_auxOutCount = saved.auxOutCount;
++        m_auxInCount = saved.auxInCount;
++        m_auxOut = saved.auxOut;
++        m_auxIn = saved.auxIn;
++    }
+ };
+ 
+ AXWii& Instance() {
+@@ -1578,4 +1637,13 @@ void SetMixWorkerEnabled(bool enabled) {
+     Instance().SetMixWorkerEnabled(enabled);
+ }
+ 
++
+ } // namespace AxDspHle
++
++std::any SaveStateCaptureAx() {
++    return AxDspHle::Instance().CaptureForSaveState();
++}
++
++void SaveStateRestoreAx(const std::any& state) {
++    AxDspHle::Instance().RestoreForSaveState(std::any_cast<const AxDspHle::AXWii::SaveState&>(state));
++}
+diff --git a/runtime/src/hle/game_mods/player_speed.cpp b/runtime/src/hle/game_mods/player_speed.cpp
+index ac0a4a1..2e05bdb 100644
+--- a/runtime/src/hle/game_mods/player_speed.cpp
++++ b/runtime/src/hle/game_mods/player_speed.cpp
+@@ -82,6 +82,7 @@
+ #include "memory.h"
+ #include "mods_menu.h"
+ #include "runtime_config.h"
++#include "save_states.h"
+ #include "runtime_log.h"
+ 
+ #include <SDL3/SDL_gamepad.h>
+@@ -211,6 +212,12 @@ bool WalkingFast() {
+     static bool s_fast = true;
+     static bool s_held = true;  // held when the game starts: not a press until it is let go
+     const bool held = WalkingToggleHeld();
++    // Its button inside a save-state combination (LB is the load's at first) is not a press either,
++    // until it is let go.
++    if (SaveStates::ControllerComboHeld()) {
++        s_held = s_held || held;
++        return s_fast;
++    }
+     if (held && !s_held) {
+         s_fast = !s_fast;
+         RT_LOG(RT_TAG_VI) << "[faster-walking] " << (s_fast ? "at the mod's speed" : "at the original speed")
+diff --git a/runtime/src/hle/gx/gx_fifo.cpp b/runtime/src/hle/gx/gx_fifo.cpp
+index 6ad2f76..5b8063a 100644
+--- a/runtime/src/hle/gx/gx_fifo.cpp
++++ b/runtime/src/hle/gx/gx_fifo.cpp
+@@ -4,6 +4,10 @@
+ #include "gx_cp_decode.h"
+ #include "gx_vtx_shadow.h"
+ #include "isa/big_endian.h"
++#include "gx_worker.h"
++#include "save_state_hooks.h"
++
++#include <memory>
+ 
+ // Opcode constants and the stream helpers this file shares with gx_dl.cpp /
+ // gx_vertex.cpp; see gx_stream_common.h.
+@@ -974,3 +978,43 @@ static void FifoWriteBurstImpl(const uint8_t* data, uint32_t sizeBytes) {
+         HleFifoWriteBurstChunked(data + applied, sizeBytes - applied);
+     }
+ }
++
++namespace aurora::gx::save_state {
++void* capture() noexcept;
++void restore(const void* state) noexcept;
++void release(void* state) noexcept;
++}
++
++namespace {
++struct GxSaveState {
++    HleGxState hle;
++    std::shared_ptr<void> aurora;
++};
++} // namespace
++
++bool SaveStateGxIdle() {
++    return !g_dlRecordState.active && !g_hleGxState.inBegin;
++}
++
++std::any SaveStateCaptureGx() {
++    // Aurora's state belongs to the GX worker.
++    void* aurora = nullptr;
++    GxWorker::Run([&aurora] { aurora = aurora::gx::save_state::capture(); });
++    GxWorker::Sync();
++    return GxSaveState{g_hleGxState, std::shared_ptr<void>(aurora, aurora::gx::save_state::release)};
++}
++
++void SaveStateRestoreGx(const std::any& state) {
++    const auto& saved = std::any_cast<const GxSaveState&>(state);
++    const uint32_t generation = g_hleGxState.vtxStateGeneration;
++    g_hleGxState = saved.hle;
++    // A generation the mirrors have not seen yet, so they take the restored layout.
++    g_hleGxState.vtxStateGeneration = std::max(generation, saved.hle.vtxStateGeneration);
++    g_hleGxState.InvalidateVtxLayoutHash();
++    GxWorker::Run([aurora = saved.aurora] { aurora::gx::save_state::restore(aurora.get()); });
++    // Guest memory changed under every texture, TLUT and display list the caches know.
++    GxNotifyGuestRamDmaWrite(0x80000000u, 0x01800000u);
++    GxNotifyGuestRamDmaWrite(0x90000000u, 0x08000000u);
++    InvalidateTexObjLoads();
++    GxWorker::Sync();
++}
+diff --git a/runtime/src/hle/os/os_interrupt.cpp b/runtime/src/hle/os/os_interrupt.cpp
+index 9e056e2..04819d7 100644
+--- a/runtime/src/hle/os/os_interrupt.cpp
++++ b/runtime/src/hle/os/os_interrupt.cpp
+@@ -9,6 +9,7 @@
+ #include <mutex>
+ 
+ #include "abi_bridge.h"
++#include "save_state_hooks.h"
+ #include "memory.h"
+ #include "hle_stubs.h"
+ #include "ppc_runtime.h"
+@@ -509,3 +510,20 @@ extern "C" int32_t IPCCltInit_80193478(CpuContext* ctx)
+ }
+ 
+ PPC_NATIVE_OVERRIDE(80193478, IPCCltInit_80193478, int32_t, (CpuContext* ctx), (ctx));
++
++namespace {
++struct InterruptSaveState {
++    bool enabled = true;
++    uint32_t mask = 0;
++};
++} // namespace
++
++std::any SaveStateCaptureInterrupts() {
++    return InterruptSaveState{OsHleInternal::g_interrupts_enabled.load(), OsHleInternal::g_interrupt_mask.load()};
++}
++
++void SaveStateRestoreInterrupts(const std::any& state) {
++    const auto& saved = std::any_cast<const InterruptSaveState&>(state);
++    OsHleInternal::g_interrupts_enabled.store(saved.enabled);
++    OsHleInternal::g_interrupt_mask.store(saved.mask);
++}
+diff --git a/runtime/src/hle/os/os_scheduler.cpp b/runtime/src/hle/os/os_scheduler.cpp
+index d513c89..1a635f9 100644
+--- a/runtime/src/hle/os/os_scheduler.cpp
++++ b/runtime/src/hle/os/os_scheduler.cpp
+@@ -11,6 +11,7 @@
+ #include "runtime_log.h"
+ #include "os_internal.h"
+ #include "guest_function_imports.h"
++#include "save_states.h"
+ 
+ namespace {
+ void LinkMutexToThread(uint32_t threadPtr, uint32_t mutexPtr)
+@@ -246,6 +247,8 @@ extern "C" void SelectThread_801a9c08(CpuContext* ctx)
+                 if (::Memory::Read32(kSchedulerPendingFlagAddr) != 0) {
+                     break;
+                 }
++                // Nothing runs now and every guest thread is parked: where save states are taken.
++                SaveStates::AtIdle(cpu);
+                 VI_HLE_WaitForNextRetracePoll();
+             }
+ 
+diff --git a/runtime/src/hle/os/os_sleep.cpp b/runtime/src/hle/os/os_sleep.cpp
+index 1a6cee1..3b1bfb8 100644
+--- a/runtime/src/hle/os/os_sleep.cpp
++++ b/runtime/src/hle/os/os_sleep.cpp
+@@ -11,6 +11,7 @@
+ #include <vector>
+ 
+ #include "abi_bridge.h"
++#include "save_state_hooks.h"
+ #include "memory.h"
+ #include "hle_stubs.h"
+ #include "ppc_runtime.h"
+@@ -491,3 +492,41 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
+     OS__RestoreInterrupts_801a65d4(irqState);
+ }
+ PPC_NATIVE_OVERRIDE_VOID(801AA9B8, OSSleepThread_HLE_801aa9b8, (CpuContext* ctx), (ctx));
++
++namespace {
++// Deadlines are kept as what was left of them, since the host clock moves on between save and load.
++struct SleepSaveState {
++    std::vector<std::pair<uint32_t, std::chrono::steady_clock::duration>> timers;
++    std::unordered_set<uint32_t> outstandingParks;
++};
++} // namespace
++
++std::any SaveStateCaptureSleepTimers() {
++    SleepSaveState state;
++    const auto now = std::chrono::steady_clock::now();
++    {
++        std::lock_guard<std::mutex> lock(OsHleInternal::gSleepTimerMutex);
++        for (const auto& entry : OsHleInternal::gSleepTimers) {
++            state.timers.emplace_back(entry.threadPtr, entry.deadline - now);
++        }
++    }
++    {
++        std::lock_guard<std::mutex> lock(OsHleInternal::gOutstandingParkMutex);
++        state.outstandingParks = OsHleInternal::gOutstandingParks;
++    }
++    return state;
++}
++
++void SaveStateRestoreSleepTimers(const std::any& state) {
++    const auto& saved = std::any_cast<const SleepSaveState&>(state);
++    const auto now = std::chrono::steady_clock::now();
++    {
++        std::lock_guard<std::mutex> lock(OsHleInternal::gSleepTimerMutex);
++        OsHleInternal::gSleepTimers.clear();
++        for (const auto& [threadPtr, left] : saved.timers) {
++            OsHleInternal::gSleepTimers.push_back({threadPtr, now + left});
++        }
++    }
++    std::lock_guard<std::mutex> lock(OsHleInternal::gOutstandingParkMutex);
++    OsHleInternal::gOutstandingParks = saved.outstandingParks;
++}
+diff --git a/runtime/src/hle/storage/nand_callbacks.cpp b/runtime/src/hle/storage/nand_callbacks.cpp
+index f0b40c9..a388d04 100644
+--- a/runtime/src/hle/storage/nand_callbacks.cpp
++++ b/runtime/src/hle/storage/nand_callbacks.cpp
+@@ -1,5 +1,6 @@
+ #include "nand_internal.h"
+ #include "guest_callback_state.h"
++#include "save_state_hooks.h"
+ 
+ // Guest callback dispatch: host NAND work completes synchronously, so an "async" call just
+ // queues its guest completion callback here and an HLE pump dispatches it later.
+@@ -88,3 +89,13 @@ bool NandProcessPendingCallbacks(CpuContext* cpu, int maxToProcess) {
+     }
+     return processed != 0;
+ }
++
++bool SaveStateNandIdle() {
++    {
++        std::lock_guard<std::mutex> lock(g_pendingNandCallbackMutex);
++        if (!g_pendingNandCallbacks.empty()) {
++            return false;
++        }
++    }
++    return g_fileHandles.empty();
++}
+diff --git a/runtime/src/hle/vi.cpp b/runtime/src/hle/vi.cpp
+index 793c98a..fa61003 100644
+--- a/runtime/src/hle/vi.cpp
++++ b/runtime/src/hle/vi.cpp
+@@ -13,6 +13,7 @@
+ #include "thread_load.h"
+ #include "runtime_config.h"
+ #include "recomp_achievements.h"
++#include "save_state_hooks.h"
+ 
+ #include <SDL3/SDL_gamepad.h>
+ #include <SDL3/SDL_keyboard.h>
+@@ -1357,3 +1358,15 @@ extern "C" void VIWaitForRetrace_HLE_801b99ec(CpuContext* ctx)
+     ViSetR3(cpu, 0);
+ }
+ PPC_NATIVE_OVERRIDE_VOID(801B99EC, VIWaitForRetrace_HLE_801b99ec, (CpuContext* ctx), (ctx));
++
++std::any SaveStateCaptureVi() {
++    std::lock_guard<std::mutex> lock(g_viMutex);
++    return g_vi;
++}
++
++void SaveStateRestoreVi(const std::any& state) {
++    std::lock_guard<std::mutex> lock(g_viMutex);
++    g_vi = std::any_cast<const ViState&>(state);
++    // The next retrace comes a full interval after the load, not after the save.
++    g_vi.lastRetrace = Clock::now();
++}
+diff --git a/runtime/src/host_context.cpp b/runtime/src/host_context.cpp
+index 502f72c..3faa670 100644
+--- a/runtime/src/host_context.cpp
++++ b/runtime/src/host_context.cpp
+@@ -1,5 +1,7 @@
+ #include "host_context.h"
+ 
++#include <cstring>
++
+ #if defined(_WIN32)
+ #ifndef NOMINMAX
+ #define NOMINMAX
+@@ -267,4 +269,106 @@ void Switch(Handle target)
+ 
+ #endif
+ 
++
++#if defined(_WIN32)
++
++namespace {
++// The start of a fiber's own data, the same on x64 and ARM64: its copy of the TEB's stack fields,
++// and after them, 16-byte aligned, the CONTEXT that SwitchToFiber saves its registers into. Not
++// documented, so every capture checks it: the saved stack pointer has to lie inside the stack.
++struct FiberHead {
++    void* fiberData;
++    void* exceptionList;
++    void* stackBase;
++    void* stackLimit;
++    void* deallocationStack;
++};
++constexpr std::size_t kFiberContextOffset = (sizeof(FiberHead) + 15) & ~std::size_t{15};
++constexpr std::uintptr_t kMaxStackBytes = std::uintptr_t{64} << 20;
++
++std::uintptr_t SavedStackPointer(const void* fiber)
++{
++    const auto* context = reinterpret_cast<const CONTEXT*>(
++        static_cast<const unsigned char*>(fiber) + kFiberContextOffset);
++#if defined(_M_ARM64) || defined(__aarch64__)
++    return static_cast<std::uintptr_t>(context->Sp);
++#else
++    return static_cast<std::uintptr_t>(context->Rsp);
++#endif
++}
++} // namespace
++
++Handle Current()
++{
++    return GetCurrentFiber();
++}
++
++bool CaptureParked(Handle context, ParkedImage* out, const char** why)
++{
++    if (!context || IsCurrent(context)) {
++        *why = "a thread was running";
++        return false;
++    }
++    const auto* head = static_cast<const FiberHead*>(context);
++    const auto base = reinterpret_cast<std::uintptr_t>(head->stackBase);
++    const auto limit = reinterpret_cast<std::uintptr_t>(head->stackLimit);
++    const std::uintptr_t sp = SavedStackPointer(context);
++    if (base <= limit || base - limit > kMaxStackBytes || sp < limit || sp >= base) {
++        *why = "this version of Windows keeps its threads in a way this does not know";
++        return false;
++    }
++    const std::uintptr_t low = sp & ~std::uintptr_t{15};
++    const auto* bytes = static_cast<const unsigned char*>(context);
++    out->handle = context;
++    out->header.assign(bytes, bytes + kFiberContextOffset + sizeof(CONTEXT));
++    out->stackLow = low;
++    out->stackBase = base;
++    out->stack.assign(reinterpret_cast<const unsigned char*>(low), reinterpret_cast<const unsigned char*>(base));
++    return true;
++}
++
++bool CanRestoreParked(const ParkedImage& image, const char** why)
++{
++    if (!image.handle || IsCurrent(image.handle)) {
++        *why = "a thread was running";
++        return false;
++    }
++    const auto* head = static_cast<const FiberHead*>(image.handle);
++    if (reinterpret_cast<std::uintptr_t>(head->stackBase) != image.stackBase ||
++        reinterpret_cast<std::uintptr_t>(head->stackLimit) > image.stackLow) {
++        *why = "a thread of the game has ended since";
++        return false;
++    }
++    return true;
++}
++
++void RestoreParked(const ParkedImage& image)
++{
++    std::memcpy(reinterpret_cast<void*>(image.stackLow), image.stack.data(), image.stack.size());
++    std::memcpy(image.handle, image.header.data(), image.header.size());
++}
++
++#else
++
++Handle Current()
++{
++    return nullptr;
++}
++
++bool CaptureParked(Handle, ParkedImage*, const char** why)
++{
++    *why = "save states only work on Windows for now";
++    return false;
++}
++
++bool CanRestoreParked(const ParkedImage&, const char** why)
++{
++    *why = "save states only work on Windows for now";
++    return false;
++}
++
++void RestoreParked(const ParkedImage&) {}
++
++#endif
++
+ } // namespace HostContext
+diff --git a/runtime/src/ppc_helpers.cpp b/runtime/src/ppc_helpers.cpp
+index b69f990..f961901 100644
+--- a/runtime/src/ppc_helpers.cpp
++++ b/runtime/src/ppc_helpers.cpp
+@@ -5,8 +5,10 @@
+ #include "memory.h"
+ #include "runtime_log.h"
+ #include "timebase_contract.h"
++#include "save_state_hooks.h"
+ 
+ #include <array>
++#include <atomic>
+ #include <bitset>
+ #include <chrono>
+ #include <cmath>
+@@ -81,12 +83,15 @@ uint64_t InitialTimeBase()
+ }
+ 
+ const uint64_t g_timeBaseOrigin = InitialTimeBase();
++// Moved by a save state's load, so the time base goes on from where the state was saved.
++std::atomic<uint64_t> g_timeBaseShift{0};
+ 
+ uint64_t GetTimeBase() {
+     const auto elapsed = std::chrono::steady_clock::now() - g_timeBaseStart;
+     const auto nanoseconds =
+         std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+-    return g_timeBaseOrigin + TimeBaseContract::NanosecondsToTicks(static_cast<uint64_t>(nanoseconds));
++    return g_timeBaseOrigin + TimeBaseContract::NanosecondsToTicks(static_cast<uint64_t>(nanoseconds)) +
++           g_timeBaseShift.load(std::memory_order_relaxed);
+ }
+ 
+ constexpr uint32_t kFpscrFx = 1u << 31;
+@@ -160,6 +165,30 @@ inline void UpdateFpscrSummary(CpuContext* cpu)
+ 
+ } // namespace
+ 
++uint64_t SaveStateTimeBase() {
++    return GetTimeBase();
++}
++
++void SaveStateResumeTimeBase(uint64_t timeBase) {
++    g_timeBaseShift.fetch_add(timeBase - GetTimeBase(), std::memory_order_relaxed);
++}
++
++namespace {
++struct CpuShadow {
++    std::array<uint32_t, 2048> spr{};
++};
++} // namespace
++
++std::any SaveStateCaptureCpuShadow() {
++    return CpuShadow{g_sprShadow};
++}
++
++void SaveStateRestoreCpuShadow(const std::any& state) {
++    g_sprShadow = std::any_cast<const CpuShadow&>(state).spr;
++    g_hasReservation = false;
++    g_reservationAddr = 0;
++}
++
+ extern "C" uint32_t PPC_UpdateCarryAdd(uint32_t lhs, uint32_t rhs, uint32_t carryIn)
+ {
+     const uint64_t sum = static_cast<uint64_t>(lhs) + static_cast<uint64_t>(rhs) + static_cast<uint64_t>(carryIn & 1u);
+diff --git a/runtime/src/save_states.cpp b/runtime/src/save_states.cpp
+new file mode 100644
+index 0000000..5973a8c
+--- /dev/null
++++ b/runtime/src/save_states.cpp
+@@ -0,0 +1,470 @@
++#include "save_states.h"
++
++#include "abi_bridge.h"
++#include "controller_button_names.h"
++#include "fiber_manager.h"
++#include "guest_abi/flat_memory.h"
++#include "guest_abi/memory_access.h"
++#include "guest_callback_state.h"
++#include "gx_worker.h"
++#include "hle/audio/ax_dsp.h"
++#include "host_context.h"
++#include "memory.h"
++#include "recomp_achievements.h"
++#include "runtime_config.h"
++#include "runtime_log.h"
++#include "save_state_hooks.h"
++
++#include <SDL3/SDL_gamepad.h>
++#include <SDL3/SDL_scancode.h>
++#include <SDL3/SDL_stdinc.h>
++
++#include <algorithm>
++#include <any>
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cstring>
++#include <iostream>
++#include <mutex>
++#include <utility>
++#include <vector>
++
++namespace SaveStates {
++namespace {
++
++// Guest memory is kept in 64 KiB chunks, leaving out the ones that are all zeros (most of MEM2).
++constexpr std::size_t kChunkBytes = 64 * 1024;
++
++struct SectionImage {
++    uint64_t key = 0;
++    uint64_t size = 0;
++    std::vector<uint32_t> chunks;
++    std::vector<uint8_t> bytes;
++};
++
++// What the guest host thread's thread-locals were in the host context that asked.
++struct AmbientState {
++    CpuContext* cpu = nullptr;
++    bool nandDraining = false;
++    uint32_t fpControl = 0;
++};
++
++struct Slot {
++    std::vector<SectionImage> memory;
++    Fiber::SaveStateImage threads;
++    CpuContext persistentCpu{};
++    uint64_t timeBase = 0;
++    std::any cpuShadow;
++    std::any sleepTimers;
++    std::any interrupts;
++    std::any vi;
++    std::any ai;
++    std::any ax;
++    std::any gx;
++    // The host context that asked for the save, which the load goes back to.
++    HostContext::Handle resume = nullptr;
++    AmbientState ambient;
++};
++
++enum class Op : int { None = 0, Save = 1, Load = 2 };
++
++// The newest ask: the op in the low byte, the slot above it.
++std::atomic<int> g_request{0};
++std::atomic<int> g_currentSlot{0};
++std::array<std::atomic<std::time_t>, kSlotCount> g_savedAt{};
++// Only touched on the guest host thread.
++std::array<Slot, kSlotCount> g_slots;
++int g_busyTries = 0;
++
++std::mutex g_messageMutex;
++std::string g_message;
++double g_messageTime = 0.0;
++
++// The job handed to the save-state host context, and where it goes back to.
++HostContext::Handle g_ownContext = nullptr;
++Op g_jobOp = Op::None;
++int g_jobSlot = 0;
++HostContext::Handle g_requester = nullptr;
++AmbientState g_requesterAmbient;
++HostContext::Handle g_resumeTarget = nullptr;
++AmbientState g_resumeAmbient;
++
++double SteadySeconds() {
++    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++void SetMessage(std::string message) {
++    std::cerr << "[save-state] " << message << std::endl;
++    std::lock_guard<std::mutex> lock(g_messageMutex);
++    g_message = std::move(message);
++    g_messageTime = SteadySeconds();
++}
++
++bool IsZero(const uint8_t* bytes, std::size_t size) {
++    for (std::size_t i = 0; i + sizeof(uint64_t) <= size; i += sizeof(uint64_t)) {
++        uint64_t word;
++        std::memcpy(&word, bytes + i, sizeof(word));
++        if (word != 0) {
++            return false;
++        }
++    }
++    return true;
++}
++
++void CaptureSection(void* user, uint64_t key, uint8_t* hostView, uint64_t size) {
++    auto& images = *static_cast<std::vector<SectionImage>*>(user);
++    SectionImage image;
++    image.key = key;
++    image.size = size;
++    for (uint64_t offset = 0; offset < size; offset += kChunkBytes) {
++        const std::size_t length = static_cast<std::size_t>(std::min<uint64_t>(kChunkBytes, size - offset));
++        if (!IsZero(hostView + offset, length)) {
++            image.chunks.push_back(static_cast<uint32_t>(offset / kChunkBytes));
++            image.bytes.insert(image.bytes.end(), hostView + offset, hostView + offset + length);
++        }
++    }
++    images.push_back(std::move(image));
++}
++
++struct RestoreMemory {
++    const std::vector<SectionImage>* images = nullptr;
++    bool complete = true;
++};
++
++void RestoreSection(void* user, uint64_t key, uint8_t* hostView, uint64_t size) {
++    auto& restore = *static_cast<RestoreMemory*>(user);
++    for (const SectionImage& image : *restore.images) {
++        if (image.key != key || image.size != size) {
++            continue;
++        }
++        std::size_t next = 0;
++        const uint8_t* source = image.bytes.data();
++        for (uint64_t offset = 0; offset < size; offset += kChunkBytes) {
++            const std::size_t length = static_cast<std::size_t>(std::min<uint64_t>(kChunkBytes, size - offset));
++            const auto chunk = static_cast<uint32_t>(offset / kChunkBytes);
++            if (next < image.chunks.size() && image.chunks[next] == chunk) {
++                std::memcpy(hostView + offset, source, length);
++                source += length;
++                ++next;
++            } else {
++                std::memset(hostView + offset, 0, length);
++            }
++        }
++        return;
++    }
++    restore.complete = false;
++}
++
++void Save(int slot) {
++    Slot state;
++    const char* why = "";
++    if (!Fiber::GuestFiberManager::CaptureForSaveState(&state.threads, &why)) {
++        SetMessage(std::string("Could not save: ") + why + ".");
++        return;
++    }
++    state.persistentCpu = GetPersistentCpuContext();
++    state.timeBase = SaveStateTimeBase();
++    GuestFlat::ForEachStorageSection(CaptureSection, &state.memory);
++    state.cpuShadow = SaveStateCaptureCpuShadow();
++    state.sleepTimers = SaveStateCaptureSleepTimers();
++    state.interrupts = SaveStateCaptureInterrupts();
++    state.vi = SaveStateCaptureVi();
++    state.ai = SaveStateCaptureAi();
++    state.ax = SaveStateCaptureAx();
++    state.gx = SaveStateCaptureGx();
++    state.resume = g_requester;
++    state.ambient = g_requesterAmbient;
++
++    std::size_t bytes = 0;
++    for (const SectionImage& image : state.memory) {
++        bytes += image.bytes.size();
++    }
++    for (const auto& host : state.threads.hosts) {
++        bytes += host.stack.size();
++    }
++    g_slots[slot] = std::move(state);
++    g_savedAt[slot].store(std::time(nullptr));
++    SetMessage("Saved state " + std::to_string(slot + 1) + " (" + std::to_string(bytes >> 20) + " MB).");
++}
++
++void Load(int slot) {
++    const Slot& state = g_slots[slot];
++    Memory::ClearDeferredReads();
++    const char* why = "";
++    // Checks every thread first, and changes nothing when one cannot be put back.
++    if (!Fiber::GuestFiberManager::RestoreForSaveState(state.threads, &why)) {
++        SetMessage(std::string("Could not load state ") + std::to_string(slot + 1) + ": " + why + ".");
++        return;
++    }
++    RestoreMemory memory{&state.memory};
++    GuestFlat::ForEachStorageSection(RestoreSection, &memory);
++    GetPersistentCpuContext() = state.persistentCpu;
++    SaveStateResumeTimeBase(state.timeBase);
++    SaveStateRestoreCpuShadow(state.cpuShadow);
++    SaveStateRestoreSleepTimers(state.sleepTimers);
++    SaveStateRestoreInterrupts(state.interrupts);
++    SaveStateRestoreVi(state.vi);
++    SaveStateRestoreAi(state.ai);
++    SaveStateRestoreAx(state.ax);
++    SaveStateRestoreGx(state.gx);
++    AxDspHle::InitAram();
++    RecompAchievements::NoteCheat("save state");
++    g_resumeTarget = state.resume;
++    g_resumeAmbient = state.ambient;
++    if (!memory.complete) {
++        std::cerr << "[save-state] a section of guest memory was not in the state" << std::endl;
++    }
++    SetMessage("Loaded state " + std::to_string(slot + 1) + ".");
++}
++
++// The save-state host context: runs one job each time it is switched to, then goes back.
++void OwnContextEntry(void*) {
++    for (;;) {
++        if (g_jobOp == Op::Save) {
++            Save(g_jobSlot);
++        } else if (g_jobOp == Op::Load) {
++            Load(g_jobSlot);
++        }
++        g_jobOp = Op::None;
++        HostContext::Switch(g_resumeTarget);
++    }
++}
++
++void Request(Op op, int slot) {
++    if (slot < 0 || slot >= kSlotCount) {
++        return;
++    }
++    g_request.store(static_cast<int>(op) | (slot << 8), std::memory_order_release);
++}
++
++} // namespace
++
++bool Supported() {
++#if defined(_WIN32)
++    return true;
++#else
++    return false;
++#endif
++}
++
++void RequestSave(int slot) {
++    Request(Op::Save, slot);
++}
++
++void RequestLoad(int slot) {
++    Request(Op::Load, slot);
++}
++
++int CurrentSlot() {
++    return g_currentSlot.load(std::memory_order_relaxed);
++}
++
++void SetCurrentSlot(int slot) {
++    if (slot >= 0 && slot < kSlotCount) {
++        g_currentSlot.store(slot, std::memory_order_relaxed);
++    }
++}
++
++std::time_t SavedAt(int slot) {
++    return slot >= 0 && slot < kSlotCount ? g_savedAt[slot].load() : 0;
++}
++
++std::string LastMessage() {
++    std::lock_guard<std::mutex> lock(g_messageMutex);
++    return g_message;
++}
++
++double LastMessageTime() {
++    std::lock_guard<std::mutex> lock(g_messageMutex);
++    return g_messageTime;
++}
++
++void AtIdle(CpuContext* cpu) {
++    (void)cpu;
++    const int request = g_request.load(std::memory_order_acquire);
++    if (request == 0) {
++        return;
++    }
++    const auto op = static_cast<Op>(request & 0xFF);
++    const int slot = request >> 8;
++    if (!Supported() || !Fiber::GuestFiberManager::IsInitialized() || HostContext::Current() == nullptr) {
++        g_request.store(0);
++        SetMessage("Save states only work on Windows for now.");
++        return;
++    }
++    if (op == Op::Load && SavedAt(slot) == 0) {
++        g_request.store(0);
++        SetMessage("State " + std::to_string(slot + 1) + " is empty.");
++        return;
++    }
++
++    // Everything outside the guest threads has to be still too. The GX drain may run guest
++    // callbacks, so it happens here, on a guest thread's context, before switching away.
++    GxWorker::Sync();
++    AxDspHle::JoinMixWorker();
++    if (!SaveStateGxIdle() || !SaveStateNandIdle()) {
++        // The game is in the middle of something (a display list, a file): try again shortly.
++        if (++g_busyTries < 600) {
++            return;
++        }
++        g_busyTries = 0;
++        g_request.store(0);
++        SetMessage("Could not save or load: the game stayed busy. Try again in a moment.");
++        return;
++    }
++    g_busyTries = 0;
++    if (g_request.exchange(0, std::memory_order_acq_rel) != request) {
++        return; // A newer ask came in; it is handled at the next idle.
++    }
++    if (op == Op::Save) {
++        MemoryInline::ResolveDeferredReads(0x80000000u, 0x01800000u);
++        MemoryInline::ResolveDeferredReads(0x90000000u, 0x08000000u);
++    }
++
++    if (!g_ownContext) {
++        g_ownContext = HostContext::Create(512 * 1024, OwnContextEntry, nullptr);
++        if (!g_ownContext) {
++            SetMessage("Could not save or load: no room for its host context.");
++            return;
++        }
++    }
++    g_jobOp = op;
++    g_jobSlot = slot;
++    g_requester = HostContext::Current();
++    g_requesterAmbient = {TryGetCpuContext(), GuestCallbacks::nandDraining, MkwGetHostFpControl()};
++    g_resumeTarget = g_requester;
++    g_resumeAmbient = g_requesterAmbient;
++    HostContext::Switch(g_ownContext);
++
++    // Back on a guest thread's host context: this one, or after a load the one that saved.
++    g_currentCpuContext = g_resumeAmbient.cpu;
++    GuestCallbacks::nandDraining = g_resumeAmbient.nandDraining;
++    if (g_resumeAmbient.cpu) {
++        MkwApplyHostNiMode(g_resumeAmbient.cpu->fpscr);
++    } else {
++        MkwRestoreHostMxcsr(g_resumeAmbient.fpControl);
++    }
++}
++
++void NextSlot() {
++    SetCurrentSlot((CurrentSlot() + 1) % kSlotCount);
++    SetMessage("State " + std::to_string(CurrentSlot() + 1) + " selected.");
++}
++
++namespace {
++
++constexpr int kActions = static_cast<int>(Action::Count);
++// The lines in [mods], and what they are at first: F5, F7 and F6; on the controller, Back (Select,
++// Create, −) held with RB (R1, R) to save, LB (L1, L) to load, and the D-pad's right for the next
++// slot. The launcher has the same (launcher_core.cpp kModControls).
++constexpr const char* kLines[kActions] = {"save_state_save", "save_state_load", "save_state_slot", "save_state_hold"};
++constexpr int32_t kDefaultKeys[kActions] = {SDL_SCANCODE_F5, SDL_SCANCODE_F7, SDL_SCANCODE_F6, -1};
++constexpr const char* kDefaultButtons[kActions] = {"right_shoulder", "left_shoulder", "dpad_right", "back"};
++constexpr const char* kPadOnLine = "save_state_buttons";
++
++std::mutex g_controlsMutex;
++Controls g_controls;
++bool g_controlsRead = false;
++std::atomic<bool> g_comboHeld{false};
++
++Controls& ControlsLocked() {
++    if (!g_controlsRead) {
++        g_controlsRead = true;
++        g_controls.padOn = RuntimeConfigFile::ModEnabled(kPadOnLine);
++        for (int i = 0; i < kActions; ++i) {
++            const std::string line = kLines[i];
++            g_controls.keys[i] =
++                static_cast<int32_t>(RuntimeConfigFile::ModNumber(line + "_key", kDefaultKeys[i]));
++            const auto* item = ControllerNames::FindNativeButton(
++                RuntimeConfigFile::ModText(line + "_button", kDefaultButtons[i]));
++            g_controls.buttons[i] = item != nullptr ? item->nativeButton : PAD_NATIVE_BUTTON_DISABLED;
++        }
++    }
++    return g_controls;
++}
++
++bool ButtonHeld(SDL_Gamepad* pad, uint32_t button) {
++    if (button == PAD_NATIVE_BUTTON_DISABLED || button == PAD_NATIVE_BUTTON_INVALID) {
++        return false;
++    }
++    if (PADIsAxisButton(button)) {
++        const int value = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(PADAxisButtonAxis(button)));
++        return PADAxisButtonNegative(button) ? value <= -16384 : value >= 16384;
++    }
++    return SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(button));
++}
++
++} // namespace
++
++Controls GetControls() {
++    std::lock_guard<std::mutex> lock(g_controlsMutex);
++    return ControlsLocked();
++}
++
++void SetPadOn(bool on) {
++    std::lock_guard<std::mutex> lock(g_controlsMutex);
++    ControlsLocked().padOn = on;
++    RuntimeConfigFile::SetModEnabled(kPadOnLine, on);
++}
++
++void SetKey(Action action, int32_t scancode) {
++    const int i = static_cast<int>(action);
++    std::lock_guard<std::mutex> lock(g_controlsMutex);
++    ControlsLocked().keys[i] = scancode;
++    RuntimeConfigFile::SetModNumber(std::string(kLines[i]) + "_key", scancode);
++}
++
++void SetButton(Action action, uint32_t nativeButton) {
++    const int i = static_cast<int>(action);
++    std::lock_guard<std::mutex> lock(g_controlsMutex);
++    ControlsLocked().buttons[i] = nativeButton;
++    RuntimeConfigFile::SetModText(std::string(kLines[i]) + "_button",
++                                  ControllerNames::NativeButtonForValue(nativeButton).configName);
++}
++
++const char* ActionName(Action action) {
++    switch (action) {
++    case Action::Save: return "Save";
++    case Action::Load: return "Load";
++    case Action::Slot: return "Next state";
++    case Action::Hold: return "Hold";
++    default: return "";
++    }
++}
++
++void PollController() {
++    static bool s_was[kActions] = {};
++    const Controls controls = GetControls();
++    bool held[kActions] = {};
++    if (Supported() && controls.padOn) {
++        int count = 0;
++        SDL_JoystickID* ids = SDL_GetGamepads(&count);
++        for (int p = 0; ids != nullptr && p < count; ++p) {
++            if (SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[p])) {
++                for (int i = 0; i < kActions; ++i) {
++                    held[i] = held[i] || ButtonHeld(pad, controls.buttons[i]);
++                }
++            }
++        }
++        SDL_free(ids);
++    }
++    const int hold = static_cast<int>(Action::Hold);
++    if (held[hold]) {
++        if (held[0] && !s_was[0]) RequestSave(CurrentSlot());
++        if (held[1] && !s_was[1]) RequestLoad(CurrentSlot());
++        if (held[2] && !s_was[2]) NextSlot();
++    }
++    // The combination lasts until its last button is let go, so letting go of the hold button first
++    // does not hand the other one to the game.
++    const bool other = held[0] || held[1] || held[2];
++    g_comboHeld.store(held[hold] || (g_comboHeld.load(std::memory_order_relaxed) && other),
++                      std::memory_order_relaxed);
++    std::copy(std::begin(held), std::end(held), std::begin(s_was));
++}
++
++bool ControllerComboHeld() {
++    return g_comboHeld.load(std::memory_order_relaxed);
++}
++
++} // namespace SaveStates
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index c49e837..158eb07 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -16,6 +16,7 @@
+ #include "perf_stats.h"
+ #include "runtime_config.h"
+ #include "game_mods.h"
++#include "save_states.h"
+ #include "hle_stubs.h"
+ #include "runtime_log.h"
+ #include "wiimote_host.h"
+@@ -37,6 +38,7 @@
+ #include <cctype>
+ #include <charconv>
+ #include <chrono>
++#include <ctime>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -476,11 +478,22 @@ const char* KeyBindingName(int scancode) {
+     }
+ }
+ 
+-enum class RebindKind { KeyboardButton, KeyboardAxis, Controller, MuteHotkey, FastForwardKey, FastForwardButton };
++enum class RebindKind {
++    KeyboardButton,
++    KeyboardAxis,
++    Controller,
++    MuteHotkey,
++    FastForwardKey,
++    FastForwardButton,
++    // A save state's key or controller button; the target is its SaveStates::Action.
++    SaveStateKey,
++    SaveStateButton,
++};
+ 
+ // Kinds that wait for a controller button instead of a key.
+ bool IsControllerRebind(RebindKind kind) {
+-    return kind == RebindKind::Controller || kind == RebindKind::FastForwardButton;
++    return kind == RebindKind::Controller || kind == RebindKind::FastForwardButton ||
++           kind == RebindKind::SaveStateButton;
+ }
+ 
+ // The key and controller button held to fast-forward (see VI_HLE_SetFastForwardBinding).
+@@ -533,6 +546,16 @@ void BeginRebind(RebindKind kind, uint16_t target, const char* label, bool secon
+ 
+ void CompleteRebind(uint32_t value) {
+     const auto& capture = g_rebind;
++    if (capture.kind == RebindKind::SaveStateKey) {
++        SaveStates::SetKey(static_cast<SaveStates::Action>(capture.target), static_cast<int32_t>(value));
++        g_rebind.active = false;
++        return;
++    }
++    if (capture.kind == RebindKind::SaveStateButton) {
++        SaveStates::SetButton(static_cast<SaveStates::Action>(capture.target), value);
++        g_rebind.active = false;
++        return;
++    }
+     if (capture.kind == RebindKind::FastForwardKey || capture.kind == RebindKind::FastForwardButton) {
+         if (capture.kind == RebindKind::FastForwardKey) {
+             g_fastForwardScancode = static_cast<int32_t>(value);
+@@ -594,7 +617,8 @@ void DrawRebindPrompt() {
+         ImGui::Text("Rebind: %s", g_rebind.label.c_str());
+         ImGui::TextUnformatted(IsControllerRebind(g_rebind.kind)
+             ? "Press a controller button, pull a trigger, or move a stick."
+-            : g_rebind.kind == RebindKind::MuteHotkey || g_rebind.kind == RebindKind::FastForwardKey
++            : g_rebind.kind == RebindKind::MuteHotkey || g_rebind.kind == RebindKind::FastForwardKey ||
++                      g_rebind.kind == RebindKind::SaveStateKey
+                 ? "Press a keyboard key."
+                 : "Press a keyboard key or click a mouse button.");
+         ImGui::TextUnformatted("Release any held input first. Backspace or Delete clears the mapping.");
+@@ -620,6 +644,7 @@ void DrawRebindPrompt() {
+             for (int i = 1; i <= 5 && g_rebind.active; ++i)
+                 if (!overControl && g_rebind.kind != RebindKind::MuteHotkey &&
+                     g_rebind.kind != RebindKind::FastForwardKey &&
++                    g_rebind.kind != RebindKind::SaveStateKey &&
+                     (mouse & ~g_rebind.mouse & (1u << (i - 1))) != 0) CompleteRebind(static_cast<uint32_t>(-i - 1));
+             g_rebind.mouse = mouse;
+         } else if (g_rebind.active && SDL_GetKeyboardFocus() != nullptr && IsControllerRebind(g_rebind.kind)) {
+@@ -1952,6 +1977,189 @@ void DrawRendererSection(double refreshRate, bool vsync) {
+ 
+ } // namespace debug_overlay
+ 
++// Save states (save_states.h): three slots, the one F5 and F7 use picked here.
++// A controller button's name as the connected controller has it printed (an Xbox controller's LB is
++// a PlayStation controller's L1 and a Nintendo controller's L), or every maker's name when none is
++// connected or it is of another kind. The binding is the button's place, the same on all of them.
++std::string PadButtonName(uint32_t button) {
++    const NativeButtonItem& item = NativeButtonForValue(button);
++    if (button == PAD_NATIVE_BUTTON_DISABLED) {
++        return "None";
++    }
++    SDL_Gamepad* pad = nullptr;
++    int count = 0;
++    if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
++        if (count > 0) pad = SDL_GetGamepadFromID(ids[0]);
++        SDL_free(ids);
++    }
++    if (pad == nullptr) {
++        return item.label;
++    }
++    enum { Xbox, PlayStation, Nintendo, Other } maker = Other;
++    switch (SDL_GetGamepadType(pad)) {
++    case SDL_GAMEPAD_TYPE_XBOX360:
++    case SDL_GAMEPAD_TYPE_XBOXONE: maker = Xbox; break;
++    case SDL_GAMEPAD_TYPE_PS3:
++    case SDL_GAMEPAD_TYPE_PS4:
++    case SDL_GAMEPAD_TYPE_PS5: maker = PlayStation; break;
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
++    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: maker = Nintendo; break;
++    default: break;
++    }
++    if (maker == Other) {
++        return item.label;
++    }
++    struct Names { const char* xbox; const char* playStation; const char* nintendo; };
++    auto pick = [&](const Names& names) { return std::string(maker == Xbox ? names.xbox : maker == PlayStation ? names.playStation : names.nintendo); };
++    if (PADIsAxisButton(button)) {
++        const auto axis = static_cast<SDL_GamepadAxis>(PADAxisButtonAxis(button));
++        if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) return pick({"LT", "L2", "ZL"});
++        if (axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) return pick({"RT", "R2", "ZR"});
++        return item.label;
++    }
++    switch (static_cast<SDL_GamepadButton>(button)) {
++    case SDL_GAMEPAD_BUTTON_SOUTH:
++    case SDL_GAMEPAD_BUTTON_EAST:
++    case SDL_GAMEPAD_BUTTON_WEST:
++    case SDL_GAMEPAD_BUTTON_NORTH:
++        switch (SDL_GetGamepadButtonLabel(pad, static_cast<SDL_GamepadButton>(button))) {
++        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
++        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
++        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
++        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
++        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "Cross";
++        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "Circle";
++        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "Square";
++        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "Triangle";
++        default: return item.label;
++        }
++    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return pick({"LB", "L1", "L"});
++    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return pick({"RB", "R1", "R"});
++    case SDL_GAMEPAD_BUTTON_BACK: return pick({"View (Back)", "Create (Share)", "- (Minus)"});
++    case SDL_GAMEPAD_BUTTON_START: return pick({"Menu (Start)", "Options", "+ (Plus)"});
++    case SDL_GAMEPAD_BUTTON_GUIDE: return pick({"Xbox", "PS", "Home"});
++    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return pick({"Left stick click", "L3", "Left stick click"});
++    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return pick({"Right stick click", "R3", "Right stick click"});
++    default: return item.label;
++    }
++}
++
++void DrawSaveStates() {
++    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
++    ImGui::TextDisabled("A state keeps the whole game as it is right now, to go back to it later. States "
++                        "last until the game is closed. Loading one counts as a cheat for achievements "
++                        "(Casual).");
++    ImGui::PopTextWrapPos();
++    ImGui::Separator();
++    for (int slot = 0; slot < SaveStates::kSlotCount; ++slot) {
++        ImGui::PushID(slot);
++        if (ImGui::RadioButton("##current", SaveStates::CurrentSlot() == slot)) {
++            SaveStates::SetCurrentSlot(slot);
++        }
++        ImGui::SameLine();
++        const std::time_t savedAt = SaveStates::SavedAt(slot);
++        char when[16] = "empty";
++        if (savedAt != 0) {
++            std::tm local{};
++#if defined(_WIN32)
++            localtime_s(&local, &savedAt);
++#else
++            localtime_r(&savedAt, &local);
++#endif
++            std::strftime(when, sizeof(when), "%H:%M:%S", &local);
++        }
++        ImGui::Text("State %d: %s", slot + 1, when);
++        ImGui::SameLine(200.0f);
++        if (ImGui::Button("Save")) {
++            SaveStates::SetCurrentSlot(slot);
++            SaveStates::RequestSave(slot);
++        }
++        ImGui::SameLine();
++        ImGui::BeginDisabled(savedAt == 0);
++        if (ImGui::Button("Load")) {
++            SaveStates::SetCurrentSlot(slot);
++            SaveStates::RequestLoad(slot);
++        }
++        ImGui::EndDisabled();
++        ImGui::PopID();
++    }
++    const std::string message = SaveStates::LastMessage();
++    if (!message.empty()) {
++        ImGui::TextUnformatted(message.c_str());
++    }
++
++    // The keys, and the controller's combinations (the same lines the launcher's Controls tab writes).
++    const SaveStates::Controls controls = SaveStates::GetControls();
++    using SaveStates::Action;
++    ImGui::Separator();
++    ImGui::TextUnformatted("Keys");
++    ImGui::PushID("save state keys");
++    for (const Action action : {Action::Save, Action::Load, Action::Slot}) {
++        ImGui::PushID(static_cast<int>(action));
++        const std::string label = std::string(SaveStates::ActionName(action)) + " key";
++        DrawKeyBinding(label.c_str(), controls.keys[static_cast<int>(action)], RebindKind::SaveStateKey,
++                       static_cast<uint16_t>(action));
++        ImGui::PopID();
++    }
++    ImGui::PopID();
++    ImGui::Separator();
++    bool padOn = controls.padOn;
++    if (ImGui::Checkbox("Use the controller too", &padOn)) {
++        SaveStates::SetPadOn(padOn);
++    }
++    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
++    ImGui::TextDisabled("Hold the first button and press another. While it is held, the game does not "
++                        "get the controller, so those buttons do nothing else.");
++    ImGui::PopTextWrapPos();
++    if (!padOn) {
++        return;
++    }
++    const bool havePad = PADGetIndexForPort(static_cast<uint32_t>(g_controllerPort)) >= 0;
++    ImGui::Indent();
++    ImGui::BeginDisabled(!havePad);
++    for (const Action action : {Action::Hold, Action::Save, Action::Load, Action::Slot}) {
++        const std::string caption = PadButtonName(controls.buttons[static_cast<int>(action)]) +
++                                    "##savestatebutton" + std::to_string(static_cast<int>(action));
++        const std::string label = action == Action::Hold ? std::string("Button to hold")
++                                                         : std::string(SaveStates::ActionName(action)) + " (with it)";
++        if (ImGui::Button(caption.c_str(), ImVec2(Px(220.0f), 0.0f))) {
++            BeginRebind(RebindKind::SaveStateButton, static_cast<uint16_t>(action), label.c_str());
++        }
++        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
++        ImGui::TextUnformatted(label.c_str());
++    }
++    ImGui::EndDisabled();
++    if (!havePad) {
++        ImGui::TextDisabled("Connect a controller to change its buttons.");
++    }
++    ImGui::Unindent();
++}
++
++// What the last save or load did, for a few seconds after it, with the settings closed.
++void DrawSaveStateNotice() {
++    const double when = SaveStates::LastMessageTime();
++    const double now =
++        std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    if (g_topBarVisible || when == 0.0 || now - when > 3.0) {
++        return;
++    }
++    const std::string message = SaveStates::LastMessage();
++    const ImGuiIO& io = ImGui::GetIO();
++    ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
++    ImGui::SetNextWindowBgAlpha(0.55f);
++    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
++                                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
++                                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav |
++                                         ImGuiWindowFlags_NoSavedSettings;
++    (void)io;
++    if (ImGui::Begin("Save state notice", nullptr, kFlags)) {
++        ImGui::TextUnformatted(message.c_str());
++    }
++    ImGui::End();
++}
++
+ void DrawFpsOverlay() {
+     AuroraPresentTiming presentTiming{};
+     aurora_get_present_timing(&presentTiming);
+@@ -2224,6 +2432,11 @@ void DrawTopBar() {
+         ImGui::EndMenu();
+     }
+ 
++    if (SaveStates::Supported() && ImGui::BeginMenu("Save states")) {
++        DrawSaveStates();
++        ImGui::EndMenu();
++    }
++
+     const ImGuiStyle& style = ImGui::GetStyle();
+     constexpr const char* kHideLabel = kAndroid ? "Hide" : "Hide (F10)";
+     const float hideWidth = ImGui::CalcTextSize(kHideLabel).x + style.FramePadding.x * 2.0f;
+@@ -2365,7 +2578,8 @@ void PersistDisplayModeIfChanged() {
+ 
+ void ApplyInputBlockState() {
+     const bool blocked = controller_mapping_wizard::IsActive() || g_rebind.active ||
+-                         g_exitPromptOpen || g_restartPromptOpen || g_topBarVisible || StartupScreenVisible();
++                         g_exitPromptOpen || g_restartPromptOpen || g_topBarVisible || StartupScreenVisible() ||
++                         SaveStates::ControllerComboHeld();
+     PADBlockInput(blocked);
+     InputBindings::SetInputBlocked(blocked);
+ }
+@@ -2460,6 +2674,18 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+             CompleteRebind(IsControllerRebind(g_rebind.kind) ? PAD_NATIVE_BUTTON_DISABLED
+                                                                   : static_cast<uint32_t>(PAD_KEY_INVALID));
+         }
++        // The save states' keys (F5 saves the selected state, F7 loads it and F6 picks the next one
++        // at first; save_states.h).
++        if (!g_rebind.active && SaveStates::Supported()) {
++            const SaveStates::Controls controls = SaveStates::GetControls();
++            auto pressed = [&](SaveStates::Action action) {
++                const int32_t key = controls.keys[static_cast<int>(action)];
++                return key > 0 && key < SDL_SCANCODE_COUNT && IsToggleKey(ev->sdl, static_cast<SDL_Scancode>(key));
++            };
++            if (pressed(SaveStates::Action::Save)) SaveStates::RequestSave(SaveStates::CurrentSlot());
++            if (pressed(SaveStates::Action::Load)) SaveStates::RequestLoad(SaveStates::CurrentSlot());
++            if (pressed(SaveStates::Action::Slot)) SaveStates::NextSlot();
++        }
+         // F9 writes how the next frames are built to the log (hle/gx/gx_frame_trace.h).
+         if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_F9)) {
+             GxFrameTrace::Request(3);
+@@ -2525,6 +2751,7 @@ void Draw() noexcept {
+         DrawShaderCompilationStatus();
+     }
+     DrawFpsOverlay();
++    DrawSaveStateNotice();
+     DrawTopBar();
+     UpdateControllerNavigation();
+     DrawExitPrompt();
+@@ -2538,6 +2765,7 @@ void Draw() noexcept {
+     if (TouchControls::TakeMenuRequest()) {
+         SetTopBarVisible(!g_topBarVisible);
+     }
++    SaveStates::PollController();
+     ApplyInputBlockState();
+     DrawStartupScreen();
+ }

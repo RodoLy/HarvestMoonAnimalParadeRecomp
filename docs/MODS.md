@@ -17,7 +17,7 @@ the launcher applies the next time the game starts.
 
 While playing, the game's **F10** menu has the same mods under **Mods**
 (`runtime/src/hle/game_mods/mods_menu.cpp`), and writes the same lines. Faster area changes,
-no button prompts and the two speed mods change at once; no startup logos,
+no button prompts, the clock and money at the sides and the two speed mods change at once; no startup logos,
 romance for everyone and the free camera act when the game opens, so the menu says they apply the
 next time it starts.
 
@@ -289,6 +289,30 @@ What the game does, and what the mod changes (`runtime/src/hle/game_mods/no_butt
 Tried: in the cloud, in English and Spanish, in the farmhouse: the prompts are gone, and the map
 (the + button) still shows its button guide.
 
+### Clock and money at the sides (`hud_at_edges`)
+
+Quality of life, for the wide picture (*Graphics > Picture: Wide*). The wide picture shows more of
+the world at the sides and keeps everything flat (text boxes, menus, the clock) in the 4:3 picture
+in the middle, so the clock with the date and the weather sit far from the top left corner of a
+wide window, and the money with the stamina far from the bottom right one. With this mod those
+corners, and the button prompts at the top right, go to the sides of the window. The menus, the
+text boxes and everything else stay in the middle; with the 4:3 picture nothing changes. It takes
+effect at once from F10. An idea by CzArtz.
+
+What the game does, and what the mod changes (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
+
+- The field's corners are NW4R layouts: `menu_FLD_000` (the clock, the date, the weather, the
+  windmill, the money, the stamina, the compass) and `menu_FLD_000a` to `d` (each character's
+  face). Their panes are named `FLD_000...`. Each frame 0x80068954 sets up the draw of each
+  layout (r4 the `lyt::Layout`) and `Pane::LoadMtx` places each pane (`GXLoadPosMtxImm`,
+  returning to 0x803721F0) around the middle of the screen. The mod wraps 0x80068954; while the
+  layout is one of the field's, each pane moves by the wide picture's extra width to the side it
+  is on.
+- The texts in those corners (the time, the date, the money) are written by 0x80174C5C into the
+  frame's list of texts (0x8022304C, x in r4), by way of 0x8016F880. The mod wraps 0x8022304C and
+  moves those texts the same way, all but that function's text at the top middle.
+- The field's button prompts (0x801504DC, x in r3, see `no_button_prompts`) move to the right.
+
 ### Faster actions and faster walking (`faster_actions`, `faster_walking`)
 
 Quality of life. Each is turned on or off and has a speed, a percentage from 100 (the original
@@ -361,6 +385,19 @@ original game (`free_camera_talk`). Everything it does runs only while the mod i
 
 **Known.** By the edge of the sea the camera comes in close: the sea has an invisible wall the
 camera counts as one.
+
+### Save states on the controller (`save_state_buttons`)
+
+Windows only for now. Off by default, in the launcher's Mods tab under Quality of life (also in
+RecompLauncher, and live in *F10 > Save states*). It is not a change to the game: it lets the
+controller use the save states. Hold Back (View, Select, Create, −) and press RB (R1, R) to save the
+chosen state, LB (L1, L) to load it, or the D-pad's right for the next state. While the hold button
+is down the game does not get the controller, so neither button does what it does in the game, and
+the Faster walking switch (LB at first) does not change. On the keyboard F5, F7 and F6 always work.
+The keys and buttons can be changed in the launcher's Controls tab or in *F10 > Save states*; they
+are kept by the button's place (`save_state_<save|load|slot|hold>_key` and `_button` in `[mods]`),
+so they are the same buttons on an Xbox, PlayStation or Nintendo controller, and both menus show
+the names of the controller that is connected.
 
 ### Cheats (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`)
 
@@ -436,7 +473,7 @@ launcher se aplica la próxima vez que se abre el juego.
 
 Mientras juegas, el menú **F10** del juego tiene los mismos mods en **Mods**
 (`runtime/src/hle/game_mods/mods_menu.cpp`) y escribe las mismas líneas. Transiciones más rápidas,
-sin avisos de botones y los dos mods de velocidad cambian al momento; sin logos al
+sin avisos de botones, el reloj y dinero a las orillas y los dos mods de velocidad cambian al momento; sin logos al
 inicio, amor para todos y la cámara libre actúan al abrir el juego, así que el menú dice que se
 aplican la próxima vez que se abra.
 
@@ -717,6 +754,30 @@ Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/no_button_pr
 Probado: en la nube, en inglés y en español, en la casa de la granja: los avisos ya no salen, y el
 mapa (el botón +) sigue mostrando su guía de botones.
 
+### Reloj y dinero a las orillas (`hud_at_edges`)
+
+Comodidad, para la imagen ancha (*Gráficos > Imagen: Ancha*). La imagen ancha muestra más del mundo
+a los lados y deja todo lo plano (cuadros de texto, menús, el reloj) en el cuadro 4:3 del centro,
+así que el reloj con la fecha y el clima quedan lejos de la esquina de arriba a la izquierda de una
+ventana ancha, y el dinero con la estamina lejos de la de abajo a la derecha. Con este mod esas
+esquinas, y los avisos de botones de arriba a la derecha, se van a las orillas de la ventana. Los
+menús, los cuadros de texto y lo demás se quedan en el centro; con la imagen 4:3 no cambia nada.
+Desde F10 se aplica al momento. Idea de CzArtz.
+
+Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
+
+- Las esquinas del campo son layouts NW4R: `menu_FLD_000` (el reloj, la fecha, el clima, el
+  molinillo, el dinero, la estamina, la brújula) y `menu_FLD_000a` a `d` (la cara de cada
+  personaje). Sus paneles se llaman `FLD_000...`. En cada cuadro 0x80068954 prepara el dibujo de
+  cada layout (r4 el `lyt::Layout`) y `Pane::LoadMtx` coloca cada panel (`GXLoadPosMtxImm`, que
+  regresa a 0x803721F0) alrededor del centro de la pantalla. El mod envuelve 0x80068954; mientras
+  el layout es del campo, cada panel se corre hacia su lado lo que la imagen ancha tiene de más.
+- Los textos de esas esquinas (la hora, la fecha, el dinero) los escribe 0x80174C5C en la lista de
+  textos del cuadro (0x8022304C, x en r4), por medio de 0x8016F880. El mod envuelve 0x8022304C y
+  corre esos textos igual, menos el texto de esa función que va arriba al centro.
+- Los avisos de botones del campo (0x801504DC, x en r3, ver `no_button_prompts`) se van a la
+  derecha.
+
 ### Acciones más rápidas y caminar más rápido (`faster_actions`, `faster_walking`)
 
 Calidad de vida. Cada uno se activa o desactiva y tiene una velocidad, un porcentaje de 100 (el
@@ -790,6 +851,19 @@ hace corre solo mientras el mod está activado. Cómo funciona: [FREE_CAMERA.md]
 
 **Conocido.** A la orilla del mar la cámara se acerca: el mar tiene una pared invisible que la
 cámara cuenta como pared.
+
+### Estados guardados con el control (`save_state_buttons`)
+
+Por ahora solo en Windows. Apagado al principio, en la pestaña Mods del launcher, en Calidad de
+vida (también en RecompLauncher, y al momento en *F10 > Save states*). No cambia el juego: deja usar
+los estados guardados con el control. Se mantiene Back (View, Select, Create, −) y se presiona RB
+(R1, R) para guardar el estado elegido, LB (L1, L) para cargarlo o la cruceta a la derecha para
+pasar al siguiente. Mientras se mantiene, el juego no recibe el control, así que ningún botón hace
+lo que hace en el juego, y el cambio de Caminar más rápido (LB al principio) no se activa. Con el
+teclado, F5, F7 y F6 siempre funcionan. Las teclas y los botones se cambian en la pestaña Controles
+del launcher o en *F10 > Save states*; se guardan por el lugar del botón
+(`save_state_<save|load|slot|hold>_key` y `_button` en `[mods]`), así que son los mismos botones en un
+control de Xbox, PlayStation o Nintendo, y los dos menús muestran los nombres del control conectado.
 
 ### Trucos (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`)
 
