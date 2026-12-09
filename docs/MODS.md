@@ -388,7 +388,7 @@ camera counts as one.
 
 ### Save states on the controller (`save_state_buttons`)
 
-Windows only for now. Off by default, in the launcher's Mods tab under Quality of life (also in
+Off by default, in the launcher's Mods tab under Quality of life (also in
 RecompLauncher, and live in *F10 > Save states*). It is not a change to the game: it lets the
 controller use the save states. Hold Back (View, Select, Create, −) and press RB (R1, R) to save the
 chosen state, LB (L1, L) to load it, or the D-pad's right for the next state. While the hold button
@@ -854,7 +854,7 @@ cámara cuenta como pared.
 
 ### Estados guardados con el control (`save_state_buttons`)
 
-Por ahora solo en Windows. Apagado al principio, en la pestaña Mods del launcher, en Calidad de
+Apagado al principio, en la pestaña Mods del launcher, en Calidad de
 vida (también en RecompLauncher, y al momento en *F10 > Save states*). No cambia el juego: deja usar
 los estados guardados con el control. Se mantiene Back (View, Select, Create, −) y se presiona RB
 (R1, R) para guardar el estado elegido, LB (L1, L) para cargarlo o la cruceta a la derecha para

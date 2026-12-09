@@ -342,6 +342,13 @@ try {
     # configuration (a fix copied into BuildWorkspace) therefore configures again; what was compiled is
     # kept. A changed aurora is compiled from source, which takes a while once.
     $cache = Join-Path $build 'CMakeCache.txt'
+    # A configuration that stopped part way wrote CMakeCache.txt but not build.ninja: it is not one,
+    # and building on it can only fail ("Compiling failed" on every retry), so it configures again.
+    if ((Test-Path -LiteralPath $cache -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $build 'build.ninja') -PathType Leaf)) {
+        Write-Host 'The last configuration did not finish; configuring again / La configuración anterior no terminó; se configura otra vez'
+        Remove-Item -LiteralPath $cache -Force
+    }
     if (Test-Path -LiteralPath $cache -PathType Leaf) {
         $configured = (Get-Item -LiteralPath $cache).LastWriteTimeUtc
         $sources = (Join-Path $workspace 'runtime'), (Join-Path $workspace 'aurora-main\lib'),
@@ -363,7 +370,21 @@ try {
             -Ninja $ninja -CCompiler $cc -CxxCompiler $cxx -ResourceCompiler $windres `
             -DependenciesDirectory $dependencies -NativePrebuiltDirectory $prebuilt `
             -AdditionalArguments @("-DMKW_TRANSLATED_COMPILE_JOBS=$translatedJobs", "-DMKW_X86_CPU_PROFILE=$cpuProfile")
-        Invoke-Checked $cmake $configure 'Configuring'
+        # CMake compiles small test programs, runs them and deletes them; an antivirus still scanning
+        # one makes the delete fail ("could not be removed: Access denied") and stops the configuration.
+        # That passes in a moment, so it tries up to three times, each time from a clean start.
+        for ($try = 1; ; $try++) {
+            try {
+                Invoke-Checked $cmake $configure 'Configuring'
+                break
+            } catch {
+                Remove-Item -LiteralPath $cache -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath (Join-Path $build 'CMakeFiles\CMakeScratch') -Recurse -Force -ErrorAction SilentlyContinue
+                if ($try -ge 3) { throw }
+                Write-Host 'Configuring stopped; trying again in a moment / La configuración se detuvo; se intenta otra vez en un momento'
+                Start-Sleep -Seconds 5
+            }
+        }
     }
 
     Write-Step 'Compiling (the first time takes a while)' 'Compilando (la primera vez tarda un rato)'

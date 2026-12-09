@@ -339,7 +339,7 @@ const ModControl kModControls[] = {
     {"walkToggle", "faster_walking_toggle", 21, "left_shoulder"},
     // The save states' (runtime save_states.cpp): F5, F7 and F6, and on the controller Back held with
     // RB, LB or the D-pad's right; the hold button has no key. The buttons only work with
-    // save_state_buttons on (Windows only for now).
+    // save_state_buttons on.
     {"saveStateSave", "save_state_save", 62, "right_shoulder"},
     {"saveStateLoad", "save_state_load", 64, "left_shoulder"},
     {"saveStateSlot", "save_state_slot", 63, "dpad_right"},
@@ -697,12 +697,8 @@ std::string StateJson(const char* status, int controllers) {
     const std::string seen = config.Get("launcher", "notes_seen").value_or("");
     if (IsVersion(bare) && seen != bare) json << ",\"whatsNewFor\":" << JsonString(bare);
     json << ",\"uiLanguage\":" << JsonString(config.Get("launcher", "language").value_or("en"));
-    // Save states, and so their controls and mod, are only in the game on Windows for now.
-#if defined(_WIN32)
+    // Save states, and so their controls and mod, are in the game on every platform.
     json << ",\"saveStates\":true";
-#else
-    json << ",\"saveStates\":false";
-#endif
     json << ",\"options\":{";
     bool first = true;
     for (const auto& option : kOptions) {

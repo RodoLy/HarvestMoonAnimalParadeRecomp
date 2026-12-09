@@ -739,7 +739,7 @@
     {
       "id": "save_state_buttons",
       "label": "Save states on the controller",
-      "help": "Windows only. Hold Back / Select / Create / - and press RB / R1 / R to save a state, LB / L1 / L to load it or the D-pad's right to change the slot (F5, F7 and F6 on the keyboard always work). States last until the game closes; loading one counts as a cheat. The buttons are changed in the game's launcher or F10 > Save states.",
+      "help": "Hold Back / Select / Create / - and press RB / R1 / R to save a state, LB / L1 / L to load it or the D-pad's right to change the slot (F5, F7 and F6 on the keyboard always work). States last until the game closes; loading one counts as a cheat. The buttons are changed in the game's launcher or F10 > Save states.",
       "group": "Mods",
       "choices": [
         {

@@ -372,7 +372,8 @@ explícita en lugar de tramos:
   (Windows fiber layout, refused when unknown), and each part's state outside
   guest memory (time base, timers, interrupts, VI, AI, AX, and the runtime's and
   aurora's GX state). Host stacks hold host addresses, so a state does not
-  outlive the process. Windows only for now; loading one marks achievements
+  outlive the process. Every platform (Windows Fibers, libco on Linux and
+  Android, the Darwin ARM64 switch on macOS); loading one marks achievements
   Casual. Keys (F5, F7, F6) and, with `save_state_buttons`, controller
   combinations (Back held with RB, LB or the D-pad's right) are kept in `[mods]`
   like the mods' own controls; while the hold button is down the game gets no

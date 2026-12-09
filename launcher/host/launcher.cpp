@@ -674,19 +674,57 @@ void TakeDroppedFile(const fs::path& path) {
 
 // The page itself is the only thing WebView2 may open. Anything else is cancelled; a file it was
 // about to open is a dropped one (on a WebView2 without the interfaces above).
+// The file a file:// address names. Its %XX are the bytes of the path in UTF-8 (how WebView2 writes
+// a space or a letter such as ñ); PathCreateFromUrlW reads them in the old code page instead, so it
+// is only the fallback, for addresses this does not read (file://server/share/...).
+bool FilePathFromUrl(const std::wstring& url, fs::path* out) {
+    if (url.size() > 8 && _wcsnicmp(url.c_str(), L"file:///", 8) == 0) {
+        std::string bytes;
+        for (size_t i = 8; i < url.size(); ++i) {
+            const wchar_t c = url[i];
+            if (c == L'?' || c == L'#') break;
+            if (c == L'%' && i + 2 < url.size() && iswxdigit(url[i + 1]) && iswxdigit(url[i + 2])) {
+                bytes.push_back(static_cast<char>(std::wcstol(url.substr(i + 1, 2).c_str(), nullptr, 16)));
+                i += 2;
+            } else if (c == L'/') {
+                bytes.push_back('\\');
+            } else {
+                bytes += Utf8(std::wstring(1, c));
+            }
+        }
+        *out = fs::u8path(bytes);
+        return true;
+    }
+    wchar_t path[MAX_PATH * 4];
+    DWORD length = static_cast<DWORD>(std::size(path));
+    if (url.rfind(L"file:", 0) == 0 && SUCCEEDED(PathCreateFromUrlW(url.c_str(), path, &length, 0))) {
+        *out = path;
+        return true;
+    }
+    return false;
+}
+
 HRESULT OnNavigationStarting(ICoreWebView2NavigationStartingEventArgs* args) {
     LPWSTR uri = nullptr;
     if (FAILED(args->get_Uri(&uri)) || !uri) return S_OK;
     const std::wstring target = uri;
     CoTaskMemFree(uri);
-    const std::wstring page = L"file:///" + (Root() / "Launcher" / "index.html").generic_wstring();
-    if (_wcsicmp(target.c_str(), page.c_str()) == 0) return S_OK;
-    args->put_Cancel(TRUE);
-    wchar_t path[MAX_PATH * 4];
-    DWORD length = static_cast<DWORD>(std::size(path));
-    if (target.rfind(L"file:", 0) == 0 && SUCCEEDED(PathCreateFromUrlW(target.c_str(), path, &length, 0))) {
-        TakeDroppedFile(path);
+    // WebView2 gives the address as a URL: a space in the folder's name is %20 there, a letter with
+    // an accent is encoded too. So the page is recognised by the file it opens, not by its address
+    // (compared as text, a folder such as C:\Recomp Library cancelled the launcher's own page and
+    // left the window empty).
+    fs::path path;
+    const bool isFile = FilePathFromUrl(target, &path);
+    if (isFile) {
+        const fs::path page = Root() / "Launcher" / "index.html";
+        std::error_code error;
+        if (_wcsicmp(path.lexically_normal().c_str(), page.lexically_normal().c_str()) == 0 ||
+            fs::equivalent(path, page, error)) {
+            return S_OK;
+        }
     }
+    args->put_Cancel(TRUE);
+    if (isFile) TakeDroppedFile(path);
     return S_OK;
 }
 

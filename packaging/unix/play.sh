@@ -342,6 +342,12 @@ if [[ -f "$cache" ]] && { [[ "$(sed -n 's/^CMAKE_SYSROOT:[A-Z]*=//p' "$cache")" 
     echo "The C libraries changed; configuring again / Cambiaron las bibliotecas de C; se configura otra vez"
     rm -f "$cache"
 fi
+# A configuration that stopped part way wrote CMakeCache.txt but not build.ninja: it is not one, and
+# building on it can only fail on every retry, so it configures again.
+if [[ -f "$cache" && ! -f "$build/build.ninja" ]]; then
+    echo "The last configuration did not finish; configuring again / La configuración anterior no terminó; se configura otra vez"
+    rm -f "$cache"
+fi
 if [[ -f "$cache" ]]; then
     changed=$(find "$workspace/runtime" "$workspace/aurora-main/lib" "$workspace/aurora-main/include" \
         -type f -newer "$cache" 2>/dev/null | head -n 1)
@@ -376,7 +382,17 @@ if [[ ! -f "$cache" ]]; then
     if [[ -f "$workspace/NativePrebuilt/native_prebuilt.cmake" ]]; then
         configure+=(-DMKW_NATIVE_PREBUILT_DIR="$workspace/NativePrebuilt")
     fi
-    "$cmake" "${configure[@]}"
+    # A configuration that fails leaves no cache behind, so the next try starts clean; a passing
+    # hiccup (a test program still held by another process) gets two more tries.
+    for try in 1 2 3; do
+        if "$cmake" "${configure[@]}"; then
+            break
+        fi
+        rm -rf "$cache" "$build/CMakeFiles/CMakeScratch"
+        [[ "$try" -eq 3 ]] && fail 'Configuring failed. / La configuración falló.'
+        echo "Configuring stopped; trying again in a moment / La configuración se detuvo; se intenta otra vez en un momento"
+        sleep 5
+    done
 fi
 
 step 'Compiling (the first time takes a while)' 'Compilando (la primera vez tarda un rato)'
