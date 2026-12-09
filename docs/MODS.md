@@ -314,7 +314,7 @@ What the game does, and what the mods change (`runtime/src/hle/game_mods/player_
   walking (39, 40, 41, and 21, 22, 23 for the stop after it; 24 to 32 for stepping back, left and
   right with L2 held near the crops, empty-handed, with a tool or carrying something) or the quick
   actions (picking up 94
-  and 86, carrying 90 and 81, putting down 69, 72 and 88, taking out a tool 90 and 87, 91 and 92;
+  and 86, harvesting crops and picking fruit and wild plants 93 and 140 (measured by a player), carrying 90 and 81, putting down 69, 72 and 88, taking out a tool 90 and 87, 91 and 92;
   the tools, with the charged swings of the better ones: the hoe 95 to 100, the sickle 101 to 107,
   the axe 108 to 114, the watering can 115 to 120 and 139, the hammer 95 to 100 and 138; cooking
   at a bonfire 44; the reaction to a gas in the mines 190, 191 and 192; the animals: petting 77, 78 and 79, picking one up 89, brushing 129 to 131, a product into the
@@ -742,7 +742,7 @@ Qué hace el juego y qué cambian los mods (`runtime/src/hle/game_mods/player_sp
   en una de dos listas: caminar (39, 40, 41, y 21, 22, 23 al frenar; 24 a 32 al ir hacia atrás, a
   la izquierda y a la derecha con L2 cerca de los cultivos, con las manos vacías, con una
   herramienta o cargando algo) o las acciones rápidas (recoger
-  94 y 86, cargar 90 y 81, soltar 69, 72 y 88, sacar una herramienta 90 y 87, 91 y 92; las
+  94 y 86, cosechar y recoger fruta y plantas silvestres 93 y 140 (medidas por un jugador), cargar 90 y 81, soltar 69, 72 y 88, sacar una herramienta 90 y 87, 91 y 92; las
   herramientas, con los golpes cargados de las mejores: la azada 95 a 100, la hoz 101 a 107, el
   hacha 108 a 114, la regadera 115 a 120 y 139, el martillo 95 a 100 y 138; cocinar en una fogata
   44; la reacción a un gas en las minas 190, 191 y 192; los animales: acariciar
