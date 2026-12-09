@@ -378,8 +378,8 @@ explícita en lugar de tramos:
   combinations (Back held with RB, LB or the D-pad's right) are kept in `[mods]`
   like the mods' own controls; while the hold button is down the game gets no
   controller input.
-- `patches/wiicompiled/runtime-hud-at-edges.patch` añade el mod `hud_at_edges`
-  (`game_mods/hud_at_edges.cpp`): con la imagen ancha, las esquinas del campo
+- `patches/wiicompiled/runtime-hud-at-edges.patch` añade a la imagen ancha
+  `game_mods/hud_at_edges.cpp` (ya no es un mod que se encienda): con ella, las esquinas del campo
   van a las orillas de la ventana. Envuelve `0x80068954` (prepara el dibujo de
   cada layout NW4R) para saber si el layout es del campo (un panel
   `FLD_000...`); mientras lo es, `GXLoadPosMtxImm` llamado desde
@@ -389,7 +389,8 @@ explícita en lugar de tramos:
   arriba al centro. Los avisos de botones del campo se van a la derecha. El
   rastreo F9 anota además cada pieza plana con quien la pidió, cada texto y el
   plano cercano y lejano de cada cámara.
-  / Adds the `hud_at_edges` mod: with the wide picture, the field's corners go
+  / Adds `game_mods/hud_at_edges.cpp` to the wide picture (no longer a mod to
+  turn on): with it, the field's corners go
   to the sides of the window. It wraps `0x80068954` (sets up each NW4R layout's
   draw) to tell the field's layouts (a pane named `FLD_000...`), and while one
   is drawn, each pane `Pane::LoadMtx` places is moved toward its side. It also

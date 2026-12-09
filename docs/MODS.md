@@ -17,7 +17,7 @@ the launcher applies the next time the game starts.
 
 While playing, the game's **F10** menu has the same mods under **Mods**
 (`runtime/src/hle/game_mods/mods_menu.cpp`), and writes the same lines. Faster area changes,
-no button prompts, the clock and money at the sides and the two speed mods change at once; no startup logos,
+no button prompts and the two speed mods change at once; no startup logos,
 romance for everyone and the free camera act when the game opens, so the menu says they apply the
 next time it starts.
 
@@ -289,27 +289,28 @@ What the game does, and what the mod changes (`runtime/src/hle/game_mods/no_butt
 Tried: in the cloud, in English and Spanish, in the farmhouse: the prompts are gone, and the map
 (the + button) still shows its button guide.
 
-### Clock and money at the sides (`hud_at_edges`)
+### Clock and money at the sides (part of the wide picture)
 
-Quality of life, for the wide picture (*Graphics > Picture: Wide*). The wide picture shows more of
+Not a mod to turn on: it is part of the wide picture (*Graphics > Picture: Wide*), described here
+because it is made like one. Until v0.3.1 it was the `hud_at_edges` mod. The wide picture shows more of
 the world at the sides and keeps everything flat (text boxes, menus, the clock) in the 4:3 picture
 in the middle, so the clock with the date and the weather sit far from the top left corner of a
-wide window, and the money with the stamina far from the bottom right one. With this mod those
+wide window, and the money with the stamina far from the bottom right one. So with it those
 corners, and the button prompts at the top right, go to the sides of the window. The menus, the
-text boxes and everything else stay in the middle; with the 4:3 picture nothing changes. It takes
-effect at once from F10. An idea by CzArtz.
+text boxes and everything else stay in the middle; with the 4:3 picture nothing changes. An idea
+by CzArtz.
 
-What the game does, and what the mod changes (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
+What the game does, and what changes (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
 
 - The field's corners are NW4R layouts: `menu_FLD_000` (the clock, the date, the weather, the
   windmill, the money, the stamina, the compass) and `menu_FLD_000a` to `d` (each character's
   face). Their panes are named `FLD_000...`. Each frame 0x80068954 sets up the draw of each
   layout (r4 the `lyt::Layout`) and `Pane::LoadMtx` places each pane (`GXLoadPosMtxImm`,
-  returning to 0x803721F0) around the middle of the screen. The mod wraps 0x80068954; while the
+  returning to 0x803721F0) around the middle of the screen. The runtime wraps 0x80068954; while the
   layout is one of the field's, each pane moves by the wide picture's extra width to the side it
   is on.
 - The texts in those corners (the time, the date, the money) are written by 0x80174C5C into the
-  frame's list of texts (0x8022304C, x in r4), by way of 0x8016F880. The mod wraps 0x8022304C and
+  frame's list of texts (0x8022304C, x in r4), by way of 0x8016F880. The runtime wraps 0x8022304C and
   moves those texts the same way, all but that function's text at the top middle.
 - The field's button prompts (0x801504DC, x in r3, see `no_button_prompts`) move to the right.
 
@@ -473,7 +474,7 @@ launcher se aplica la próxima vez que se abre el juego.
 
 Mientras juegas, el menú **F10** del juego tiene los mismos mods en **Mods**
 (`runtime/src/hle/game_mods/mods_menu.cpp`) y escribe las mismas líneas. Transiciones más rápidas,
-sin avisos de botones, el reloj y dinero a las orillas y los dos mods de velocidad cambian al momento; sin logos al
+sin avisos de botones y los dos mods de velocidad cambian al momento; sin logos al
 inicio, amor para todos y la cámara libre actúan al abrir el juego, así que el menú dice que se
 aplican la próxima vez que se abra.
 
@@ -754,26 +755,27 @@ Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/no_button_pr
 Probado: en la nube, en inglés y en español, en la casa de la granja: los avisos ya no salen, y el
 mapa (el botón +) sigue mostrando su guía de botones.
 
-### Reloj y dinero a las orillas (`hud_at_edges`)
+### Reloj y dinero a las orillas (parte de la imagen ancha)
 
-Comodidad, para la imagen ancha (*Gráficos > Imagen: Ancha*). La imagen ancha muestra más del mundo
+No es un mod que se encienda: es parte de la imagen ancha (*Gráficos > Imagen: Ancha*), y se describe
+aquí porque está hecho como uno. Hasta la v0.3.1 era el mod `hud_at_edges`. La imagen ancha muestra más del mundo
 a los lados y deja todo lo plano (cuadros de texto, menús, el reloj) en el cuadro 4:3 del centro,
 así que el reloj con la fecha y el clima quedan lejos de la esquina de arriba a la izquierda de una
-ventana ancha, y el dinero con la estamina lejos de la de abajo a la derecha. Con este mod esas
+ventana ancha, y el dinero con la estamina lejos de la de abajo a la derecha. Por eso con ella esas
 esquinas, y los avisos de botones de arriba a la derecha, se van a las orillas de la ventana. Los
 menús, los cuadros de texto y lo demás se quedan en el centro; con la imagen 4:3 no cambia nada.
-Desde F10 se aplica al momento. Idea de CzArtz.
+Idea de CzArtz.
 
-Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
+Qué hace el juego y qué cambia (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
 
 - Las esquinas del campo son layouts NW4R: `menu_FLD_000` (el reloj, la fecha, el clima, el
   molinillo, el dinero, la estamina, la brújula) y `menu_FLD_000a` a `d` (la cara de cada
   personaje). Sus paneles se llaman `FLD_000...`. En cada cuadro 0x80068954 prepara el dibujo de
   cada layout (r4 el `lyt::Layout`) y `Pane::LoadMtx` coloca cada panel (`GXLoadPosMtxImm`, que
-  regresa a 0x803721F0) alrededor del centro de la pantalla. El mod envuelve 0x80068954; mientras
+  regresa a 0x803721F0) alrededor del centro de la pantalla. El runtime envuelve 0x80068954; mientras
   el layout es del campo, cada panel se corre hacia su lado lo que la imagen ancha tiene de más.
 - Los textos de esas esquinas (la hora, la fecha, el dinero) los escribe 0x80174C5C en la lista de
-  textos del cuadro (0x8022304C, x en r4), por medio de 0x8016F880. El mod envuelve 0x8022304C y
+  textos del cuadro (0x8022304C, x en r4), por medio de 0x8016F880. El runtime envuelve 0x8022304C y
   corre esos textos igual, menos el texto de esa función que va arriba al centro.
 - Los avisos de botones del campo (0x801504DC, x en r3, ver `no_button_prompts`) se van a la
   derecha.

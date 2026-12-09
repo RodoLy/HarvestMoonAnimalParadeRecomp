@@ -608,7 +608,6 @@ void ResetControls() {
 // the speed mods' percentage (from 100, the original game, to 500) and how many times the affection
 // cheats raise it (2, 3, 4, 8, 16 or 64). The page has their names, descriptions and limits.
 const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
-                              "hud_at_edges",
                               "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
                               "save_state_buttons",

@@ -1,20 +1,17 @@
 diff --git a/runtime/include/hud_at_edges.h b/runtime/include/hud_at_edges.h
 new file mode 100644
-index 0000000..ca0cb96
+index 0000000..1e31843
 --- /dev/null
 +++ b/runtime/include/hud_at_edges.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,21 @@
 +#pragma once
 +
 +#include <cstdint>
 +
-+// Harvest Moon: Animal Parade mod "hud_at_edges" (runtime/src/hle/game_mods/hud_at_edges.cpp): with the
-+// wide picture, the field's corners (the clock and the date, the money and the stamina) go to the
++// Harvest Moon: Animal Parade, part of the wide picture (runtime/src/hle/game_mods/hud_at_edges.cpp):
++// with it, the field's corners (the clock and the date, the money and the stamina) go to the
 +// sides of the window instead of staying at the sides of the 4:3 picture in the middle.
 +namespace HudAtEdges {
-+
-+// On or off, from the F10 menu.
-+void SetEnabled(bool on);
 +
 +// While a piece of the field's corners is being placed (GXLoadPosMtxImm), moves it to its side: `mtx`
 +// is the 3x4 matrix the game loads, `scaleX` and `offsetX` the x of the flat projection in use.
@@ -30,14 +27,12 @@ index 0000000..ca0cb96
 +} // namespace HudAtEdges
 diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
 new file mode 100644
-index 0000000..2075e68
+index 0000000..9e6721e
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
-@@ -0,0 +1,255 @@
-+// Harvest Moon: Animal Parade mod "hud_at_edges": with the wide picture, the field's corners go to
-+// the sides of the window. Off unless Config.toml says
-+//   [mods]
-+//   hud_at_edges = true
+@@ -0,0 +1,239 @@
++// Harvest Moon: Animal Parade, part of the wide picture: with it, the field's corners go to the sides
++// of the window. Nothing to turn on: with the 4:3 picture nothing moves.
 +//
 +// The wide picture shows more of the 3D world at the sides and keeps every flat drawing (text boxes,
 +// menus, the clock) at its place in the 4:3 picture in the middle, so the clock and the money stay
@@ -54,14 +49,14 @@ index 0000000..2075e68
 +// Pane::LoadMtx: GXLoadPosMtxImm, returning to 0x803721F0, with the pane's place around the middle
 +// of the screen (x from -320 to 320).
 +//
-+// The mod wraps 0x80068954 to tell whether the layout about to be drawn is one of the field's (a
++// This wraps 0x80068954 to tell whether the layout about to be drawn is one of the field's (a
 +// pane named FLD_000...), and while it is, every pane Pane::LoadMtx places is moved by the wide
 +// picture's extra width to the side it is on: left of the middle to the left, right of it to the
 +// right. A pane at the middle stays.
 +//
 +// The texts of those corners (the time, the date, the money) are not the layout's: 0x80174C5C writes
 +// them each frame into the frame's list of texts (0x8022304C, x in r4 on the 640-wide screen), by way
-+// of 0x8016F880. The mod wraps 0x8022304C, and a text whose callers include 0x80174C5C moves the same
++// of 0x8016F880. This wraps 0x8022304C, and a text whose callers include 0x80174C5C moves the same
 +// way, to the side of the screen it is on; that function's text at the top middle (the call
 +// returning to 0x80174D1C) stays. The button prompts of the field (no_button_prompts.cpp) are drawn
 +// by other code with their x in r3, and move to the right.
@@ -81,7 +76,6 @@ index 0000000..2075e68
 +#include "memory.h"
 +#include "runtime_config.h"
 +
-+#include <atomic>
 +#include <cmath>
 +#include <cstdint>
 +#include <cstring>
@@ -89,7 +83,6 @@ index 0000000..2075e68
 +namespace HudAtEdges {
 +namespace {
 +
-+constexpr const char* kMod = "hud_at_edges";
 +constexpr uint32_t kSetUpLayoutDraw = 0x80068954u;
 +// Where Pane::LoadMtx's call to GXLoadPosMtxImm returns to.
 +constexpr uint32_t kFromPaneLoadMtx = 0x803721F0u;
@@ -104,15 +97,6 @@ index 0000000..2075e68
 +constexpr uint32_t kPaneChildrenEnd = 0x14;
 +constexpr uint32_t kPaneName = 0xBC;
 +constexpr char kFieldPrefix[] = "FLD_000";
-+
-+std::atomic_bool& Switch() {
-+    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kMod)};
-+    return on;
-+}
-+
-+bool Enabled() {
-+    return Switch().load(std::memory_order_relaxed);
-+}
 +
 +// Whether the layout being drawn is one of the field's corners. Set and read on the game's thread.
 +bool g_fieldLayout = false;
@@ -174,12 +158,8 @@ index 0000000..2075e68
 +
 +} // namespace
 +
-+void SetEnabled(bool on) {
-+    Switch().store(on, std::memory_order_relaxed);
-+}
-+
 +void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
-+    if (!g_fieldLayout || !Enabled() || scaleX == 0.0f) {
++    if (!g_fieldLayout || scaleX == 0.0f) {
 +        return;
 +    }
 +    const CpuContext* cpu = TryGetCpuContext();
@@ -244,7 +224,7 @@ index 0000000..2075e68
 +}
 +
 +int32_t PromptShift(int32_t x) {
-+    if (!Enabled() || x < 320) {
++    if (x < 320) {
 +        return 0;
 +    }
 +    const float factor = WideFactor();
@@ -258,7 +238,8 @@ index 0000000..2075e68
 +
 +// 0x80068954: set up the DrawInfo of the next layout to draw (r4 the lyt::Layout).
 +extern "C" void AnimalParadeSetUpLayoutDraw(CpuContext* ctx) {
-+    HudAtEdges::g_fieldLayout = HudAtEdges::Enabled() && HudAtEdges::IsFieldLayout(ctx->gpr[4]);
++    // Only with the wide picture: with 4:3 nothing moves, so the layout is not looked into.
++    HudAtEdges::g_fieldLayout = HudAtEdges::WideFactor() > 1.001f && HudAtEdges::IsFieldLayout(ctx->gpr[4]);
 +    GuestFunctions::BaseTranslation(HudAtEdges::kSetUpLayoutDraw)(ctx);
 +}
 +FOREIGN_GAME_WRAPPER(RBIEE9, 80068954, AnimalParadeSetUpLayoutDraw);
@@ -282,38 +263,15 @@ index 0000000..2075e68
 +                           static_cast<int32_t>(ctx->gpr[4]), static_cast<int32_t>(ctx->gpr[5]), text, ctx->lr,
 +                           chain[0], chain[1], chain[2], chain[3]);
 +    }
-+    if (HudAtEdges::Enabled()) {
++    if (HudAtEdges::WideFactor() > 1.001f) {
 +        const int32_t x = static_cast<int32_t>(ctx->gpr[4]);
 +        ctx->gpr[4] = static_cast<uint32_t>(x + HudAtEdges::FieldTextShift(ctx, x));
 +    }
 +    GuestFunctions::BaseTranslation(HudAtEdges::kQueueText)(ctx);
 +}
 +FOREIGN_GAME_WRAPPER(RBIEE9, 8022304C, AnimalParadeQueueText);
-diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
-index b167a62..65a0dbd 100644
---- a/runtime/src/hle/game_mods/mods_menu.cpp
-+++ b/runtime/src/hle/game_mods/mods_menu.cpp
-@@ -7,6 +7,7 @@
- #include "mods_menu.h"
- 
- #include "game_mods.h"
-+#include "hud_at_edges.h"
- #include "runtime_config.h"
- 
- #include <imgui.h>
-@@ -41,6 +42,10 @@ Mod g_qualityOfLife[] = {
-      nullptr},
-     {"no_button_prompts", "No button prompts on the field",
-      "A cleaner screen, without the 1 and A buttons in the corner.", NoButtonPrompts::SetEnabled, nullptr, nullptr},
-+    {"hud_at_edges", "Clock and money at the sides",
-+     "With the wide picture, the clock and the money go to the sides of the window. Menus and text stay in "
-+     "the middle.",
-+     HudAtEdges::SetEnabled, nullptr, nullptr},
-     {"faster_actions", "Faster actions", "Tools, fishing, animals, picking up and putting down, talks.", nullptr,
-      "faster_actions_percent", PlayerSpeed::SetActions},
-     {"faster_walking", "Faster walking",
 diff --git a/runtime/src/hle/game_mods/no_button_prompts.cpp b/runtime/src/hle/game_mods/no_button_prompts.cpp
-index e55306f..c7ddbca 100644
+index e55306f..a8082f2 100644
 --- a/runtime/src/hle/game_mods/no_button_prompts.cpp
 +++ b/runtime/src/hle/game_mods/no_button_prompts.cpp
 @@ -27,6 +27,7 @@
@@ -329,7 +287,7 @@ index e55306f..c7ddbca 100644
          return;
      }
 +    if (NoButtonPrompts::IsFieldPrompt(ctx)) {
-+        // hud_at_edges: with the wide picture, the prompts go to the right side of the window.
++        // With the wide picture (hud_at_edges.cpp), the prompts go to the right side of the window.
 +        const int32_t x = static_cast<int32_t>(ctx->gpr[3]);
 +        ctx->gpr[3] = static_cast<uint32_t>(x + HudAtEdges::PromptShift(x));
 +    }
