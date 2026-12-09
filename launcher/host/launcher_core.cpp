@@ -14,6 +14,11 @@
 #include <sstream>
 #include <vector>
 
+// The version the launcher's builds pass (from VERSION); "dev" when built some other way.
+#ifndef LAUNCHER_VERSION
+#define LAUNCHER_VERSION "dev"
+#endif
+
 namespace LauncherCore {
 
 namespace {
@@ -690,6 +695,10 @@ std::string StateJson(const char* status, int controllers) {
          << ",\"discId\":\"" << (HasDisc() ? "RBIEE9" : "—") << "\",\"controllers\":" << controllers;
     const std::string version = Trim(ReadText(Root() / "version.txt"));
     json << ",\"version\":" << JsonString(version.empty() ? "dev" : version);
+    // The version this program was built as (launcher/build.ps1, build.sh and the Android build pass
+    // it from VERSION). When it is not version.txt's, an update put the new page in place but not
+    // this program, and the page offers to finish it.
+    json << ",\"launcherVersion\":" << JsonString(LAUNCHER_VERSION);
     json << ",\"recompLauncher\":" << (g_startedByRecompLauncher ? "true" : "false");
     // After an update (the version whose notes were last shown is another one), the page shows this
     // version's notes once.

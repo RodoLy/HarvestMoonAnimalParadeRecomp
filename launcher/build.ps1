@@ -88,8 +88,11 @@ if ($LASTEXITCODE -ne 0) { throw "The launcher's icon did not compile (exit code
 # for it, and with it several antivirus engines took Magical Melody's launcher, built the same
 # way, for a trojan (BitDefender's Gen:Variant.Lazy and the engines that use it); without it they
 # did not.
+# The version the program tells its page (host\launcher_core.cpp, LAUNCHER_VERSION).
+$versionHeader = Join-Path $resources 'launcher_build_version.h'
+"#define LAUNCHER_VERSION `"$version`"" | Set-Content -LiteralPath $versionHeader -Encoding ASCII
 $loader = Join-Path $here 'third_party\OpenWebView2Loader'
-& $compiler -std=c++17 -O2 -municode -mwindows `
+& $compiler -std=c++17 -O2 -municode -mwindows -include $versionHeader `
     "-I$loader\Include" "-I$loader\Source" `
     (Join-Path $here 'host\launcher.cpp') (Join-Path $here 'host\launcher_core.cpp') `
     (Join-Path $loader 'Source\WebView2Loader.cpp') $icon `

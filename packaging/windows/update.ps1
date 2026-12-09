@@ -129,6 +129,22 @@ function Save-Package([string]$Url, [string]$Target) {
     }
 }
 
+function Wait-Free([string]$File, [int]$Seconds) {
+    <# Waits until nothing has the file open. A program is still read for a while after it closed:
+       by the antivirus, or on Windows on ARM by the x64 translation cache (XtaCache), which kept
+       Launcher.exe open for several seconds. #>
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ($true) {
+        try {
+            [IO.File]::Open($File, 'Open', 'ReadWrite', 'None').Dispose()
+            return $true
+        } catch {
+            if ((Get-Date) -ge $until) { return $false }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
 function Find-Package([string]$Folder) {
     <# The unzipped package: the folder with version.txt (the zip has one folder inside). #>
     $file = Get-ChildItem -LiteralPath $Folder -Recurse -Depth 2 -Filter 'version.txt' -File | Select-Object -First 1
@@ -184,9 +200,17 @@ try {
         $launcher = Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue
         if ($launcher -and -not $launcher.WaitForExit(60000)) { throw 'The launcher did not close. / El launcher no se cerró.' }
     }
-    # robocopy retries a file that is still in use for a moment, and keeps long paths working.
-    & robocopy.exe $package $root /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $program = Join-Path $root 'Launcher.exe'
+    if ((Test-Path -LiteralPath $program) -and -not (Wait-Free $program 120)) {
+        Write-Log 'Launcher.exe was still open after 2 minutes; copying anyway'
+    }
+    # robocopy retries a file that is still in use (for up to a minute), and keeps long paths working.
+    & robocopy.exe $package $root /E /R:30 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy could not copy every file (exit code $LASTEXITCODE)." }
+    # The page tells when the program is not the new one, but check it here too, for the log.
+    if ((Get-FileHash -LiteralPath $program).Hash -ne (Get-FileHash -LiteralPath (Join-Path $package 'Launcher.exe')).Hash) {
+        throw 'Launcher.exe is still the old one.'
+    }
     Write-Log "Now at v$Version"
 } catch {
     Write-Log "Failed: $($_.Exception.Message)"

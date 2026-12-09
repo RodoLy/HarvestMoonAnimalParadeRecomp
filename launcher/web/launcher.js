@@ -35,6 +35,8 @@ const T = {
     updatingHint: 'Bajando la versión nueva. Al terminar, el launcher se cierra un momento, se pone la versión nueva y se vuelve a abrir.',
     updateFailed: (e) => 'No se pudo actualizar: ' + e + ' Puedes bajarla a mano de la página de GitHub.',
     updateLine: (from, to) => 'v' + from + '  →  v' + to, playThis: (v) => 'Jugar con la v' + v,
+    finishUpdate: 'Terminar la actualización', finishLine: (v) => 'Programa del launcher  →  v' + v,
+    finishHint: (v) => 'La última actualización no pudo cambiar el programa del launcher (otro programa lo tenía abierto). Se baja otra vez la v' + v + ' y se termina de poner: tus partidas y ajustes se quedan.',
     whatsNew: (v) => '¡Novedades de la v' + v + '!', whatsNewClose: '¡A jugar!',
     ready: 'Listo', notPrepared: 'Sin preparar', preparingS: 'Preparando', failed: 'Falló',
     play: 'Jugar', prepare: 'Preparar el juego', preparing: 'Preparando…', tryAgain: 'Intentar de nuevo',
@@ -119,6 +121,8 @@ const T = {
     updatingHint: 'Downloading the new version. When it is done, the launcher closes for a moment, puts the new version in place and opens again.',
     updateFailed: (e) => 'The update failed: ' + e + ' You can download it by hand from the GitHub page.',
     updateLine: (from, to) => 'v' + from + '  →  v' + to, playThis: (v) => 'Play v' + v,
+    finishUpdate: 'Finish the update', finishLine: (v) => 'Launcher program  →  v' + v,
+    finishHint: (v) => 'The last update could not replace the launcher program (another program had it open). v' + v + ' is downloaded again and put in place: your saves and settings stay.',
     whatsNew: (v) => 'What\'s new in v' + v + '!', whatsNewClose: 'Let\'s play!',
     ready: 'Ready', notPrepared: 'Not prepared', preparingS: 'Preparing', failed: 'Failed',
     play: 'Play', prepare: 'Prepare the game', preparing: 'Preparing…', tryAgain: 'Try again',
@@ -611,9 +615,9 @@ function rows() {
     // A newer version on GitHub comes first, as the main choice; playing this one stays right under it.
     if (state.update && st !== 'preparing') {
       const u = state.update, downloading = u.status === 'downloading';
-      const update = { update: true, label: downloading ? w.updating : w.updateTo(u.version),
+      const update = { update: true, label: downloading ? w.updating : u.finish ? w.finishUpdate : w.updateTo(u.version),
         value: downloading ? Math.floor((u.fraction || 0) * 100) + '%' : 'Enter', progress: downloading ? u.fraction || 0 : null,
-        hint: downloading ? w.updatingHint : u.status === 'failed' ? w.updateFailed(u.error) : w.updateHint(u.version),
+        hint: downloading ? w.updatingHint : u.status === 'failed' ? w.updateFailed(u.error) : u.finish ? w.finishHint(u.version) : w.updateHint(u.version),
         activate: () => { if (downloading) return; u.status = 'downloading'; u.fraction = 0; send({ cmd: 'update', version: u.version }); } };
       if (st === 'ready') play.label = w.playThis(bareVersion());
       return [update, play,
@@ -760,7 +764,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function updateRow(r, i, chosen) {
   const w = t(), u = state.update;
   const hero = animal('lion', { width: 94, height: 94, animation: chosen ? 'apJoy .55s ease-out, apBreathe 3.6s ease-in-out .55s infinite' : 'apBreathe 3.6s ease-in-out infinite' });
-  const badge = u.status === 'downloading' ? '' : '<span style="margin-left:auto;padding:3px 14px;border-radius:14px;background:#d2401a;color:#fff8d8;font:800 22px/1.2 \'Baloo 2\',sans-serif;letter-spacing:.06em;animation:apHopOnce 2.6s ease-in-out infinite">' + esc(w.updateNew) + '</span>';
+  const badge = u.status === 'downloading' || u.finish ? '' : '<span style="margin-left:auto;padding:3px 14px;border-radius:14px;background:#d2401a;color:#fff8d8;font:800 22px/1.2 \'Baloo 2\',sans-serif;letter-spacing:.06em;animation:apHopOnce 2.6s ease-in-out infinite">' + esc(w.updateNew) + '</span>';
   return '<div data-row="' + i + '" style="position:relative;flex:none;height:124px;border-radius:6px;background:#bfe36a;display:flex;align-items:center;cursor:pointer">' + glow(chosen) +
     (r.progress != null ? '<div style="position:absolute;left:0;top:0;bottom:0;border-radius:6px 0 0 6px;background:rgba(255,255,255,.45);width:' + (r.progress * 100) + '%"></div>' : '') +
     '<span style="position:relative;flex:none;width:44px;align-self:stretch;border-radius:6px 0 0 6px;background:#7cc22e;display:grid;place-items:center;font:800 24px/1 \'Baloo 2\',sans-serif;color:#fff8d8">★</span>' +
@@ -769,7 +773,7 @@ function updateRow(r, i, chosen) {
       '<div style="display:flex;align-items:center;gap:14px;padding-bottom:4px;border-bottom:2px solid rgba(255,255,255,.7)">' +
         '<span style="font-size:42px;line-height:46px;letter-spacing:.04em;white-space:nowrap;color:' + (chosen ? '#d2401a' : '#4a2c12') + '">' + esc(r.label) + '</span>' + badge + '</div>' +
       '<div style="display:flex;align-items:center;gap:10px;padding-bottom:5px;border-bottom:2px solid rgba(255,255,255,.7)">' +
-        '<span style="font:800 24px/1 \'Baloo 2\',sans-serif;letter-spacing:.06em;color:#3f6d12;white-space:nowrap">' + esc(w.updateLine(bareVersion(), u.version)) + '</span>' +
+        '<span style="font:800 24px/1 \'Baloo 2\',sans-serif;letter-spacing:.06em;color:#3f6d12;white-space:nowrap">' + esc(u.finish ? w.finishLine(u.version) : w.updateLine(bareVersion(), u.version)) + '</span>' +
         '<span style="flex:none;margin-left:auto;min-width:58px;box-sizing:border-box;text-align:center;padding:2px 12px;border-radius:8px;background:#5e3712;color:#fff3d0;font-size:19px;letter-spacing:.05em">' + esc(r.value) + '</span>' +
       '</div></div></div>';
 }
@@ -1379,6 +1383,13 @@ function receive(message) {
   const w = t();
   if (message.type === 'state') {
     for (const key of ['status', 'hasDisc', 'discId', 'error', 'controllers', 'version', 'controls', 'recompLauncher', 'whatsNewFor', 'saveStates']) if (key in message) state[key] = message[key];
+    // The program older than its page: an update put the new version in place but the program
+    // (another program still had it open; update.ps1 of v0.3.0 and before gave up after 5 seconds).
+    // It says its own version since v0.3.1. The Game tab's update row downloads this version again.
+    const program = message.launcherVersion;
+    if (!ANDROID && !state.recompLauncher && !state.update && isVersion(bareVersion()) &&
+        (program === undefined || (isVersion(program) && program !== bareVersion())))
+      state.update = { version: bareVersion(), finish: true, status: 'available', fraction: 0, error: '' };
     if (message.mods) state.modsOn = message.mods;
     if (message.modSettings) state.modSettings = message.modSettings;
     if (message.packs) state.packs = message.packs;

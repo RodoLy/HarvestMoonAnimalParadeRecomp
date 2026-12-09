@@ -166,7 +166,7 @@ jobs:
           # assets/launcher. ApkPack keeps both and adds the game next to them.
           mkdir -p "$shell/apk/lib/arm64-v8a" "$shell/apk/assets"
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang++" -std=c++17 -O2 \
-            -ffunction-sections -fdata-sections -shared -fPIC -static-libstdc++ -s \
+            "-DLAUNCHER_VERSION=\"$(tr -d '[:space:]' < VERSION)\"" -ffunction-sections -fdata-sections -shared -fPIC -static-libstdc++ -s \
             -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
             -o "$shell/apk/lib/arm64-v8a/liblauncher.so" launcher/host/launcher_core.cpp launcher/host/launcher_android.cpp
           cp -R launcher/web "$shell/apk/assets/launcher"
