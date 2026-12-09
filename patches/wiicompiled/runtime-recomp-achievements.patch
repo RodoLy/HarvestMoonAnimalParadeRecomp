@@ -42,7 +42,7 @@ index aa1e7e4..727a3dc 100644
      endif()
      add_custom_target(mkw_platform_paths_check DEPENDS mkw_platform)
 diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
-index 70b4a4d..9157ff9 100644
+index f0b6cbf..f0c3b84 100644
 --- a/runtime/cmake/PublicProducts.cmake
 +++ b/runtime/cmake/PublicProducts.cmake
 @@ -187,7 +187,10 @@ function(mkw_configure_product target)

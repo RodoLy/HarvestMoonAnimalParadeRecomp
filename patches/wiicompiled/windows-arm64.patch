@@ -257,3 +257,80 @@ index 6d06cf8..f553a02 100644
          -DependenciesDirectory $dependencies -AdditionalArguments @('-DMKW_BUILD_PRODUCTS=ON', "-DMKW_X86_CPU_PROFILE=$X86CpuProfile")
      Invoke-Checked $cmake $configure 'Configuring the production Windows runtime' `
          -WaitForProcessTree $false
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 70b4a4d..f0b6cbf 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -228,20 +228,28 @@ function(mkw_configure_product target)
+         target_link_libraries(${target} PRIVATE mkw::libco ${CMAKE_DL_LIBS})
+     endif()
+     if(MKW_PLATFORM_WINDOWS)
+-        # The runtime DLLs the product loads come from the x86_64 target sysroot beside the
+-        # compiler's bin directory (llvm-mingw/x86_64-w64-mingw32/bin), resolved from the compiler path
++        # The runtime DLLs the product loads come from the target sysroot beside the compiler's bin
++        # directory (llvm-mingw/x86_64-w64-mingw32/bin, or aarch64-w64-mingw32/bin when the game is
++        # built for ARM64, which is all an ARM64 package keeps of llvm-mingw), resolved from the compiler path
+         # instead of spawning the compiler for each DLL and product. The host compiler's own bin
+         # copies are deliberately never used: they belong to the compiler, not to the target.
+         if(NOT DEFINED MKW_LLVM_MINGW_TARGET_BIN)
+             get_filename_component(mkw_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+             get_filename_component(mkw_llvm_mingw_root "${mkw_compiler_bin}" DIRECTORY)
+-            set(MKW_LLVM_MINGW_TARGET_BIN "${mkw_llvm_mingw_root}/x86_64-w64-mingw32/bin")
++            get_filename_component(mkw_compiler_name "${CMAKE_CXX_COMPILER}" NAME)
++            if(mkw_compiler_name MATCHES "^aarch64-" OR
++               (NOT mkw_compiler_name MATCHES "^x86_64-" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$"))
++                set(mkw_llvm_mingw_target "aarch64-w64-mingw32")
++            else()
++                set(mkw_llvm_mingw_target "x86_64-w64-mingw32")
++            endif()
++            set(MKW_LLVM_MINGW_TARGET_BIN "${mkw_llvm_mingw_root}/${mkw_llvm_mingw_target}/bin")
+         endif()
+         foreach(runtime_dll libc++.dll libunwind.dll)
+             set(runtime_dll_path "${MKW_LLVM_MINGW_TARGET_BIN}/${runtime_dll}")
+             if(NOT EXISTS "${runtime_dll_path}")
+                 message(FATAL_ERROR
+-                    "llvm-mingw x86_64 target runtime DLL not found: ${runtime_dll_path}")
++                    "llvm-mingw target runtime DLL not found: ${runtime_dll_path}")
+             endif()
+             add_custom_command(TARGET ${target} POST_BUILD
+                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
+diff --git a/runtime/src/perf_stats.cpp b/runtime/src/perf_stats.cpp
+index 2def00b..f9f8dec 100644
+--- a/runtime/src/perf_stats.cpp
++++ b/runtime/src/perf_stats.cpp
+@@ -174,10 +174,20 @@ void RecordHistory(Clock::time_point now, Clock::duration wait, const FrameTimin
+     g_historyLast = now;
+ }
+ 
+-// CPU time used by the calling thread, or -1 if unavailable: TSC cycles on Windows (GetThreadTimes
+-// only charges whole scheduler ticks, too coarse for one window), nanoseconds elsewhere.
++// CPU time used by the calling thread, or -1 if unavailable: TSC cycles on Windows x64 (GetThreadTimes
++// only charges whole scheduler ticks, too coarse for one window), nanoseconds elsewhere. Windows on ARM
++// has no TSC to read, so there it takes GetThreadTimes' 100 ns units, coarse as they are.
+ int64_t ThreadCpuTicks() noexcept {
+-#if defined(_WIN32)
++#if defined(_WIN32) && !(defined(__x86_64__) || defined(_M_X64))
++    FILETIME created{}, exited{}, kernel{}, user{};
++    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
++        return -1;
++    }
++    const auto ticks = [](const FILETIME& time) {
++        return (static_cast<int64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
++    };
++    return ticks(kernel) + ticks(user);
++#elif defined(_WIN32)
+     ULONG64 cycles = 0;
+     return QueryThreadCycleTime(GetCurrentThread(), &cycles) ? static_cast<int64_t>(cycles) : -1;
+ #else
+@@ -191,7 +201,10 @@ int64_t ThreadCpuTicks() noexcept {
+ 
+ // ThreadCpuTicks per millisecond over the window ending now, or 0 when not yet known.
+ double TicksPerMs(Clock::time_point now) noexcept {
+-#if defined(_WIN32)
++#if defined(_WIN32) && !(defined(__x86_64__) || defined(_M_X64))
++    (void)now;
++    return 1e4; // GetThreadTimes counts in 100 ns units
++#elif defined(_WIN32)
+     const int64_t tsc = static_cast<int64_t>(__rdtsc());
+     const double ms = std::chrono::duration<double, std::milli>(now - g_window.logged).count();
+     const double rate = g_window.logged != Clock::time_point{} && ms > 0 ? (tsc - g_window.loggedTsc) / ms : 0;
