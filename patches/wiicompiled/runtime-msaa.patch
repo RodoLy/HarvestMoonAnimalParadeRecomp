@@ -1,5 +1,5 @@
 diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
-index 5a13f3e..dcb06da 100644
+index bf6eb2a..0ba9321 100644
 --- a/runtime/include/runtime_config.h
 +++ b/runtime/include/runtime_config.h
 @@ -53,6 +53,8 @@ struct RuntimeUserConfig {
@@ -11,7 +11,7 @@ index 5a13f3e..dcb06da 100644
      std::optional<bool> showFps;
      std::optional<bool> debugOverlay;
      // Unlocks the Advanced debug options in the settings overlay; hand-edited only.
-@@ -577,6 +579,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
+@@ -583,6 +585,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
      config.fastForwardButton = FindConfigValue<std::string>(document, "speed", "fast_forward_button");
      config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
      config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
@@ -22,7 +22,7 @@ index 5a13f3e..dcb06da 100644
      if (auto value = FindConfigUint(document, "video", "disabled_post_processing_paths");
          value && (*value & ~0x10u) == 0) {
          config.disabledPostProcessingPaths = *value & 0x10u;
-@@ -810,6 +816,14 @@ inline bool SetDisableCopyFilter(bool value) {
+@@ -816,6 +822,14 @@ inline bool SetDisableCopyFilter(bool value) {
      return WriteSetting("video", "disable_copy_filter", value ? "true" : "false");
  }
  
@@ -37,7 +37,7 @@ index 5a13f3e..dcb06da 100644
  inline bool SetLanguage(std::string value) {
      if (!IsSupportedLanguage(value)) {
          return false;
-@@ -1272,6 +1286,10 @@ inline bool TextureDumps(bool fallback = false) {
+@@ -1278,6 +1292,10 @@ inline bool TextureDumps(bool fallback = false) {
      return Get().textureDumps.value_or(fallback);
  }
  
@@ -48,7 +48,7 @@ index 5a13f3e..dcb06da 100644
  inline uint32_t DisabledPostProcessingPaths(uint32_t fallback = 0) {
      return Get().disabledPostProcessingPaths.value_or(fallback) & 0x10u;
  }
-@@ -1387,6 +1405,9 @@ inline void LogLoadedConfig() {
+@@ -1393,6 +1411,9 @@ inline void LogLoadedConfig() {
              if (config.textureDumps) {
                  std::cout << " texture_dumps=" << (*config.textureDumps ? "true" : "false");
              }
@@ -72,10 +72,10 @@ index 395126f..fa79a93 100644
          // once during aurora_initialize, so both knobs only take effect on the next launch.
          // Dumps name each unmatched texture the way its replacement would have to be named,
 diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
-index c2c67e7..d548023 100644
+index aa294df..24a546e 100644
 --- a/runtime/src/settings_overlay.cpp
 +++ b/runtime/src/settings_overlay.cpp
-@@ -1306,6 +1306,42 @@ void DrawGraphicsApiChoice() {
+@@ -1302,6 +1302,42 @@ void DrawGraphicsApiChoice() {
      }
  }
  
@@ -118,7 +118,7 @@ index c2c67e7..d548023 100644
  // The game's language, as the console reports it (SCGetLanguage, in hle/sc.cpp). The game reads it
  // while it starts, so the choice is saved to Config.toml and applies after a restart. Each name is
  // written in its own language, so a player can find theirs.
-@@ -1553,6 +1589,7 @@ void DrawGraphicsSettings() {
+@@ -1539,6 +1575,7 @@ void DrawGraphicsSettings() {
      ImGui::Separator();
      ImGui::Text("Graphics API in use: %s", GraphicsApiDisplayName());
      DrawGraphicsApiChoice();

@@ -1,5 +1,5 @@
 diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
-index dcb06da..4246501 100644
+index 0ba9321..57c104b 100644
 --- a/runtime/include/runtime_config.h
 +++ b/runtime/include/runtime_config.h
 @@ -93,9 +93,11 @@ struct RuntimeUserConfig {
@@ -17,7 +17,7 @@ index dcb06da..4246501 100644
      std::optional<std::string> discordClientId;
      std::optional<std::string> nandRoot;
      std::optional<std::string> dvdRoot;
-@@ -372,10 +374,10 @@ inline void EnsureConfigFile() {
+@@ -373,10 +375,10 @@ inline void EnsureConfigFile() {
                "steam_input_override = true\n"
                "# steam_input_app_id = 480\n\n"
                "[discord]\n"
@@ -32,7 +32,7 @@ index dcb06da..4246501 100644
                "# client_id = \"123456789012345678\"\n\n"
                "[paths]\n"
                "# dvd_root = \"D:\\\\MarioKartWii\\\\DATA\"\n"
-@@ -1341,11 +1343,11 @@ inline std::string RetroRewindRoot(std::string fallback = "") {
+@@ -1347,11 +1349,11 @@ inline std::string RetroRewindRoot(std::string fallback = "") {
      return Get().retroRewindRoot.value_or(std::move(fallback));
  }
  

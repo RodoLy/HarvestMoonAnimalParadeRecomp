@@ -890,7 +890,7 @@ index bbd2ec7..7f432bc 100644
      }
      WaitScope(const WaitScope&) = delete;
 diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
-index 54db60b..5a13f3e 100644
+index 54db60b..bf6eb2a 100644
 --- a/runtime/include/runtime_config.h
 +++ b/runtime/include/runtime_config.h
 @@ -58,6 +58,14 @@ struct RuntimeUserConfig {
@@ -951,17 +951,19 @@ index 54db60b..5a13f3e 100644
  inline bool IsSupportedGraphicsApi(std::string_view value) {
  #if defined(__APPLE__)
      static constexpr std::array<std::string_view, 2> values{"auto", "metal"};
-@@ -177,7 +207,8 @@ inline bool IsSupportedDisplayMode(std::string_view value) {
+@@ -176,8 +206,10 @@ inline bool IsSupportedDisplayMode(std::string_view value) {
+     return std::find(values.begin(), values.end(), value) != values.end();
  }
  
++// This game runs at 30 FPS, and the interpolator inserts at most five frames between two of its frames
++// (30 * 6 = 180), so the targets above 180 that WiiCompiled offers for 60 FPS games show nothing more.
  inline bool IsSupportedFrameInterpolationFps(uint32_t value) {
 -    return value == 0 || value == 120 || value == 180 || value == 240 || value == 300 || value == 360;
-+    return value == 0 || value == 60 || value == 120 || value == 180 || value == 240 || value == 300 ||
-+           value == 360;
++    return value == 0 || value == 60 || value == 120 || value == 180;
  }
  
  inline std::optional<std::filesystem::path> ExecutableDirectory() {
-@@ -196,6 +227,13 @@ inline std::optional<std::filesystem::path> ExecutableDirectory() {
+@@ -196,6 +228,13 @@ inline std::optional<std::filesystem::path> ExecutableDirectory() {
      }
  #elif defined(__APPLE__)
      return RuntimePlatform::ExecutableDirectory();
@@ -975,7 +977,7 @@ index 54db60b..5a13f3e 100644
  #else
      // /proc/self/exe is a Linux-specific magic symlink to the running executable; readlink()
      // does not NUL-terminate and silently truncates if the buffer is too small, so this grows
-@@ -310,6 +348,10 @@ inline void EnsureConfigFile() {
+@@ -310,6 +349,10 @@ inline void EnsureConfigFile() {
                "# replacement would need. Both are read once, at startup.\n"
                "texture_replacements = false\n"
                "texture_dumps = false\n\n"
@@ -986,7 +988,25 @@ index 54db60b..5a13f3e 100644
                "[audio]\n"
                "volume = 1.0\n"
                "music_volume = 1.0\n"
-@@ -493,6 +535,46 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
+@@ -479,9 +522,14 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
+         value && IsSupportedDisplayMode(*value)) {
+         config.displayMode = *value;
+     }
+-    if (auto value = FindConfigUint(document, "video", "frame_interpolation_fps");
+-        value && IsSupportedFrameInterpolationFps(*value)) {
+-        config.frameInterpolationFps = *value;
++    if (auto value = FindConfigUint(document, "video", "frame_interpolation_fps")) {
++        // 240, 300 and 360 were offered for a while; they come out the same as 180 here.
++        if (*value == 240 || *value == 300 || *value == 360) {
++            *value = 180;
++        }
++        if (IsSupportedFrameInterpolationFps(*value)) {
++            config.frameInterpolationFps = *value;
++        }
+     }
+     config.metalFxSpatialUpscaling =
+         FindConfigValue<bool>(document, "video", "metalfx_spatial_upscaling");
+@@ -493,6 +541,46 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
      config.debugOverlay = FindConfigValue<bool>(document, "video", "debug_overlay");
      config.debugOptions = FindConfigValue<bool>(document, "video", "debug_options");
      config.lateTickStart = FindConfigValue<bool>(document, "video", "late_tick_start");
@@ -1033,7 +1053,7 @@ index 54db60b..5a13f3e 100644
      config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
      config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
      if (auto value = FindConfigUint(document, "video", "disabled_post_processing_paths");
-@@ -705,6 +787,14 @@ inline bool SetDisplayMode(std::string value) {
+@@ -705,6 +793,14 @@ inline bool SetDisplayMode(std::string value) {
      return WriteSetting("video", "display_mode", FormatString(value));
  }
  
@@ -1048,7 +1068,7 @@ index 54db60b..5a13f3e 100644
  inline bool SetSkipUnreadyPipelines(bool value) {
      Mutable().skipUnreadyPipelines = value;
      return WriteSetting("video", "skip_unready_pipelines", value ? "true" : "false");
-@@ -720,6 +810,34 @@ inline bool SetDisableCopyFilter(bool value) {
+@@ -720,6 +816,34 @@ inline bool SetDisableCopyFilter(bool value) {
      return WriteSetting("video", "disable_copy_filter", value ? "true" : "false");
  }
  
@@ -1083,7 +1103,7 @@ index 54db60b..5a13f3e 100644
  inline bool SetShowFps(bool value) {
      Mutable().showFps = value;
      return WriteSetting("video", "show_fps", value ? "true" : "false");
-@@ -1062,6 +1180,64 @@ inline bool DisableCopyFilter(bool fallback = true) {
+@@ -1062,6 +1186,64 @@ inline bool DisableCopyFilter(bool fallback = true) {
      return Get().disableCopyFilter.value_or(fallback);
  }
  
@@ -1148,7 +1168,7 @@ index 54db60b..5a13f3e 100644
  inline bool ShowFps(bool fallback = true) {
      return Get().showFps.value_or(fallback);
  }
-@@ -1081,6 +1257,11 @@ inline bool LateTickStart(bool fallback = false) {
+@@ -1081,6 +1263,11 @@ inline bool LateTickStart(bool fallback = false) {
      return Get().lateTickStart.value_or(fallback);
  }
  
@@ -9356,7 +9376,7 @@ index 0000000..478973a
 +
 +#endif // __ANDROID__ && MKW_HAVE_NOD
 diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
-index b93330c..c2c67e7 100644
+index b93330c..aa294df 100644
 --- a/runtime/src/settings_overlay.cpp
 +++ b/runtime/src/settings_overlay.cpp
 @@ -1,4 +1,8 @@
@@ -9377,7 +9397,7 @@ index b93330c..c2c67e7 100644
  #include "runtime_log.h"
  #include "wiimote_host.h"
  
-@@ -95,16 +101,18 @@ bool g_audioMixWorker = RuntimeConfigFile::AudioMixWorkerEnabled(true);
+@@ -95,16 +101,12 @@ bool g_audioMixWorker = RuntimeConfigFile::AudioMixWorkerEnabled(true);
  bool g_attenuateMusicWhenMediaPlays = RuntimeConfigFile::AttenuateMusicWhenMediaPlays(false);
  int g_frameInterpolationMode = [] {
      switch (RuntimeConfigFile::FrameInterpolationFps(0)) {
@@ -9391,26 +9411,27 @@ index b93330c..c2c67e7 100644
 +    case 180:
          return 3;
 -    case 300:
-+    case 240:
-         return 4;
+-        return 4;
 -    case 360:
-+    case 300:
-         return 5;
-+    case 360:
-+        return 6;
+-        return 5;
      default:
          return 0;
      }
-@@ -129,7 +137,7 @@ const bool g_debugOptions = RuntimeConfigFile::DebugOptions(false);
+@@ -127,9 +129,11 @@ bool g_showFps = RuntimeConfigFile::ShowFps(true);
+ // that it stays off even if debug_overlay was saved as true earlier.
+ const bool g_debugOptions = RuntimeConfigFile::DebugOptions(false);
  bool g_debugOverlay = g_debugOptions && RuntimeConfigFile::DebugOverlay(false);
- bool g_lateTickStart = RuntimeConfigFile::LateTickStart(false);
+-bool g_lateTickStart = RuntimeConfigFile::LateTickStart(false);
++// WiiCompiled's low-latency input (late tick start) stays off in this game and is not offered: it was
++// made for a game that runs at 60 FPS, and here it only adds the risk of a frame shown late.
++bool g_lateTickStart = false;
  bool g_forceAspect = RuntimeConfigFile::ForceAspectEnabled();
 -bool g_widescreen = RuntimeConfigFile::WidescreenEnabled(true);
 +bool g_widescreen = RuntimeConfigFile::WidescreenEnabled(!GuestRegion::IsForeignGame());
  #if defined(__APPLE__)
  bool g_metalFxSpatialUpscaling = RuntimeConfigFile::MetalFxSpatialUpscaling(false);
  #endif
-@@ -194,12 +202,14 @@ Clock::time_point g_bootShaderWaitStart{};
+@@ -194,12 +198,14 @@ Clock::time_point g_bootShaderWaitStart{};
  constexpr uint32_t kBootShaderNoticeThreshold = 100;
  constexpr auto kBootShaderWaitLimit = std::chrono::minutes(3);
  
@@ -9424,11 +9445,11 @@ index b93330c..c2c67e7 100644
  }};
  
 -constexpr std::array<uint32_t, 6> kFrameInterpolationTargetFps{0, 120, 180, 240, 300, 360};
-+constexpr std::array<uint32_t, 7> kFrameInterpolationTargetFps{0, 60, 120, 180, 240, 300, 360};
++constexpr std::array<uint32_t, 4> kFrameInterpolationTargetFps{0, 60, 120, 180};
  
  bool IsHighResolutionScale(float scale) {
      return std::fabs(scale - 6.0f) < 0.001f || std::fabs(scale - 8.0f) < 0.001f;
-@@ -452,7 +462,19 @@ const char* KeyBindingName(int scancode) {
+@@ -452,7 +458,19 @@ const char* KeyBindingName(int scancode) {
      }
  }
  
@@ -9449,7 +9470,7 @@ index b93330c..c2c67e7 100644
  struct RebindState {
      bool active = false;
      bool openPopup = false;
-@@ -484,7 +506,7 @@ void BeginRebind(RebindKind kind, uint16_t target, const char* label, bool secon
+@@ -484,7 +502,7 @@ void BeginRebind(RebindKind kind, uint16_t target, const char* label, bool secon
      std::copy_n(keys, std::min(count, static_cast<int>(g_rebind.keys.size())), g_rebind.keys.begin());
      g_rebind.mouse = SDL_GetMouseState(nullptr, nullptr);
      const int index = PADGetIndexForPort(g_rebind.port);
@@ -9458,7 +9479,7 @@ index b93330c..c2c67e7 100644
          if (auto* pad = PADGetSDLGamepadForIndex(index)) {
              g_rebind.instance = SDL_GetGamepadID(pad);
              for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i)
-@@ -497,6 +519,18 @@ void BeginRebind(RebindKind kind, uint16_t target, const char* label, bool secon
+@@ -497,6 +515,18 @@ void BeginRebind(RebindKind kind, uint16_t target, const char* label, bool secon
  
  void CompleteRebind(uint32_t value) {
      const auto& capture = g_rebind;
@@ -9477,7 +9498,7 @@ index b93330c..c2c67e7 100644
      if (capture.kind == RebindKind::Controller) {
          const int index = PADGetIndexForPort(capture.port);
          auto* pad = index >= 0 ? PADGetSDLGamepadForIndex(index) : nullptr;
-@@ -544,9 +578,9 @@ void DrawRebindPrompt() {
+@@ -544,9 +574,9 @@ void DrawRebindPrompt() {
      }
      if (g_rebind.active) {
          ImGui::Text("Rebind: %s", g_rebind.label.c_str());
@@ -9489,7 +9510,7 @@ index b93330c..c2c67e7 100644
                  ? "Press a keyboard key."
                  : "Press a keyboard key or click a mouse button.");
          ImGui::TextUnformatted("Release any held input first. Backspace or Delete clears the mapping.");
-@@ -559,9 +593,9 @@ void DrawRebindPrompt() {
+@@ -559,9 +589,9 @@ void DrawRebindPrompt() {
          // UI clicks must not become mouse bindings (buttons activate on release).
          const bool overControl = ImGui::IsAnyItemHovered();
          if (g_rebind.active && (clear || remaining <= 0.0f)) {
@@ -9501,7 +9522,7 @@ index b93330c..c2c67e7 100644
              int count = 0;
              const bool* keys = SDL_GetKeyboardState(&count);
              for (int i = 1; i < std::min(count, static_cast<int>(SDL_SCANCODE_COUNT)) && g_rebind.active; ++i) {
-@@ -571,9 +605,10 @@ void DrawRebindPrompt() {
+@@ -571,9 +601,10 @@ void DrawRebindPrompt() {
              const uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
              for (int i = 1; i <= 5 && g_rebind.active; ++i)
                  if (!overControl && g_rebind.kind != RebindKind::MuteHotkey &&
@@ -9513,7 +9534,7 @@ index b93330c..c2c67e7 100644
              auto* pad = SDL_GetGamepadFromID(g_rebind.instance);
              if (pad != nullptr) {
                  for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT && g_rebind.active; ++i) {
-@@ -604,17 +639,26 @@ void DrawKeyBinding(const char* label, int scancode, RebindKind kind, uint16_t t
+@@ -604,17 +635,26 @@ void DrawKeyBinding(const char* label, int scancode, RebindKind kind, uint16_t t
  }
  
  void ApplyKeyboardPreset(uint32_t port) {
@@ -9546,7 +9567,7 @@ index b93330c..c2c67e7 100644
      };
      uint32_t axisCount = 0;
      auto* mappings = PADGetKeyAxisBindings(port, &axisCount);
-@@ -643,11 +687,16 @@ void SetKeyboardActive(uint32_t port, bool active) {
+@@ -643,11 +683,16 @@ void SetKeyboardActive(uint32_t port, bool active) {
  
  void DrawKeyboardSettings(uint32_t port) {
      PushMenuTextWrap();
@@ -9565,7 +9586,7 @@ index b93330c..c2c67e7 100644
      uint32_t count = 0;
      auto* buttons = PADGetKeyButtonBindings(port, &count);
      ImGui::SeparatorText("Buttons");
-@@ -745,6 +794,37 @@ void DrawExpressionSettings() {
+@@ -745,6 +790,37 @@ void DrawExpressionSettings() {
      }
  }
  
@@ -9603,7 +9624,7 @@ index b93330c..c2c67e7 100644
  void DrawRumbleSettings() {
      ImGui::Separator();
      if (ImGui::Checkbox("Controller vibration", &g_rumbleEnabled)) {
-@@ -1083,6 +1163,7 @@ void DrawControllerSettings() {
+@@ -1083,6 +1159,7 @@ void DrawControllerSettings() {
      ImGui::Spacing();
      controller_mapping_wizard::DrawSetupList();
      DrawWiiRemoteSetup();
@@ -9611,7 +9632,7 @@ index b93330c..c2c67e7 100644
      DrawRumbleSettings();
  }
  
-@@ -1093,22 +1174,25 @@ void DrawAudioSettings() {
+@@ -1093,22 +1170,25 @@ void DrawAudioSettings() {
          AudioBackend::Instance().SetMasterVolume(volume);
          RuntimeConfigFile::SetAudioVolume(volume);
      }
@@ -9641,7 +9662,7 @@ index b93330c..c2c67e7 100644
          const float volume = static_cast<float>(g_voicesVolumePercent) / 100.0f;
          MusicAttenuation::SetVoicesVolume(volume);
          RuntimeConfigFile::SetVoicesVolume(volume);
-@@ -1133,6 +1217,9 @@ void DrawAudioSettings() {
+@@ -1133,6 +1213,9 @@ void DrawAudioSettings() {
              "Runs the AX/DSP voice mix off the game thread. Turn this off if you "
              "suspect an audio problem; the mix then runs inline as it used to.");
      }
@@ -9651,7 +9672,7 @@ index b93330c..c2c67e7 100644
      ImGui::Separator();
      if (ImGui::Checkbox("Mute game music while external media is playing",
                          &g_attenuateMusicWhenMediaPlays)) {
-@@ -1163,24 +1250,145 @@ void DrawAudioSettings() {
+@@ -1163,24 +1246,145 @@ void DrawAudioSettings() {
      }
  }
  
@@ -9810,7 +9831,7 @@ index b93330c..c2c67e7 100644
      ImGui::Separator();
      struct EffectFlag {
          const char* label;
-@@ -1191,6 +1399,9 @@ void DrawGraphicsSettings() {
+@@ -1191,6 +1395,9 @@ void DrawGraphicsSettings() {
      }};
  
      for (const auto& effect : kEffectFlags) {
@@ -9820,7 +9841,7 @@ index b93330c..c2c67e7 100644
          bool disabled = (g_disabledPostProcessingPaths & effect.flag) != 0;
          if (ImGui::Checkbox(effect.label, &disabled)) {
              if (disabled) {
-@@ -1202,8 +1413,10 @@ void DrawGraphicsSettings() {
+@@ -1202,8 +1409,10 @@ void DrawGraphicsSettings() {
              RuntimeConfigFile::SetDisabledPostProcessingPaths(g_disabledPostProcessingPaths);
          }
      }
@@ -9833,12 +9854,12 @@ index b93330c..c2c67e7 100644
      static constexpr const char* kDisplayModes[] = {
          "Windowed",
          "Borderless fullscreen",
-@@ -1225,12 +1438,12 @@ void DrawGraphicsSettings() {
+@@ -1225,12 +1434,12 @@ void DrawGraphicsSettings() {
              "rate (60 Hz, or the frame interpolation target).");
      }
      constexpr std::array<const char*, kFrameInterpolationTargetFps.size()> kFrameInterpolationModes{
 -        "Off", "120 FPS", "180 FPS", "240 FPS", "300 FPS", "360 FPS",
-+        "Off", "60 FPS", "120 FPS", "180 FPS", "240 FPS", "300 FPS", "360 FPS",
++        "Off", "60 FPS", "120 FPS", "180 FPS",
      };
      const char* currentFrameInterpolationMode =
          kFrameInterpolationModes[static_cast<size_t>(g_frameInterpolationMode)];
@@ -9848,7 +9869,24 @@ index b93330c..c2c67e7 100644
          for (int mode = 0; mode < static_cast<int>(kFrameInterpolationModes.size()); ++mode) {
              const bool selected = g_frameInterpolationMode == mode;
              if (ImGui::Selectable(kFrameInterpolationModes[static_cast<size_t>(mode)], selected)) {
-@@ -1333,8 +1546,13 @@ void DrawGraphicsSettings() {
+@@ -1310,16 +1519,6 @@ void DrawGraphicsSettings() {
+         RuntimeConfigFile::SetShowFps(g_showFps);
+     }
+     ImGui::EndDisabled();
+-    ImGui::Separator();
+-    if (ImGui::Checkbox("Low-latency input (may stutter on slower PCs)", &g_lateTickStart)) {
+-        VI_HLE_SetLateTickStart(g_lateTickStart);
+-        RuntimeConfigFile::SetLateTickStart(g_lateTickStart);
+-    }
+-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
+-    ImGui::TextDisabled("Reads your input just before each frame instead of right after the last one, cutting "
+-                        "input lag by about 10 ms. A frame that does not finish in time is shown one frame "
+-                        "late, so turn this off if you see stutter.");
+-    ImGui::PopTextWrapPos();
+     if (g_debugOptions) {
+         ImGui::Separator();
+         ImGui::TextUnformatted("Advanced");
+@@ -1333,8 +1532,13 @@ void DrawGraphicsSettings() {
              "interpolation health and renderer stats. Forces Show FPS on.");
          ImGui::PopTextWrapPos();
      }
@@ -9863,7 +9901,7 @@ index b93330c..c2c67e7 100644
  }
  
  namespace debug_overlay {
-@@ -1945,6 +2163,18 @@ void DrawTopBar() {
+@@ -1945,6 +2149,18 @@ void DrawTopBar() {
          ImGui::EndMenu();
      }
  
@@ -9882,7 +9920,7 @@ index b93330c..c2c67e7 100644
      const ImGuiStyle& style = ImGui::GetStyle();
      const float hideWidth = ImGui::CalcTextSize("Hide (F10)").x + style.FramePadding.x * 2.0f;
      const float exitWidth = ImGui::CalcTextSize("X").x + style.FramePadding.x * 2.0f;
-@@ -2071,11 +2301,17 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+@@ -2071,11 +2287,17 @@ void HandleEvents(const AuroraEvent* events) noexcept {
              continue;
          }
          controller_mapping_wizard::HandleSdlEvent(ev->sdl);
@@ -9901,7 +9939,7 @@ index b93330c..c2c67e7 100644
          if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_F10)) {
              SetTopBarVisible(!g_topBarVisible);
              ApplyInputBlockState();
-@@ -2140,11 +2376,25 @@ void Draw() noexcept {
+@@ -2140,11 +2362,25 @@ void Draw() noexcept {
      DrawExitPrompt();
      DrawRestartPrompt();
      controller_mapping_wizard::Draw();

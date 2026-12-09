@@ -80,7 +80,7 @@ index ae75169..34f0428 100644
      }
  
 diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
-index d548023..f93ec6d 100644
+index 24a546e..c49e837 100644
 --- a/runtime/src/settings_overlay.cpp
 +++ b/runtime/src/settings_overlay.cpp
 @@ -21,7 +21,10 @@
@@ -111,7 +111,7 @@ index d548023..f93ec6d 100644
  bool g_exitPromptOpen = false;
  bool g_restartPromptOpen = false;
  bool g_rumbleEnabled = RuntimeConfigFile::RumbleEnabled(true);
-@@ -118,6 +131,11 @@ int g_frameInterpolationMode = [] {
+@@ -112,6 +125,11 @@ int g_frameInterpolationMode = [] {
      }
  }();
  int g_displayMode = [] {
@@ -123,7 +123,7 @@ index d548023..f93ec6d 100644
      const std::string mode = RuntimeConfigFile::DisplayMode("windowed");
      if (mode == "borderless") {
          return static_cast<int>(AURORA_DISPLAY_MODE_BORDERLESS);
-@@ -394,7 +412,7 @@ void DrawWiiRemoteSetup() {
+@@ -390,7 +408,7 @@ void DrawWiiRemoteSetup() {
          ImGui::SetTooltip("While no Wii Remote is connected, keep searching for one in pairing mode.\n"
                            "Searching can briefly disturb Bluetooth headphones.");
      }
@@ -132,7 +132,7 @@ index d548023..f93ec6d 100644
      int sensorBar = g_wiiSensorBarAbove ? 1 : 0;
      if (ImGui::Combo("Sensor bar", &sensorBar, "Below TV\0Above TV\0")) {
          g_wiiSensorBarAbove = sensorBar == 1;
-@@ -403,7 +421,7 @@ void DrawWiiRemoteSetup() {
+@@ -399,7 +417,7 @@ void DrawWiiRemoteSetup() {
      if (ImGui::IsItemHovered()) {
          ImGui::SetTooltip("Takes effect the next time the game starts.");
      }
@@ -141,7 +141,7 @@ index d548023..f93ec6d 100644
      if (ImGui::SliderInt("Pointer sensitivity", &g_wiiIrSensitivity, 1, 5, "%d", ImGuiSliderFlags_AlwaysClamp)) {
          RuntimeConfigFile::SetWiiIrSensitivity(g_wiiIrSensitivity);
      }
-@@ -776,7 +794,7 @@ void DrawExpressionSettings() {
+@@ -772,7 +790,7 @@ void DrawExpressionSettings() {
      for (size_t i = 0; i < InputBindings::kControls.size(); ++i) {
          ImGui::PushID(static_cast<int>(i) + 2000);
          std::string& text = buffers[i];
@@ -150,7 +150,7 @@ index d548023..f93ec6d 100644
          if (ImGui::InputText(InputBindings::kControls[i].label, text.data(), text.capacity() + 1,
                               ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
                               ExpressionResizeCallback, &text)) {
-@@ -814,7 +832,7 @@ void DrawFastForwardSettings() {
+@@ -810,7 +828,7 @@ void DrawFastForwardSettings() {
      const std::string caption = std::string(buttonName) + "##fastforwardbutton";
      const bool havePad = PADGetIndexForPort(static_cast<uint32_t>(g_controllerPort)) >= 0;
      ImGui::BeginDisabled(!havePad);
@@ -159,7 +159,7 @@ index d548023..f93ec6d 100644
          BeginRebind(RebindKind::FastForwardButton, 0, "Fast-forward button");
      }
      ImGui::EndDisabled();
-@@ -880,7 +898,7 @@ void DrawMotionTrickSettings(uint32_t port) {
+@@ -876,7 +894,7 @@ void DrawMotionTrickSettings(uint32_t port) {
  
      ImGui::Indent();
      int sensitivity = MotionTrick::Sensitivity();
@@ -168,7 +168,7 @@ index d548023..f93ec6d 100644
      if (ImGui::SliderInt("Sensitivity##motion", &sensitivity, MotionTrick::kMinSensitivity,
                           MotionTrick::kMaxSensitivity, "%d", ImGuiSliderFlags_AlwaysClamp)) {
          MotionTrick::SetSensitivity(sensitivity);
-@@ -1168,7 +1186,7 @@ void DrawControllerSettings() {
+@@ -1164,7 +1182,7 @@ void DrawControllerSettings() {
  }
  
  void DrawAudioSettings() {
@@ -177,7 +177,7 @@ index d548023..f93ec6d 100644
      if (ImGui::SliderInt("Master", &g_audioVolumePercent, 0, 100, "%d%%")) {
          const float volume = static_cast<float>(g_audioVolumePercent) / 100.0f;
          AudioBackend::Instance().SetMasterVolume(volume);
-@@ -1458,7 +1476,9 @@ void DrawGraphicsSettings() {
+@@ -1454,7 +1472,9 @@ void DrawGraphicsSettings() {
          "Borderless fullscreen",
          "Exclusive fullscreen",
      };
@@ -188,7 +188,7 @@ index d548023..f93ec6d 100644
          const auto mode = static_cast<AuroraDisplayMode>(g_displayMode);
          aurora_set_display_mode(mode);
          const AuroraDisplayMode activeMode = aurora_get_display_mode();
-@@ -2074,7 +2094,7 @@ void DrawStartupScreen() {
+@@ -2060,7 +2080,7 @@ void DrawStartupScreen() {
              ImGui::TextUnformatted(line);
              nextY = ImGui::GetCursorPosY() + 4.0f;
          }
@@ -197,7 +197,7 @@ index d548023..f93ec6d 100644
          ImGui::SetWindowFontScale(0.8f);
          const ImVec2 hintSize = ImGui::CalcTextSize(kHint);
          ImGui::SetCursorPos(ImVec2(std::max(0.0f, (viewport->Size.x - hintSize.x) * 0.5f), nextY));
-@@ -2105,9 +2125,9 @@ void DrawExitPrompt() {
+@@ -2091,9 +2111,9 @@ void DrawExitPrompt() {
      if (g_exitPromptOpen && !ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
      if (!ImGui::BeginPopupModal(kTitle, &g_exitPromptOpen, ImGuiWindowFlags_AlwaysAutoResize)) return;
      ImGui::TextUnformatted("Quit the game?");
@@ -209,7 +209,7 @@ index d548023..f93ec6d 100644
      if (!g_exitPromptOpen) ImGui::CloseCurrentPopup();
      ImGui::EndPopup();
  }
-@@ -2118,9 +2138,9 @@ void DrawRestartPrompt() {
+@@ -2104,9 +2124,9 @@ void DrawRestartPrompt() {
      if (!ImGui::BeginPopupModal(kTitle, &g_restartPromptOpen, ImGuiWindowFlags_AlwaysAutoResize)) return;
      ImGui::TextUnformatted(g_wiiRemotesEnabled ? "Wii Remotes will be used after you restart the game."
                                                 : "Wii Remotes will stop being used after you restart the game.");
@@ -221,7 +221,7 @@ index d548023..f93ec6d 100644
      if (!g_restartPromptOpen) ImGui::CloseCurrentPopup();
      ImGui::EndPopup();
  }
-@@ -2143,8 +2163,11 @@ void DrawTopBar() {
+@@ -2129,8 +2149,11 @@ void DrawTopBar() {
                       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                       ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
                       ImGuiWindowFlags_NoFocusOnAppearing)) {
@@ -235,7 +235,7 @@ index d548023..f93ec6d 100644
              ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(line).x) * 0.5f);
              ImGui::TextUnformatted(line);
          }
-@@ -2152,8 +2175,11 @@ void DrawTopBar() {
+@@ -2138,8 +2161,11 @@ void DrawTopBar() {
      ImGui::End();
      if (!ImGui::BeginMainMenuBar()) return;
  
@@ -249,7 +249,7 @@ index d548023..f93ec6d 100644
      const auto resolutionIt = std::find_if(kResolutions.begin(), kResolutions.end(), [](const ResolutionItem& item) {
          return std::fabs(item.scale - g_resolutionScale) < 0.001f;
      });
-@@ -2179,7 +2205,7 @@ void DrawTopBar() {
+@@ -2165,7 +2191,7 @@ void DrawTopBar() {
      }
  
      ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y * 0.75f));
@@ -258,7 +258,7 @@ index d548023..f93ec6d 100644
          DrawControllerSettings();
          // Nest capture under this menu so opening/closing the modal preserves
          // the settings popup and its current port and scroll position.
-@@ -2213,11 +2239,12 @@ void DrawTopBar() {
+@@ -2199,11 +2225,12 @@ void DrawTopBar() {
      }
  
      const ImGuiStyle& style = ImGui::GetStyle();
@@ -273,7 +273,7 @@ index d548023..f93ec6d 100644
          SetTopBarVisible(false);
      }
      if (ImGui::MenuItem("X")) {
-@@ -2242,6 +2269,71 @@ bool IsToggleKey(const SDL_Event& event, SDL_Scancode code) {
+@@ -2228,6 +2255,71 @@ bool IsToggleKey(const SDL_Event& event, SDL_Scancode code) {
      return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == code;
  }
  
@@ -345,7 +345,7 @@ index d548023..f93ec6d 100644
  bool IsMouseActivity(const SDL_Event& event) {
      switch (event.type) {
      case SDL_EVENT_MOUSE_MOTION:
-@@ -2291,9 +2383,46 @@ void ApplyInputBlockState() {
+@@ -2277,9 +2369,46 @@ void ApplyInputBlockState() {
      PADBlockInput(blocked);
      InputBindings::SetInputBlocked(blocked);
  }
@@ -392,7 +392,7 @@ index d548023..f93ec6d 100644
      PAD_HLE_SetRumbleEnabled(g_rumbleEnabled);
      InputBindings::Reload();
      controller_mapping_wizard::LoadPersistedMappings();
-@@ -2349,7 +2478,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+@@ -2335,7 +2464,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
          if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_F9)) {
              GxFrameTrace::Request(3);
          }
@@ -402,7 +402,7 @@ index d548023..f93ec6d 100644
              SetTopBarVisible(!g_topBarVisible);
              ApplyInputBlockState();
          }
-@@ -2410,6 +2540,7 @@ void Draw() noexcept {
+@@ -2396,6 +2526,7 @@ void Draw() noexcept {
      }
      DrawFpsOverlay();
      DrawTopBar();
