@@ -300,6 +300,15 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-fifo-batches.patch` le pasa la FIFO de GX a su
   procesador en tandas de 32 dibujos, en lugar de despertarlo después de cada
   uno (ver «Los tirones afuera»).
+- `patches/wiicompiled/aurora-adreno-spirv13.patch` apaga SPIR-V 1.4 en Dawn
+  cuando la tarjeta es de Qualcomm y el renderer es Vulkan (issues #15 y #16).
+  Los drivers de Adreno 7xx (Snapdragon 8 Gen 1, 7+ Gen 2...) copian mal un
+  struct cuyos dos lados tienen distinto acomodo, que SPIR-V 1.4 copia con
+  `OpCopyLogical`; el shader de luces copia así cada luz del uniform
+  (`var light = ubuf.lights[i]`), y todo lo iluminado salía negro mientras el
+  HUD, las partículas y el mapa, sin luces, sí se veían. Dawn lo apagó en
+  Adreno 7xx después de la versión que usa aurora (crbug.com/566593641); sin
+  1.4, Tint copia el struct miembro por miembro.
 - `patches/wiicompiled/foreign-game-translator.patch` hace que el traductor
   compile para `ForeignGame` (`MKW_TRANSLATED_GUEST_REGION 3`) todo juego que
   no sea *Mario Kart Wii*. Sin él, un ID desconocido como `RBIEE9` caía en PAL
@@ -970,6 +979,15 @@ instead of stretches:
 - `patches/wiicompiled/aurora-fifo-batches.patch` hands the GX FIFO to its
   processor 32 draws at a time, instead of waking it after every one (see "The
   slowdowns outdoors").
+- `patches/wiicompiled/aurora-adreno-spirv13.patch` turns SPIR-V 1.4 off in
+  Dawn on a Qualcomm GPU under Vulkan (issues #15 and #16). Adreno 7xx drivers
+  (Snapdragon 8 Gen 1, 7+ Gen 2...) copy a struct wrong when its two sides are
+  laid out differently, which SPIR-V 1.4 does with `OpCopyLogical`; the
+  lighting shader copies each light out of the uniform buffer that way
+  (`var light = ubuf.lights[i]`), so everything lit came out black while the
+  HUD, particles and map, which have no lights, still drew. Dawn turned it off
+  on Adreno 7xx after the version aurora uses (crbug.com/566593641); without
+  1.4, Tint copies the struct member by member.
 - `patches/wiicompiled/foreign-game-translator.patch` makes the translator
   build every game that is not *Mario Kart Wii* for `ForeignGame`
   (`MKW_TRANSLATED_GUEST_REGION 3`). Without it, an unknown ID such as

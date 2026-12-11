@@ -1,0 +1,24 @@
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 26d1f3e..d0c998a 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1071,6 +1071,19 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+       // right. Without MSAA the API stays on: tile-based GPUs save bandwidth with it.
+       disableToggles.push_back("use_d3d12_render_pass");
+     }
++    // Adreno 7xx drivers (Snapdragon 8 Gen 1, 7+ Gen 2 and others) copy a struct wrong when its
++    // two sides are laid out differently, which SPIR-V 1.4 does with OpCopyLogical. The lighting
++    // shader copies each GX light out of the uniform buffer that way, so every lit model came out
++    // black while the HUD and particles, which have no lights, still drew. Dawn turned SPIR-V 1.4
++    // off on Adreno 7xx after the version aurora uses (https://crbug.com/566593641); without it,
++    // Tint copies the struct member by member. Any Qualcomm GPU under Vulkan gets the same.
++    constexpr uint32_t QualcommPciVendorId = 0x5143;
++    constexpr uint32_t QualcommAcpiVendorId = 0x4D4F4351; // "QCOM"
++    if (g_backendType == wgpu::BackendType::Vulkan &&
++        (g_adapterInfo.vendorID == QualcommPciVendorId || g_adapterInfo.vendorID == QualcommAcpiVendorId)) {
++      disableToggles.push_back("use_spirv_1_4");
++      Log.info("Qualcomm GPU under Vulkan: SPIR-V 1.4 off (Adreno struct copy bug)");
++    }
+     wgpu::DawnTogglesDescriptor togglesDescriptor(wgpu::DawnTogglesDescriptor::Init{
+         .nextInChain = &cacheDescriptor,
+         .enabledToggleCount = enableToggles.size(),
