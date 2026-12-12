@@ -263,10 +263,30 @@ const OPTS = [
       en: 'Where the sensor bar of your real Wii Remote is. It applies the next time the game starts.' } },
 ];
 
-// What each system shows of OPTS: the Android app has no window to fill, one graphics API, no
-// fast-forward key, no updates of its own and no folder to find the saved textures in; the touch
-// controls are only there.
-const NOT_ON_ANDROID = ['fullscreen', 'api', 'fastForward', 'checkUpdates', 'saveTextures'];
+// The graphics APIs of each system, as the game takes them (IsSupportedGraphicsApi in its
+// runtime_config.h, and F10 > Graphics): the host says which system it is ("system" in its state).
+// A value the system does not have (Direct3D 12 written on Linux) shows as Automatic, which is what
+// the game does with it.
+const API_OPTION = OPTS.find((o) => o.key === 'api');
+const API_CHOICES = {
+  windows: { settings: API_OPTION.settings, values: API_OPTION.values, hint: API_OPTION.hint },
+  linux: { settings: ['auto', 'vulkan'], values: { es: ['Automática', 'Vulkan'], en: ['Automatic', 'Vulkan'] },
+    hint: { es: 'En Linux el juego dibuja con Vulkan; Automática y Vulkan son lo mismo.', en: 'On Linux the game draws with Vulkan; Automatic and Vulkan are the same.' } },
+  macos: { settings: ['auto', 'metal'], values: { es: ['Automática', 'Metal'], en: ['Automatic', 'Metal'] },
+    hint: { es: 'En macOS el juego dibuja con Metal; Automática y Metal son lo mismo.', en: 'On macOS the game draws with Metal; Automatic and Metal are the same.' } },
+  // OpenGL ES for the Adreno 7xx phones whose Vulkan draws the 3D world black (issues #15, #16):
+  // Automatic already picks it on them.
+  android: { settings: ['auto', 'vulkan', 'opengles'], values: { es: ['Automática', 'Vulkan', 'OpenGL ES'], en: ['Automatic', 'Vulkan', 'OpenGL ES'] },
+    hint: { es: 'Automática elige Vulkan, u OpenGL ES en las Adreno 7xx (Snapdragon 8 Gen 1, 8 Gen 2, 7s Gen 2...), donde Vulkan deja negro el mundo. Elige otra solo si el juego se ve mal. Se aplica al abrir el juego.',
+      en: 'Automatic picks Vulkan, or OpenGL ES on Adreno 7xx GPUs (Snapdragon 8 Gen 1, 8 Gen 2, 7s Gen 2...), where Vulkan draws the world black. Choose another only if the game looks wrong. It applies when the game starts.' } },
+};
+function useApiChoices(system) {
+  if (API_CHOICES[system]) Object.assign(API_OPTION, API_CHOICES[system]);
+}
+
+// What each system shows of OPTS: the Android app has no window to fill, no fast-forward key, no
+// updates of its own and no folder to find the saved textures in; the touch controls are only there.
+const NOT_ON_ANDROID = ['fullscreen', 'fastForward', 'checkUpdates', 'saveTextures'];
 const onThisSystem = (o) => (ANDROID ? !NOT_ON_ANDROID.includes(o.key) : !o.android);
 
 // The Controls tab: the Wii Remote and Nunchuk buttons, each with a key and a controller button.
@@ -1390,6 +1410,7 @@ function receive(message) {
     if (message.modSettings) state.modSettings = message.modSettings;
     if (message.packs) state.packs = message.packs;
 
+    if (message.system) useApiChoices(message.system);
     if (message.options) {
       for (const o of OPTS) {
         const i = o.settings.findIndex((s) => s === message.options[o.key]);

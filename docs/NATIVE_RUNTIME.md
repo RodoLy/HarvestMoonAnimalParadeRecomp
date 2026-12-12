@@ -308,7 +308,18 @@ explícita en lugar de tramos:
   (`var light = ubuf.lights[i]`), y todo lo iluminado salía negro mientras el
   HUD, las partículas y el mapa, sin luces, sí se veían. Dawn lo apagó en
   Adreno 7xx después de la versión que usa aurora (crbug.com/566593641); sin
-  1.4, Tint copia el struct miembro por miembro.
+  1.4, Tint copia el struct miembro por miembro. Con eso solo no bastó: el
+  log de una Adreno 730 (driver 512.615.0, de julio de 2023) con el parche
+  puesto sigue con el mundo negro, sin ningún error de Dawn ni de los shaders.
+- `patches/wiicompiled/aurora-adreno-gles.patch` hace que la elección
+  automática de renderer, en Android, se salte Vulkan cuando la tarjeta es una
+  Adreno 7xx (por el nombre que da el driver, «Adreno (TM) 730») y siga con
+  OpenGL ES, con el que los jugadores de Dusklight con esas mismas tarjetas sí
+  ven el mundo. Si OpenGL ES no arranca, vuelve a Vulkan: el mundo negro es
+  mejor que ninguna imagen. Elegir Vulkan por nombre sigue dando Vulkan.
+- `patches/wiicompiled/runtime-android-opengles.patch` acepta
+  `graphics_api = "opengles"` en Android y lo pone en F10 > Gráficos junto a
+  Automática y Vulkan; el launcher lo ofrece también.
 - `patches/wiicompiled/foreign-game-translator.patch` hace que el traductor
   compile para `ForeignGame` (`MKW_TRANSLATED_GUEST_REGION 3`) todo juego que
   no sea *Mario Kart Wii*. Sin él, un ID desconocido como `RBIEE9` caía en PAL
@@ -987,7 +998,18 @@ instead of stretches:
   (`var light = ubuf.lights[i]`), so everything lit came out black while the
   HUD, particles and map, which have no lights, still drew. Dawn turned it off
   on Adreno 7xx after the version aurora uses (crbug.com/566593641); without
-  1.4, Tint copies the struct member by member.
+  1.4, Tint copies the struct member by member. That alone was not enough: the
+  log of an Adreno 730 (driver 512.615.0, from July 2023) with the patch in
+  still has a black world, with no Dawn or shader error at all.
+- `patches/wiicompiled/aurora-adreno-gles.patch` makes the automatic renderer
+  choice on Android skip Vulkan when the GPU is an Adreno 7xx (from the name
+  its driver gives, "Adreno (TM) 730") and go on to OpenGL ES, with which
+  Dusklight's players on the same GPUs do see the world. If OpenGL ES does not
+  start, it goes back to Vulkan: a black world is better than no picture.
+  Choosing Vulkan by name still gets Vulkan.
+- `patches/wiicompiled/runtime-android-opengles.patch` takes
+  `graphics_api = "opengles"` on Android and puts it in F10 > Graphics next
+  to Automatic and Vulkan; the launcher offers it too.
 - `patches/wiicompiled/foreign-game-translator.patch` makes the translator
   build every game that is not *Mario Kart Wii* for `ForeignGame`
   (`MKW_TRANSLATED_GUEST_REGION 3`). Without it, an unknown ID such as

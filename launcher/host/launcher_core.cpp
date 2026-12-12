@@ -707,6 +707,18 @@ std::string StateJson(const char* status, int controllers) {
     json << ",\"uiLanguage\":" << JsonString(config.Get("launcher", "language").value_or("en"));
     // Save states, and so their controls and mod, are in the game on every platform.
     json << ",\"saveStates\":true";
+    // The system the game runs on: the graphics APIs the page offers are its own (runtime_config.h,
+    // IsSupportedGraphicsApi): Direct3D 12 and Vulkan on Windows, Vulkan on Linux, Metal on macOS,
+    // Vulkan and OpenGL ES on Android.
+#if defined(__ANDROID__)
+    json << ",\"system\":\"android\"";
+#elif defined(_WIN32)
+    json << ",\"system\":\"windows\"";
+#elif defined(__APPLE__)
+    json << ",\"system\":\"macos\"";
+#else
+    json << ",\"system\":\"linux\"";
+#endif
     json << ",\"options\":{";
     bool first = true;
     for (const auto& option : kOptions) {

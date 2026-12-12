@@ -1,0 +1,114 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 8fc98e2..5f4a4f6 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -320,12 +320,29 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+     for (const auto backendType : PreferredBackendOrder) {
+       selectedBackend = backendType;
+ 
++      // Vulkan was skipped on an Adreno 7xx (gpu.cpp) and nothing after it started: Vulkan, with
++      // its black 3D world, is still better than no picture at all.
++      if (selectedBackend == BACKEND_NULL && webgpu::g_skippedAdrenoVulkan) {
++        Log.warn("OpenGL ES did not start; going back to Vulkan");
++        if (window::create_window(BACKEND_VULKAN)) {
++          if (webgpu::initialize(BACKEND_VULKAN, config.allowCpuAdapter)) {
++            selectedBackend = BACKEND_VULKAN;
++            windowCreated = true;
++            break;
++          }
++          rememberGraphicsError();
++          window::destroy_window();
++        } else {
++          rememberGraphicsError();
++        }
++      }
++
+       if (!window::create_window(selectedBackend)) {
+         rememberGraphicsError();
+         continue;
+       }
+ 
+-      if (webgpu::initialize(selectedBackend, config.allowCpuAdapter)) {
++      if (webgpu::initialize(selectedBackend, config.allowCpuAdapter, true)) {
+         windowCreated = true;
+         break;
+       } else {
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index d0c998a..e5e5d8a 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -823,7 +823,37 @@ static bool create_surface() {
+   return true;
+ }
+ 
+-bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
++bool g_skippedAdrenoVulkan = false;
++
++#ifdef ANDROID
++namespace {
++// An Adreno of the 7xx series (Adreno 710 to 750: Snapdragon 7s Gen 2, 8 Gen 1, 8+ Gen 1, 7+ Gen 2,
++// 8 Gen 2, 8 Gen 3...), from the name its driver gives, as "Adreno (TM) 730".
++bool is_adreno_7xx(const wgpu::AdapterInfo& info) {
++  constexpr uint32_t QualcommPciVendorId = 0x5143;
++  if (info.vendorID != QualcommPciVendorId || info.device.IsUndefined()) {
++    return false;
++  }
++  const std::string_view name{info.device.data, info.device.length};
++  const size_t adreno = name.find("Adreno");
++  if (adreno == std::string_view::npos) {
++    return false;
++  }
++  const size_t digits = name.find_first_of("0123456789", adreno);
++  if (digits == std::string_view::npos || digits + 3 > name.size()) {
++    return false;
++  }
++  int model = 0;
++  size_t i = digits;
++  for (; i < name.size() && i < digits + 4 && name[i] >= '0' && name[i] <= '9'; ++i) {
++    model = model * 10 + (name[i] - '0');
++  }
++  return i - digits == 3 && model >= 700 && model <= 799;
++}
++} // namespace
++#endif
++
++bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+   if (!g_instance) {
+     Log.info("Creating WebGPU instance");
+     const std::array requiredInstanceFeatures{
+@@ -934,6 +964,19 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+     g_adapter = {};
+     return false;
+   }
++#ifdef ANDROID
++  // Adreno 7xx phones (Poco F4 GT and F5, Galaxy S22, 7s Gen 2 phones...) draw the 3D world black
++  // under Vulkan, while the HUD, particles and map still show (issues #15, #16): the automatic
++  // choice goes on to OpenGL ES, which Dusklight's players with the same GPUs draw right with.
++  // Choosing Vulkan by name still gets Vulkan.
++  if (automatic && backend == wgpu::BackendType::Vulkan && is_adreno_7xx(g_adapterInfo)) {
++    Log.warn("{} under Vulkan draws the 3D world black; the automatic choice tries OpenGL ES", adapterName);
++    g_skippedAdrenoVulkan = true;
++    g_adapterInfo = {};
++    g_adapter = {};
++    return false;
++  }
++#endif
+   auto description = g_adapterInfo.description;
+   if (description.IsUndefined()) {
+     description = wgpu::StringView("Unknown");
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 9683c55..c2368ba 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -70,7 +70,10 @@ extern bool g_astcTexturesSupported;
+ extern bool g_textureComponentSwizzleSupported;
+ extern bool g_dualSourceBlendingSupported;
+ 
+-bool initialize(AuroraBackend backend, bool allowCpu);
++// automatic: the backend is one the automatic choice is trying, which skips Vulkan on an Adreno 7xx
++// on Android (g_skippedAdrenoVulkan says it did).
++bool initialize(AuroraBackend backend, bool allowCpu, bool automatic = false);
++extern bool g_skippedAdrenoVulkan;
+ void shutdown();
+ void release_surface() noexcept;
+ bool refresh_surface(bool recreate = true);
