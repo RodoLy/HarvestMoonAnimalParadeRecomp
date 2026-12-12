@@ -317,6 +317,16 @@ explícita en lugar de tramos:
   OpenGL ES, con el que los jugadores de Dusklight con esas mismas tarjetas sí
   ven el mundo. Si OpenGL ES no arranca, vuelve a Vulkan: el mundo negro es
   mejor que ninguna imagen. Elegir Vulkan por nombre sigue dando Vulkan.
+- `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
+  sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
+  Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
+  puesto ahí, y nada le daba otro: con el jugador 1 guardado como el control
+  de la consola portátil, un DS4 conectado no hacía nada, aunque el de la
+  consola estuviera apagado (un jugador de una ROG Ally en Linux). Ahora un
+  control que ninguna preferencia reclama toma el primer puerto que ningún
+  control conectado tiene: primero uno sin preferencia, luego uno cuyo control
+  no está conectado, que este recupera cuando se conecta. Los puertos puestos
+  en «None» siguen vacíos.
 - `patches/wiicompiled/runtime-android-opengles.patch` acepta
   `graphics_api = "opengles"` en Android y lo pone en F10 > Gráficos junto a
   Automática y Vulkan; el launcher lo ofrece también.
@@ -469,6 +479,7 @@ git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/auro
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
+git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-unplaced-controllers.patch
 
 # Desde harvest-moon-ap-recomp: el mapa de funciones y la capa.
 python3 tools/export_wiicompiled_map.py          # pone al día wiicompiled/RBIEE9-MAP.txt
@@ -1007,6 +1018,15 @@ instead of stretches:
   Dusklight's players on the same GPUs do see the world. If OpenGL ES does not
   start, it goes back to Vulkan: a black world is better than no picture.
   Choosing Vulkan by name still gets Vulkan.
+- `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
+  without a player. When player 1 (or another) has a controller saved in F10 >
+  Controller settings, aurora takes that port away from any other controller
+  SDL put there, and nothing gave it another: with player 1 saved as the
+  handheld's own controller, a DS4 plugged in did nothing, even with the
+  handheld's switched off (a ROG Ally player on Linux). Now a controller no
+  preference claims takes the first port no connected controller holds: one
+  with no preference first, then one whose controller is not connected, which
+  that controller takes back when it connects. Ports set to None stay empty.
 - `patches/wiicompiled/runtime-android-opengles.patch` takes
   `graphics_api = "opengles"` on Android and puts it in F10 > Graphics next
   to Automatic and Vulkan; the launcher offers it too.
@@ -1068,6 +1088,7 @@ git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aur
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-thread-load.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-readback-wait.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
+git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-unplaced-controllers.patch
 
 # From harvest-moon-ap-recomp: the function map and the layer.
 python3 tools/export_wiicompiled_map.py          # brings wiicompiled/RBIEE9-MAP.txt up to date

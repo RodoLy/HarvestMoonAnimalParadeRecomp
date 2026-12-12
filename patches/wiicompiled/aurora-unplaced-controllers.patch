@@ -1,0 +1,44 @@
+diff --git a/lib/gamepad.cpp b/lib/gamepad.cpp
+index c66e2a4..9d2e62f 100644
+--- a/lib/gamepad.cpp
++++ b/lib/gamepad.cpp
+@@ -349,6 +349,39 @@ void apply_port_preferences() noexcept {
+   if (upgraded) {
+     save_port_preferences();
+   }
++
++  // A controller no preference claimed is not left without a port: the first loop took it off its
++  // configured port, and nothing else gives it one. With Player 1 saved as one controller (the
++  // handheld's own, say), any other controller would otherwise do nothing, even with that one
++  // switched off. It takes the first port no connected controller holds: one without a preference
++  // first, then one whose controller is not connected, which that controller takes back when it
++  // connects (this runs again then). Ports set to None stay empty.
++  std::vector<Uint32> unplaced;
++  for (const auto& [instance, controller] : g_GameControllers) {
++    if (effective_player_index(controller) < 0) {
++      unplaced.push_back(instance);
++    }
++  }
++  std::sort(unplaced.begin(), unplaced.end());
++  const auto held = [](uint32_t port) {
++    return std::any_of(g_GameControllers.begin(), g_GameControllers.end(), [port](const auto& entry) {
++      return effective_player_index(entry.second) == static_cast<int32_t>(port);
++    });
++  };
++  for (const Uint32 instance : unplaced) {
++    bool placed = false;
++    for (const auto state : {PortPreferenceState::Unset, PortPreferenceState::Controller}) {
++      for (uint32_t port = 0; port < g_portPreferences.size() && !placed; ++port) {
++        if (g_portPreferences[port].state == state && !held(port)) {
++          assign_player_index(g_GameControllers[instance], static_cast<int32_t>(port));
++          placed = true;
++        }
++      }
++      if (placed) {
++        break;
++      }
++    }
++  }
+ }
+ 
+ // SDL only hands out a player index when the device already had a gamepad mapping
