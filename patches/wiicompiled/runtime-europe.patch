@@ -2372,7 +2372,7 @@ index 478973a..162a988 100644
          error = NodError("cannot open the game's partition");
      }
 diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
-index 4a3953f..2922d47 100644
+index 4a3953f..0c88ee8 100644
 --- a/runtime/src/settings_overlay.cpp
 +++ b/runtime/src/settings_overlay.cpp
 @@ -1414,8 +1414,9 @@ void DrawLanguageChoice() {
@@ -2387,3 +2387,12 @@ index 4a3953f..2922d47 100644
          {"Espanol", "spanish"},
          {"Francais", "french"},
          {"Deutsch", "german"},
+@@ -1540,7 +1541,7 @@ void DrawGraphicsSettings() {
+             "rate (60 Hz, or the frame interpolation target).");
+     }
+     constexpr std::array<const char*, kFrameInterpolationTargetFps.size()> kFrameInterpolationModes{
+-        "Off", "60 FPS", "120 FPS", "180 FPS",
++        "Off", "x2", "x4", "x6",
+     };
+     const char* currentFrameInterpolationMode =
+         kFrameInterpolationModes[static_cast<size_t>(g_frameInterpolationMode)];

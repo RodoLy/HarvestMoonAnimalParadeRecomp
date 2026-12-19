@@ -40,7 +40,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Native on Windows x64 and Windows on ARM** | Two packages: x86-64, and ARM64 for Snapdragon X laptops, so the game runs natively instead of through x86-64 emulation. |
 | **Linux, macOS and Android** | Packages for Linux (x86-64 and ARM64, which includes a Nintendo Switch with switchroot Linux) and Macs with Apple Silicon, and an Android app (a phone, a tablet, or a Switch with switchroot Android) with an on-screen Classic Controller. Early work: see below. |
 | **Wide picture** | *F10 > Graphics > Picture > Wide* fills a widescreen window: the 3D cameras see more at the sides, and the menus and text keep their shape in the middle. The field's clock and money go to the sides of the window. |
-| **Frame interpolation** | The game runs at 30 FPS; *F10 > Graphics > Frame interpolation* shows 60, 120 or 180 FPS by inserting frames in between. The game's own speed does not change. |
+| **Frame interpolation** | The game runs at 30 FPS; *F10 > Graphics > Frame interpolation* shows two, four or six times as many frames (x2, x4, x6) by inserting frames in between. The game's own speed does not change. |
 | **Save states** | *F10 > Save states* keeps 3 snapshots of the whole running game; **F5** saves to the chosen slot, **F7** loads it and **F6** picks the next slot; with the *Save states on the controller* mod, holding Back (Select, Create, −) and pressing RB, LB or the D-pad's right does the same. Keys and buttons can be changed in the launcher's Controls tab or in F10. They are kept on disk (SaveStates in the user data folder), so they are still there after closing the game; F10 shows when each one was saved and can delete it. A state only loads in the same version of the game that saved it. Loading one marks RecompLauncher achievements as Casual. |
 | **Up to 4K** | *Resolution* in the launcher (or *F10 > Graphics*) draws the game at 720p, 960p, 1440p, 4K or the window's own size instead of the Wii's 480p. 4K asks a lot of the graphics card. |
 | **Anti-aliasing** | *Anti-aliasing (MSAA)* in the launcher (or *F10 > Graphics*) smooths the jagged edges of the models with 4x MSAA, the only count WebGPU allows besides off. It applies when the game starts, and asks more of the graphics card at high resolutions. |
@@ -297,7 +297,7 @@ original. Raise *Resolution* in the launcher's Options (or *F10 > Graphics*): 14
 big screen, or *The window's* to match the window.
 
 **The FPS counter says 30.** The game runs at 30 frames per second, as on the Wii. Turn on
-*Frame interpolation* in F10 to see 60, 120 or 180 FPS.
+*Frame interpolation* in F10 to see two, four or six times as many.
 
 **With frame interpolation the counter stays under the chosen FPS in some areas.** In heavy
 areas, when a frame of the game is late there is no frame to insert for it. The game's speed
