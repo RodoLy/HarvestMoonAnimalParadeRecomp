@@ -92,7 +92,9 @@ is for). A fix whose piece is not on the disc is left out and logged.
 The Witch Princess's packs for a woman get the same kind of fixes ("boyfriend" → "girlfriend",
 "novio" → "novia"). Lines about the children keep the original's words, as the original does
 for every couple.
-French, German and Italian are not covered yet.
+French, German and Italian get the same kinds of fixes: 201, 60 and 87 on the US disc, 203, 60
+and 151 on the European one (German adjectives do not change with the person, so it needs
+fewest).
 
 **The wedding.** Each candidate's wedding (L000007) is the original scene, with one change for a
 couple of the same sex. Its last shot, the photo in front of the church, has the groom carrying the
@@ -130,7 +132,7 @@ scenes play for them as they are, but for these changes:
 - Their lines: the Goddess's pack for a woman and the King's for a man had never been seen, and
   talk as the original pairing would: "¿Estás ocupado?", "¡Son marido y mujer!", "Eres un padre
   fabuloso", the child saying "papá" to a woman or "mamá" to a man. `romance_lines.cpp` fixes them
-  as it does the villagers' (Spanish, US and British English).
+  as it does the villagers', in all six languages.
 - The Goddess already brings her baby by magic (GDSS_L000016): nothing more changes.
 - The King's births (GOD_L000016 and GOD_L000030, events 3090 and 3106) have the player expecting
   the baby: feeling ill (motion `0x93` with drops of sweat, effect `0x6D`), lying down, and in bed
@@ -148,7 +150,7 @@ scenes play for them as they are, but for these changes:
 | Which scene an event plays | A table at `0x80485160`, 12 bytes per event; `0x801320B4` returns the scene's file. The mod wraps it: for a same-sex couple's L000015 and L000029 it answers with the disc's unused test scenes in `script/test/sample/`: for L000015 and L000029 `sample_125.opb` and `sample_126.opb` (the question), for L000016 and L000030 `sample_127.opb`, `sample_122.opb` (first child, a man or a woman playing) and `sample_123.opb` (the Goddess), and for a same-sex couple's wedding with `sample_120.opb` or `sample_121.opb` |
 | The scene | OPAL bytecode the mod writes into its copies of those files, staged like the game's own scenes (`LC_L000015.opb`, the Goddess's `GDSS_L000016.opb`, the births `LG/LB_L000016.opb`) |
 | The spouse's lines | Their own: the question's message set (`event/msgSet_love*.db`) in the question, the birth's in the Goddess's scene (the name, what the baby will be like, good night, the book). The preview plays both halves as the question, so the question sets also get those ten birth lines (slots 20 to 29) |
-| The Goddess's lines | New: messages `0xE000` on, added to every `msglang/<language>/<male|female>/love*.mpc` (Spanish in `spa`, English in the others) |
+| The Goddess's lines | New: messages `0xE000` on, added to every `msglang/<language>/<male|female>/love*.mpc` (in `spa`, `fre`, `ger` and `ita` in their language, English in the others) |
 | Flags | Each spouse's question "done" flag in the question, the birth's in the Goddess's scene (their own condition in `prm_love.epc`), and the game's "first child" or "second child" flag |
 | When | The game's family values (condition kind 9, written by `0x3A2` and by the day's update `0x8012C24C`): 6 says a child can be asked for, 7 that the birth is today (from the calendar entry `0x319` wrote) |
 | The baby's name | The name entry (scene command `0x3C2`, `0x8020DA98`) with "2, -16" names the family's child 0, the character in the table at `0x805021F0`. The game fills that table on the birth's day, when the Goddess's scene plays; the preview is a bedtime scene, where the table says 0, the player, and the name would replace the player's. The mod wraps `0x8020DA98` and, while an adoption scene names its baby and the table does not say it, the table says the baby |
@@ -584,7 +586,8 @@ decir para qué versión es). Si el trozo no está en el disco, esa corrección 
 registro. Los paquetes de la Princesa Bruja para una mujer reciben el mismo tipo de correcciones
 ("boyfriend" → "girlfriend", "novio" → "novia"). Las frases sobre los hijos mantienen las
 palabras del original, como hace el original con cualquier pareja. Francés, alemán e italiano
-todavía no están.
+reciben el mismo tipo de correcciones: 201, 60 y 87 en el disco de EE. UU., 203, 60 y 151 en el
+europeo (en alemán los adjetivos no cambian según la persona, así que necesita menos).
 
 **La boda.** La boda de cada candidato (L000007) es la escena original, con un cambio para una
 pareja del mismo sexo. Su última toma, la foto frente a la iglesia, tiene al novio cargando a la
@@ -622,7 +625,7 @@ Rey, y esas escenas les salen tal cual, salvo estos cambios:
 - Sus frases: el paquete de la Diosa para una mujer y el del Rey para un hombre nunca se habían
   visto, y hablan como la pareja original: "¿Estás ocupado?", "¡Son marido y mujer!", "Eres un padre
   fabuloso", el hijo diciéndole "papá" a una mujer o "mamá" a un hombre. `romance_lines.cpp` las
-  arregla como las de los aldeanos (español, inglés de EE. UU. e inglés británico).
+  arregla como las de los aldeanos, en los seis idiomas.
 - La Diosa ya trae a su bebé por magia (GDSS_L000016): no cambia nada más.
 - Los partos del Rey (GOD_L000016 y GOD_L000030, eventos 3090 y 3106) tienen a quien juega
   esperando al bebé: se siente mal (movimiento `0x93` con gotas de sudor, efecto `0x6D`), se acuesta
@@ -640,7 +643,7 @@ Rey, y esas escenas les salen tal cual, salvo estos cambios:
 | Qué escena pone un evento | Una tabla en `0x80485160`, 12 bytes por evento; `0x801320B4` devuelve el archivo de la escena. El mod la envuelve: para L000015 y L000029 de una pareja del mismo sexo responde con escenas de prueba que el disco no usa, en `script/test/sample/`: para L000015 y L000029 `sample_125.opb` y `sample_126.opb` (la pregunta), para L000016 y L000030 `sample_127.opb`, `sample_122.opb` (primer hijo, si juega un hombre o una mujer) y `sample_123.opb` (la Diosa), y para la boda de una pareja del mismo sexo con `sample_120.opb` o `sample_121.opb` |
 | La escena | Código OPAL que el mod escribe en sus copias de esos archivos, montado como las escenas del juego (`LC_L000015.opb`, la de la Diosa `GDSS_L000016.opb`, los partos `LG/LB_L000016.opb`) |
 | Las frases de la pareja | Las suyas: el conjunto de mensajes de la pregunta (`event/msgSet_love*.db`) en la pregunta, el del parto en la escena de la Diosa (el nombre, cómo será el bebé, buenas noches, el libro). La versión de prueba pone las dos mitades como la pregunta, así que a los conjuntos de la pregunta también se les añaden esas diez frases del parto (posiciones 20 a 29) |
-| Las frases de la Diosa | Nuevas: mensajes `0xE000` en adelante, añadidos a cada `msglang/<idioma>/<male|female>/love*.mpc` (español en `spa`, inglés en los demás) |
+| Las frases de la Diosa | Nuevas: mensajes `0xE000` en adelante, añadidos a cada `msglang/<idioma>/<male|female>/love*.mpc` (en `spa`, `fre`, `ger` e `ita` en su idioma, inglés en los demás) |
 | Banderas | La de "hecho" de la pregunta de cada pareja en la pregunta, la del parto en la escena de la Diosa (su propia condición en `prm_love.epc`) y la del juego de "primer hijo" o "segundo hijo" |
 | Cuándo | Los valores de familia del juego (condición tipo 9, escritos por `0x3A2` y por la actualización del día `0x8012C24C`): el 6 dice que se puede pedir un hijo, el 7 que el parto es hoy (por la entrada del calendario que escribió `0x319`) |
 | El nombre del bebé | La pantalla de nombre (orden de escena `0x3C2`, `0x8020DA98`) con "2, -16" nombra al hijo 0 de la familia, el personaje de la tabla en `0x805021F0`. El juego llena esa tabla el día del parto, cuando sale la escena de la Diosa; la versión de prueba es una escena de antes de dormir, donde la tabla dice 0, quien juega, y el nombre sustituiría al suyo. El mod envuelve `0x8020DA98` y, mientras una escena de adopción nombra a su bebé y la tabla no lo dice, la tabla dice el bebé |
