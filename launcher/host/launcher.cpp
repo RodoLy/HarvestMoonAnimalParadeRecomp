@@ -441,7 +441,7 @@ bool ChooseDisc() {
     dialog.lpstrFilter = L"Wii disc image (*.rvz;*.iso;*.wbfs;*.wia;*.ciso)\0*.rvz;*.iso;*.wbfs;*.wia;*.ciso\0All files\0*.*\0";
     dialog.lpstrFile = file;
     dialog.nMaxFile = static_cast<DWORD>(std::size(file));
-    dialog.lpstrTitle = L"Harvest Moon: Animal Parade (USA) - RBIEE9";
+    dialog.lpstrTitle = L"Harvest Moon: Animal Parade (RBIEE9, RBIP99)";
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&dialog)) return false;
     // play.ps1 reads the disc from here.

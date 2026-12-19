@@ -59,8 +59,8 @@ $game = Join-Path $root 'Game'
 $userData = Join-Path $root 'UserData'
 $rememberedDisc = Join-Path $userData 'disc.txt'
 $extracted = Join-Path $root 'Disc'
-$project = 'projects\animal-parade\recomp.yml'
-$gameId = 'RBIEE9'
+# The releases the package builds, by disc ID, and their project folders in BuildWorkspace\projects.
+$projectOf = @{ 'RBIEE9' = 'animal-parade'; 'RBIP99' = 'animal-parade-europe' }
 
 # WiiCompiled's own helpers: Invoke-Checked, the configure flags, the precompiled package check.
 . (Join-Path $workspace 'NativeBuildFlags.ps1')
@@ -107,7 +107,7 @@ function Read-DiscId([string]$DiscRoot) {
 function Select-DiscImage {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.OpenFileDialog
-    $dialog.Title = 'Harvest Moon: Animal Parade (RBIEE9) - disc image / imagen del disco'
+    $dialog.Title = 'Harvest Moon: Animal Parade (RBIEE9, RBIP99) - disc image / imagen del disco'
     $dialog.Filter = 'Wii disc images (*.rvz;*.iso;*.wbfs;*.wia;*.ciso)|*.rvz;*.iso;*.wbfs;*.wia;*.ciso|All files (*.*)|*.*'
     if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
         throw 'No disc image was chosen. / No se eligió la imagen del disco.'
@@ -206,13 +206,28 @@ if (-not $discRoot) {
     throw "$Disc is not a disc image nor a folder with sys\main.dol, sys\fst.bin and files\. " +
         "/ $Disc no es una imagen de disco ni una carpeta con sys\main.dol, sys\fst.bin y files\."
 }
-$discId = Read-DiscId $discRoot
-if ($discId -and $discId -ne $gameId) {
-    throw "This disc is $discId; the package is for $gameId (Harvest Moon: Animal Parade, USA). " +
-        "/ Este disco es $discId; el paquete es para $gameId."
-}
-Set-Content -LiteralPath $rememberedDisc -Value $Disc -Encoding UTF8
 $mainDol = Join-Path $discRoot 'sys\main.dol'
+$discId = Read-DiscId $discRoot
+# A folder without sys\boot.bin: the release whose main.dol it has.
+if (-not $discId) {
+    $sha = Get-MkwFileSha256 $mainDol
+    foreach ($folder in Get-ChildItem -LiteralPath (Join-Path $workspace 'projects') -Directory) {
+        $manifest = Join-Path $folder.FullName 'recomp.yml'
+        if ((Test-Path -LiteralPath $manifest -PathType Leaf) -and
+            (Select-String -LiteralPath $manifest -Pattern "sha256: $sha" -Quiet)) {
+            $discId = (Select-String -LiteralPath $manifest -Pattern '^\s*game_id:\s*(\S+)').Matches[0].Groups[1].Value
+        }
+    }
+}
+if (-not $discId -or -not $projectOf.ContainsKey($discId)) {
+    $shown = if ($discId) { $discId } else { 'unknown / desconocido' }
+    throw "This disc is $shown; the package is for RBIEE9 (USA) and RBIP99 (Europe). " +
+        "/ Este disco es $shown; el paquete es para RBIEE9 (EE. UU.) y RBIP99 (Europa)."
+}
+$gameId = $discId
+$projectDir = Join-Path 'projects' $projectOf[$gameId]
+$project = Join-Path $projectDir 'recomp.yml'
+Set-Content -LiteralPath $rememberedDisc -Value $Disc -Encoding UTF8
 Write-Host "Disc / Disco: $discRoot"
 
 # ---------------------------------------------------------------- the build
@@ -294,7 +309,17 @@ $cpuProfile = if ($env:MKW_TARGET_PROCESSOR -eq 'x86_64' -and
 
 $oldPath = $env:PATH
 $env:PATH = Get-MkwToolchainPath $toolkit
-$env:RECOMP_RBIEE9_DOL = $mainDol
+Set-Item -Path "Env:RECOMP_$($gameId)_DOL" -Value $mainDol
+
+# The runtime is compiled for one release at a time: its addresses and facts (guest_abi\*.inc) come
+# from the release's project. Copied only when they differ, so the same release stays compiled.
+foreach ($layerFile in Get-ChildItem -LiteralPath (Join-Path $workspace "$projectDir\guest_abi") -Filter '*.inc' -File) {
+    $target = Join-Path $workspace "runtime\include\guest_abi\$($layerFile.Name)"
+    $same = (Test-Path -LiteralPath $target -PathType Leaf) -and
+        ((Get-FileHash -LiteralPath $layerFile.FullName).Hash -eq (Get-FileHash -LiteralPath $target).Hash)
+    if (-not $same) { Copy-Item -LiteralPath $layerFile.FullName -Destination $target -Force }
+}
+
 Push-Location $workspace
 try {
     $translated = (Test-Path -LiteralPath (Join-Path $shards 'shards.cmake') -PathType Leaf) -and
@@ -304,7 +329,7 @@ try {
     # project file translates again.
     if ($translated) {
         $translatedAt = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
-        $newer = Get-ChildItem -LiteralPath (Join-Path $workspace 'projects\animal-parade') -Recurse -File |
+        $newer = Get-ChildItem -LiteralPath (Join-Path $workspace $projectDir) -Recurse -File |
             Where-Object { $_.LastWriteTimeUtc -gt $translatedAt } | Select-Object -First 1
         if ($newer) {
             Write-Host "Project changed ($($newer.Name)); translating again / El proyecto cambió; se traduce otra vez"
@@ -326,7 +351,7 @@ try {
         Invoke-Checked $translator @(
             'emit-build-shards', '--project', $project, '--base-metadata', $metadata,
             '--base-functions-dir', $functions,
-            '--native-source-dir', (Join-Path $workspace 'projects\animal-parade\native'), '--out', $shards
+            '--native-source-dir', (Join-Path $workspace "$projectDir\native"), '--out', $shards
         ) 'Preparing the build shards' -TimeoutSeconds 1800
         Set-Content -LiteralPath $stamp -Value $dolSha -Encoding ASCII
     } else {

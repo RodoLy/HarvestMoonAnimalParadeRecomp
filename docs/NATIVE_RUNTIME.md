@@ -797,6 +797,33 @@ La línea `[perf]` dice ahora también cuánto trabaja el procesador de la FIFO 
 del juego al trabajo de GX (`game thread ... (and ... waiting for the GX work), GX thread ..., FIFO
 thread ..., render thread ...`), para ver en el próximo registro cuál de los cuatro queda frenando.
 
+### La versión europea (2026-12-19)
+
+El disco europeo (RBIP99) es la misma compilación del juego con las direcciones corridas: 17.098 de
+sus 17.142 funciones tienen la misma forma que las de EE. UU. `tools/region_map.py` empareja las
+funciones por su forma (las instrucciones sin desplazamientos de salto ni inmediatos) y los datos
+por el código que los usa. `tools/port_release.py` escribe con eso los archivos europeos:
+`config/RBIP99/symbols.txt`, `wiicompiled/RBIP99*`, y los logros. Una dirección que no se puede
+traducir lo detiene.
+
+- **El código propio del runtime para este juego** nombra las direcciones de EE. UU. con
+  `FOREIGN_GAME_ADDR(...)`, `FOREIGN_GAME_WRAPPER` y `FOREIGN_GAME_NATIVE`
+  (`patches/wiicompiled/runtime-europe.patch`). La capa europea trae la tabla
+  `guest_abi/foreign_game_own_addresses.inc` (de `wiicompiled/RBIP99-patch-address-map.txt`); una
+  dirección que falta en ella no compila.
+- **50 Hz.** El juego europeo cuenta 25 cuadros por segundo y elige su modo de video con su propio
+  `VIGetTvFormat`, que lee el formato que `VIInit` dejó en las variables del VI: con PAL usa el de 528
+  líneas a 50 Hz; con NTSC, uno de 60 Hz en el que corre un 20 % más rápido. El `VIInit` del HLE toma
+  ese formato de la fila de `kFacts` de la versión (PAL), así que el VI late cada 20 ms. Los mods que
+  contaban 30 cuadros por segundo usan `AnimalParadeFramesPerSecond()`, que sigue el modo elegido.
+- **El idioma.** La función 0x8010FF64 convierte el idioma de la consola en el del juego (inglés da
+  6, `bri`). La nativa contesta directamente el idioma del juego, así que los dos juegos ofrecen
+  inglés de EE. UU. (`english`) y británico (`british_english`).
+- **Los paquetes** traen un proyecto por versión (`projects/animal-parade` y
+  `projects/animal-parade-europe`). El script de juego elige por el ID del disco y copia los
+  `guest_abi/*.inc` del proyecto al runtime solo si cambiaron. Con el disco europeo el runtime se
+  compila en la computadora: el archivo precompilado es el de EE. UU.
+
 ### Qué sigue
 
 1. Compilar el runtime de WiiCompiled con la capa (los pasos de arriba) en
@@ -1472,6 +1499,31 @@ does not show there, but in the same scene the game thread went from 33 to 51 ms
 to 29. The `[perf]` line now also tells how much the FIFO processor works and how long the game thread
 waited for the GX work (`game thread ... (and ... waiting for the GX work), GX thread ..., FIFO thread
 ..., render thread ...`), so the next log shows which of the four is left holding it back.
+
+### The European release (2026-12-19)
+
+The European disc (RBIP99) is the same build of the game with its addresses moved: 17,098 of its
+17,142 functions have the same shape as the US ones. `tools/region_map.py` pairs functions by
+shape (the instructions without branch offsets or immediates) and data by the code that uses it.
+`tools/port_release.py` writes the European files from that: `config/RBIP99/symbols.txt`,
+`wiicompiled/RBIP99*`, and the achievements. An address it cannot translate stops it.
+
+- **The runtime's own code for this game** names US addresses with `FOREIGN_GAME_ADDR(...)`,
+  `FOREIGN_GAME_WRAPPER` and `FOREIGN_GAME_NATIVE` (`patches/wiicompiled/runtime-europe.patch`). The
+  European layer brings the table `guest_abi/foreign_game_own_addresses.inc` (from
+  `wiicompiled/RBIP99-patch-address-map.txt`); an address missing from it does not compile.
+- **50 Hz.** The European game counts 25 frames a second and picks its video mode with its own
+  `VIGetTvFormat`, which reads the format `VIInit` left in the VI globals: with PAL it uses the
+  528-line 50 Hz one; with NTSC a 60 Hz one it runs 20% too fast in. The HLE `VIInit` takes that
+  format from the release's `kFacts` row (PAL), so VI ticks every 20 ms. The mods that counted 30
+  frames a second use `AnimalParadeFramesPerSecond()`, which follows the mode the game chose.
+- **The language.** Function 0x8010FF64 turns the console's language into the game's (English
+  gives 6, `bri`). The native answers the game's language directly, so both games offer US
+  (`english`) and British (`british_english`) English.
+- **The packages** bring one project per release (`projects/animal-parade` and
+  `projects/animal-parade-europe`). The play script picks one by disc ID and copies the project's
+  `guest_abi/*.inc` into the runtime only when they changed. With the European disc the runtime
+  is compiled on the computer: the precompiled archive is the US one.
 
 ### What comes next
 

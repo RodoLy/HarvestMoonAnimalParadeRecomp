@@ -45,8 +45,15 @@ game=$root/Game
 user_data=$root/UserData
 remembered_disc=$user_data/disc.txt
 extracted=$root/Disc
-project=projects/animal-parade/recomp.yml
-game_id=RBIEE9
+
+# The releases the package builds, by disc ID, and their project folders in BuildWorkspace/projects.
+project_of() {
+    case "$1" in
+        RBIEE9) echo animal-parade ;;
+        RBIP99) echo animal-parade-europe ;;
+        *) return 1 ;;
+    esac
+}
 
 disc=""
 rebuild=0
@@ -123,7 +130,7 @@ read_disc_id() {
 
 # Asks for the disc image: a file window where there is one, the terminal otherwise.
 choose_disc_image() {
-    local title="Harvest Moon: Animal Parade (RBIEE9) - disc image / imagen del disco" chosen=""
+    local title="Harvest Moon: Animal Parade (RBIEE9, RBIP99) - disc image / imagen del disco" chosen=""
     if [[ "$system" == Darwin ]]; then
         chosen=$(osascript -e "POSIX path of (choose file with prompt \"$title\")" 2>/dev/null) || true
     elif command -v zenity >/dev/null 2>&1 && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
@@ -178,12 +185,21 @@ else
     disc_root=$(find_disc_root "$disc") || disc_root=""
 fi
 [[ -n "$disc_root" ]] || fail "$disc is not a disc image nor a folder with sys/main.dol, sys/fst.bin and files/. / $disc no es una imagen de disco ni una carpeta con sys/main.dol, sys/fst.bin y files/."
-disc_id=$(read_disc_id "$disc_root")
-if [[ -n "$disc_id" && "$disc_id" != "$game_id" ]]; then
-    fail "This disc is $disc_id; the package is for $game_id (Harvest Moon: Animal Parade, USA). / Este disco es $disc_id; el paquete es para $game_id."
-fi
-printf '%s\n' "$disc" > "$remembered_disc"
 main_dol=$disc_root/sys/main.dol
+disc_id=$(read_disc_id "$disc_root")
+# A folder without sys/boot.bin: the release whose main.dol it has.
+if [[ -z "$disc_id" ]]; then
+    dol_sha=$(sha256_of "$main_dol")
+    for manifest in "$workspace"/projects/*/recomp.yml; do
+        grep -q "sha256: $dol_sha" "$manifest" && disc_id=$(sed -n 's/^ *game_id: *//p' "$manifest")
+    done
+fi
+project_name=$(project_of "$disc_id") ||
+    fail "This disc is ${disc_id:-unknown}; the package is for RBIEE9 (USA) and RBIP99 (Europe). / Este disco es ${disc_id:-desconocido}; el paquete es para RBIEE9 (EE. UU.) y RBIP99 (Europa)."
+game_id=$disc_id
+project_dir=projects/$project_name
+project=$project_dir/recomp.yml
+printf '%s\n' "$disc" > "$remembered_disc"
 echo "Disc / Disco: $disc_root"
 
 # ---------------------------------------------------------------- the tools
@@ -298,15 +314,22 @@ now_mark=$(mktemp)
 find "$workspace" -type f -newer "$now_mark" -exec touch {} + 2>/dev/null || true
 rm -f "$now_mark"
 
-export RECOMP_RBIEE9_DOL=$main_dol
+export "RECOMP_${game_id}_DOL=$main_dol"
 cd "$workspace"
+
+# The runtime is compiled for one release at a time: its addresses and facts (guest_abi/*.inc) come
+# from the release's project. Copied only when they differ, so the same release stays compiled.
+for layer_file in "$workspace/$project_dir"/guest_abi/*.inc; do
+    target=$workspace/runtime/include/guest_abi/$(basename "$layer_file")
+    cmp -s "$layer_file" "$target" || cp -f "$layer_file" "$target"
+done
 
 translated=0
 if [[ -f "$shards/shards.cmake" && -f "$stamp" && "$(cat "$stamp")" == "$dol_sha" ]]; then
     translated=1
     # The project (recomp.yml, MAP.txt, the natives' addresses) decides what is translated, so a
     # newer project file translates again.
-    newer=$(find "$workspace/projects/animal-parade" -type f -newer "$stamp" | head -n 1)
+    newer=$(find "$workspace/$project_dir" -type f -newer "$stamp" | head -n 1)
     if [[ -n "$newer" ]]; then
         echo "Project changed ($(basename "$newer")); translating again / El proyecto cambió; se traduce otra vez"
         translated=0
@@ -323,7 +346,7 @@ if [[ "$rebuild" -eq 1 || "$translated" -eq 0 ]]; then
     translator generate-data-init --project "$project"
     translator emit-build-shards --project "$project" --base-metadata "$metadata" \
         --base-functions-dir "$functions" \
-        --native-source-dir "$workspace/projects/animal-parade/native" --out "$shards"
+        --native-source-dir "$workspace/$project_dir/native" --out "$shards"
     printf '%s\n' "$dol_sha" > "$stamp"
 else
     step 'The translation is current' 'La traducción está al día'

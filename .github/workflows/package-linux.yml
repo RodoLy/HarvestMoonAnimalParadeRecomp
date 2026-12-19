@@ -88,7 +88,7 @@ jobs:
         run: |
           # Recomp Achievements' library (third_party/RecompAchievements), which the runtime patch builds.
           cp -R third_party/RecompAchievements "$WIICOMPILED/runtime/third_party/RecompAchievements"
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol runtime-save-states runtime-hud-at-edges runtime-android-opengles runtime-renderer-check runtime-slow-frame-causes runtime-save-state-guest-hold runtime-hud-compass-face; do
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol runtime-save-states runtime-hud-at-edges runtime-android-opengles runtime-renderer-check runtime-slow-frame-causes runtime-save-state-guest-hold runtime-hud-compass-face runtime-europe; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           # aurora is a submodule, so its patches apply inside it.
@@ -110,20 +110,26 @@ jobs:
       - name: Place WiiCompiled's natives at this game's addresses
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
-          python tools/export_wiicompiled_layer.py --wiicompiled "$WIICOMPILED" --out "$LAYER"
-          project="$WIICOMPILED/projects/animal-parade"
-          mkdir -p "$project/native"
-          cp wiicompiled/RBIEE9.yml "$project/recomp.yml"
-          cp wiicompiled/RBIEE9-MAP.txt "$project/MAP.txt"
-          cp "$LAYER/native/natives.cpp" "$project/native/"
-          cp "$LAYER"/guest_abi/*.inc "$WIICOMPILED/runtime/include/guest_abi/"
+          # One project per release; the play script copies its guest_abi/*.inc into the runtime.
+          for release in RBIEE9:animal-parade RBIP99:animal-parade-europe; do
+            id=${release%%:*}
+            project="$WIICOMPILED/projects/${release#*:}"
+            python tools/export_wiicompiled_layer.py --game "$id" --wiicompiled "$WIICOMPILED" --out "$LAYER/$id"
+            mkdir -p "$project/native" "$project/guest_abi"
+            cp "wiicompiled/$id.yml" "$project/recomp.yml"
+            cp "wiicompiled/$id-MAP.txt" "$project/MAP.txt"
+            cp "$LAYER/$id/native/natives.cpp" "$project/native/"
+            cp "$LAYER/$id"/guest_abi/*.inc "$project/guest_abi/"
+          done
+          # The US release's layer is the runtime's own, the one the precompiled archives are built with.
+          cp "$LAYER/RBIEE9"/guest_abi/*.inc "$WIICOMPILED/runtime/include/guest_abi/"
 
       - name: Look for tools and archives prepared earlier from the same sources
         id: cache
         uses: actions/cache@v4
         with:
           path: ${{ env.WIICOMPILED }}/Launcher/artifacts
-          key: linux-${{ matrix.arch }}-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'third_party/RecompAchievements/**', 'config/RBIEE9/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/RBIEE9-*-addresses.txt') }}
+          key: linux-${{ matrix.arch }}-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'third_party/RecompAchievements/**', 'config/*/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/*-addresses.txt') }}
           restore-keys: |
             linux-${{ matrix.arch }}-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-
 
@@ -169,7 +175,7 @@ jobs:
           cp -a "$wc/aurora-main" "$workspace/aurora-main"
           rm -rf "$workspace/aurora-main/.git"
           find "$workspace/aurora-main/extern" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
-          cp -a "$wc/projects/animal-parade" "$workspace/projects/animal-parade"
+          cp -a "$wc/projects/animal-parade" "$wc/projects/animal-parade-europe" "$workspace/projects/"
           cp -a "$artifacts/native-prebuilt-${{ matrix.arch }}" "$workspace/NativePrebuilt"
 
           # The C and C++ libraries' files the game compiles against on the player's computer:

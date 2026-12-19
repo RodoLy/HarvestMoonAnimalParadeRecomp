@@ -4,7 +4,8 @@ Harvest Moon: Animal Parade - native build (Linux and macOS)
 Español abajo.
 
 This package has no game in it. It builds the game on your computer from your own disc
-(RBIEE9, the USA release), with WiiCompiled's runtime and no emulator.
+(RBIEE9, the USA release, or RBIP99, the European one), with WiiCompiled's runtime and no
+emulator.
 
 What you need
 -------------
@@ -53,7 +54,7 @@ Harvest Moon: Animal Parade - versión nativa (Linux y macOS)
 ============================================================
 
 Este paquete no trae el juego. Lo compila en tu computadora desde tu propio disco (RBIEE9,
-el de Estados Unidos), con el runtime de WiiCompiled y sin emulador.
+el de Estados Unidos, o RBIP99, el europeo), con el runtime de WiiCompiled y sin emulador.
 
 Lo que necesitas
 ----------------

@@ -10,9 +10,15 @@ provided by [WiiCompiled](https://github.com/patchzyy/wiicompiled)'s runtime. Th
 It follows the same path as the *Magical Melody* recompilation
 ([HMMMGC](https://github.com/RodoLy/hmmmgc)).
 
-**This repository contains no game data.** You need your own disc: `Harvest Moon: Animal
-Parade (USA)`, ID `RBIEE9`, revision 1 (`sys/main.dol` SHA-1
-`6ca574d26858941bfd1404b0293ef84bd821ddd0`).
+**This repository contains no game data.** You need your own disc of `Harvest Moon: Animal
+Parade`, revision 1, either release:
+
+| Release | ID | `sys/main.dol` SHA-1 |
+|---|---|---|
+| USA | `RBIEE9` | `6ca574d26858941bfd1404b0293ef84bd821ddd0` |
+| Europe | `RBIP99` | `fe356493d328ce184db47883f33c4719af2dd023` |
+
+The package builds the game for the disc you choose.
 
 > [!WARNING]
 > **Experimental.** This port is still in an early stage. Graphical glitches can happen, above
@@ -45,7 +51,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Quality of life** | Mods for almost instant area changes, with no fades to black or area sign ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)), no startup logos (straight to the title screen) and for faster walking (×1.25 to ×5, R or LB switches it while playing) and faster actions, fishing included (×1.25 to ×5). See [docs/MODS.md](docs/MODS.md). |
 | **Cheats** | Infinite stamina, money, lumber, stone and feed, and stop time, in the launcher and in F10 (see the questions below). |
 | **Achievements** | Recomp Achievements, when the game is started from [RecompLauncher](https://recomplauncher.com). [See below](#achievements). |
-| **Five languages** | English, Spanish, French, German and Italian from the same US disc (see below). |
+| **Six languages** | US and British English, Spanish, French, German and Italian, from either disc (see below). |
 | **Direct3D 12 or Vulkan** | *F10 > Graphics > Graphics API*. *Automatic* picks Direct3D 12. |
 | **No Wii Remote needed** | An emulated Wii Remote with Nunchuk driven by any connected controller (Xbox, PlayStation and others) or the keyboard; the mouse is the pointer. A real Wii Remote can be paired instead. |
 
@@ -113,18 +119,25 @@ adoption: a baby from the Harvest Goddess. Details: [docs/MODS.md](docs/MODS.md)
 | ![Marrying the Harvest Goddess](docs/images/romance-harvest-goddess.jpg) | ![Married to the Harvest King: "I asked the Harvest Goddess for a baby for us two."](docs/images/romance-adoption.jpg) |
 | ![The Harvest King with the baby: "Now we have two children. That which happens twice cannot be called a miracle."](docs/images/romance-adoption-king.jpg) | |
 
-### Languages, and why the US disc has them
+### Languages
 
-The US disc already carries the game's text in five languages: `files/msglang/`, `talk_la/`,
-`event_la/`, `param_la/` and `cg_la/` each have `eng`, `spa`, `fre`, `ger` and `ita` folders
-(plus `bri`, British English). The European and US releases share that text; the US game
-just never uses it, because its function that picks the language (0x8010FF04) always answers
-English. The port answers it, and the Wii's own `SCGetLanguage`, with the language you choose
-in the launcher (*Language*) or in *F10 > Graphics > Language*. In F10, restart the game after
-changing it.
+Both discs carry the game's text in six languages: `files/msglang/`, `talk_la/`, `event_la/`,
+`param_la/` and `cg_la/` each have `eng`, `bri` (British English), `spa`, `fre`, `ger` and `ita`
+folders. The European disc has the newer European text. The US game never uses the other
+languages, because its function that picks the language (0x8010FF04) always answers English.
+The port answers that function (0x8010FF64 in the European game), and the Wii's own
+`SCGetLanguage`, with the language you choose in the launcher (*Language*) or in
+*F10 > Graphics > Language*. In F10, restart the game after changing it.
 
-Known issue: in any language other than English the title screen shows the Japanese logo. The
-US disc only has the Japanese and the English logos; the European logo is not on it.
+Known issue: with the US disc, in any language other than English the title screen shows the
+Japanese logo. The European disc has the same logo files; whether its game shows another logo
+has not been tried yet.
+
+### The European release
+
+The European game is made for 50 Hz TVs: it runs at 25 frames a second, as on a European Wii,
+and the port gives it that video mode. Frame interpolation then shows 50, 100 or 150 frames a
+second. Its saves are separate from the US game's (`UserData/NAND/title/00010000/52424950`).
 
 ## HD textures
 
@@ -333,6 +346,10 @@ python3 -m pip install -r requirements-dev.txt   # capstone, pytest, ruff
 #    Properties → Filesystem → right-click the data partition →
 #    Extract Entire Partition) and check that it is the target binary
 python3 tools/check_disc.py
+
+# The European release's address files are written from the US ones; with
+# both discs extracted (orig/RBIEE9 and orig/RBIP99):
+python3 tools/port_release.py
 
 # 2. Regenerate the function map and run the tests
 python3 tools/analyze.py

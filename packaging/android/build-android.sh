@@ -25,7 +25,6 @@ toolkit=$root/Toolkit
 android=$root/Android
 workspace=$android/BuildWorkspace
 user_data=$root/UserData
-project=projects/animal-parade/recomp.yml
 package_name=io.github.hmaprecomp.animalparade
 apk=$root/AnimalParade.apk
 
@@ -76,6 +75,22 @@ fi
 main_dol=$disc_root/sys/main.dol
 echo "Disc / Disco: $disc_root"
 
+# The release on the disc picks the project (BuildWorkspace/projects): by its ID, or, for a folder
+# without sys/boot.bin, by its main.dol.
+game_id=""
+[[ -f "$disc_root/sys/boot.bin" ]] && game_id=$(head -c 6 "$disc_root/sys/boot.bin" | tr -d '\0')
+if [[ -z "$game_id" ]]; then
+    for manifest in "$workspace"/projects/*/recomp.yml; do
+        grep -q "sha256: $(sha256_of "$main_dol")" "$manifest" && game_id=$(sed -n 's/^ *game_id: *//p' "$manifest")
+    done
+fi
+case "$game_id" in
+    RBIEE9) project_dir=projects/animal-parade ;;
+    RBIP99) project_dir=projects/animal-parade-europe ;;
+    *) fail "This disc is ${game_id:-unknown}; the package is for RBIEE9 (USA) and RBIP99 (Europe). / Este disco es ${game_id:-desconocido}; el paquete es para RBIEE9 (EE. UU.) y RBIP99 (Europa)." ;;
+esac
+project=$project_dir/recomp.yml
+
 ndk=$android/ndk
 ndk_bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 cmake=$toolkit/toolchain/bin/cmake
@@ -108,8 +123,15 @@ build=$workspace/build
 stamp=$generated/translated-from.txt
 dol_sha=$(sha256_of "$main_dol")
 
-export RECOMP_RBIEE9_DOL=$main_dol
+export "RECOMP_${game_id}_DOL=$main_dol"
 cd "$workspace"
+
+# The runtime is compiled for one release at a time: its addresses and facts (guest_abi/*.inc) come
+# from the release's project. Copied only when they differ, so the same release stays compiled.
+for layer_file in "$workspace/$project_dir"/guest_abi/*.inc; do
+    target=$workspace/runtime/include/guest_abi/$(basename "$layer_file")
+    cmp -s "$layer_file" "$target" || cp -f "$layer_file" "$target"
+done
 if [[ "$rebuild" -eq 1 || ! -f "$shards/shards.cmake" || ! -f "$stamp" || "$(cat "$stamp")" != "$dol_sha" ]]; then
     step 'Translating your main.dol into C++' 'Traduciendo tu main.dol a C++'
     rm -f "$stamp"
@@ -121,7 +143,7 @@ if [[ "$rebuild" -eq 1 || ! -f "$shards/shards.cmake" || ! -f "$stamp" || "$(cat
     "$translator" generate-data-init --project "$project"
     "$translator" emit-build-shards --project "$project" --base-metadata "$metadata" \
         --base-functions-dir "$functions" \
-        --native-source-dir "$workspace/projects/animal-parade/native" --out "$shards"
+        --native-source-dir "$workspace/$project_dir/native" --out "$shards"
     printf '%s\n' "$dol_sha" > "$stamp"
 else
     step 'The translation is current' 'La traducción está al día'

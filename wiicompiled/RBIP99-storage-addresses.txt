@@ -1,0 +1,42 @@
+# Written by tools/port_release.py from RBIEE9-storage-addresses.txt: the same rows, at the addresses
+# of RBIP99.
+# Escrito por tools/port_release.py a partir de esa tabla; no editar a mano.
+#
+# covers: runtime/src/hle/storage
+
+# ---------------------------------------------------------------- functions
+0x8015DF1C  0x8025F500  __DVDFSInit                                     name
+0x80169BCC  0x8029C510  ISFS_OpenLib                                    name
+0x80193040  0x8029DBB0  IPCSetBufferLo                                  name
+0x801949B8  0x8029F5B0  iosCreateHeap                                   name
+
+# ---------------------------------------------------------------- dvdqueue.c, dvd.c (.bss)
+0x80343230  0x8060E0B0  WaitingQueue[4], the queues of command blocks by priority  __DVDClearWaitingQueue
+0x803434E0  0x8060E360  the command contexts of the low level (0x2B0 bytes after WaitingQueue in both)  DVDLowInit
+
+# ---------------------------------------------------------------- dvd.c (.sbss)
+0x80386664  0x806AF1F0  Canceling: DVDCancelAsync gives up when it is set, and sets it  DVDCancelAsync
+0x80386668  -           ResumeFromHere: not found yet in this game      -
+0x80386670  0x806AF1E8  PausingFlag: DVDResume clears it and restarts the drive  DVDResume
+0x8038667C  -           what DVDCancelAll waits on: not found yet in this game  -
+0x803866A0  0x806AF21C  DVDInitialized: DVDInit returns at once when it is set  DVDInit
+0x803866A8  0x806AF224  what __DVDPrepareReset waits on, set by its callback  __DVDPrepareReset
+0x803866F0  0x806AF270  executing, the command block in progress: DVDGetDriveStatus reads its state  DVDGetDriveStatus
+
+# ---------------------------------------------------------------- dvd_low.c (.sbss)
+0x80386720  0x806AF2A0  the context the low level uses next             DVDLowInit
+0x80386724  0x806AF2A4  the contexts are set up (a byte)                DVDLowInit
+0x80386725  0x806AF2A5  DVDLowInit ran (a byte)                         DVDLowFinalize
+
+# ---------------------------------------------------------------- NAND, ISFS, IPC
+0x80346D20  0x80627D40  the home directory NANDInit fills (the title's data folder)  NANDInit
+0x80385920  0x806AE0C0  __ISFS_fd, the handle of /dev/fs (starts at -1)  ISFS_OpenLib
+0x80385928  0x806AE0C8  __ISFS_path, "/dev/fs"                          ISFS_OpenLib
+0x80386770  0x806AF6B8  the ISFS heap is made                           ISFS_OpenLib
+0x80386774  0x806AF6BC  where the ISFS heap starts                      ISFS_OpenLib
+0x8038677C  0x806AF6C4  the low end of the IPC arena ISFS takes its heap from  ISFS_OpenLib
+0x80386780  0x806AF6C8  the high end of that arena                      ISFS_OpenLib
+0x80386784  0x806AF6CC  the handle of the ISFS heap                     ISFS_Open
+0x803867EC  0x806AF6D4  IPCBufferLo                                     IPCGetBufferLo
+0x803867F0  0x806AF6D8  IPCBufferHi                                     IPCGetBufferHi
+0x80386848  0x806AF708  NAND's state (2 once NANDInit is done)          NANDInit

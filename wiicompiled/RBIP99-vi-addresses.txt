@@ -1,0 +1,25 @@
+# Written by tools/port_release.py from RBIEE9-vi-addresses.txt: the same rows, at the addresses
+# of RBIP99.
+# Escrito por tools/port_release.py a partir de esa tabla; no editar a mano.
+#
+# covers: runtime/src/hle/vi.cpp
+
+# ---------------------------------------------------------------- vi.c (.sbss)
+0x80386B38  0x806AF2C0  IsInitialized                                   VIInit
+0x80386B44  0x806AF2CC  the guard VIInit sets before the retrace interrupt runs  VIInit
+0x80386BA0  0x806AF328  the next frame buffer the retrace interrupt hands to the hardware  0x80268550
+0x80386BA8  0x806AF330  the TV format                                   VIGetTvFormat
+0x80386BB4  0x806AF33C  PostCB, the callback after each retrace         VISetPostRetraceCallback
+0x80386BB8  0x806AF340  PreCB, the callback before each retrace         VISetPreRetraceCallback
+0x80386BC0  0x806AF348  the thread queue VIWaitForRetrace sleeps on     VIWaitForRetrace
+0x80386BE4  0x806AF36C  the retrace count                               VIGetRetraceCount
+
+# ---------------------------------------------------------------- HorVer (.bss)
+0x80350864  0x8060E614  HorVer: the width of the picture                VIConfigure
+0x80350866  0x8060E616  HorVer: the height of the picture               VIConfigure
+0x80350872  0x8060E622  HorVer: the width of the frame buffer           VIConfigure
+0x8035087C  0x8060E62C  HorVer: the height of the frame buffer          VIConfigure
+0x80350890  0x8060E640  HorVer: the frame buffer VISetNextFrameBuffer was given  VISetNextFrameBuffer
+
+# ---------------------------------------------------------------- Mario Kart Wii only
+0x80386F60  -           EGG::BaseSystem::sSystem, Mario Kart Wii's engine  -

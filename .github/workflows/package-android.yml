@@ -79,7 +79,7 @@ jobs:
         run: |
           # Recomp Achievements' library (third_party/RecompAchievements), which the runtime patch builds.
           cp -R third_party/RecompAchievements "$WIICOMPILED/runtime/third_party/RecompAchievements"
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol runtime-save-states runtime-hud-at-edges runtime-android-opengles runtime-renderer-check runtime-slow-frame-causes runtime-save-state-guest-hold runtime-hud-compass-face; do
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol runtime-save-states runtime-hud-at-edges runtime-android-opengles runtime-renderer-check runtime-slow-frame-causes runtime-save-state-guest-hold runtime-hud-compass-face runtime-europe; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           for patch in aurora-storage-buffer aurora-overrun-layout aurora-interpolation-30fps aurora-wide-picture aurora-thread-load aurora-readback-wait aurora-fifo-batches aurora-copy-filter aurora-wide-finite aurora-msaa-depth-copies aurora-msaa-d3d12 aurora-save-states aurora-adreno-spirv13 aurora-adreno-gles aurora-interpolation-shared-camera aurora-unplaced-controllers aurora-renderer-check aurora-slow-frame-causes; do
@@ -89,13 +89,19 @@ jobs:
       - name: Place WiiCompiled's natives at this game's addresses
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
-          python tools/export_wiicompiled_layer.py --wiicompiled "$WIICOMPILED" --out "$LAYER"
-          project="$WIICOMPILED/projects/animal-parade"
-          mkdir -p "$project/native"
-          cp wiicompiled/RBIEE9.yml "$project/recomp.yml"
-          cp wiicompiled/RBIEE9-MAP.txt "$project/MAP.txt"
-          cp "$LAYER/native/natives.cpp" "$project/native/"
-          cp "$LAYER"/guest_abi/*.inc "$WIICOMPILED/runtime/include/guest_abi/"
+          # One project per release; the play script copies its guest_abi/*.inc into the runtime.
+          for release in RBIEE9:animal-parade RBIP99:animal-parade-europe; do
+            id=${release%%:*}
+            project="$WIICOMPILED/projects/${release#*:}"
+            python tools/export_wiicompiled_layer.py --game "$id" --wiicompiled "$WIICOMPILED" --out "$LAYER/$id"
+            mkdir -p "$project/native" "$project/guest_abi"
+            cp "wiicompiled/$id.yml" "$project/recomp.yml"
+            cp "wiicompiled/$id-MAP.txt" "$project/MAP.txt"
+            cp "$LAYER/$id/native/natives.cpp" "$project/native/"
+            cp "$LAYER/$id"/guest_abi/*.inc "$project/guest_abi/"
+          done
+          # The US release's layer is the runtime's own, the one the precompiled archives are built with.
+          cp "$LAYER/RBIEE9"/guest_abi/*.inc "$WIICOMPILED/runtime/include/guest_abi/"
 
       - name: Install the NDK, the build tools and the platform
         run: |
@@ -207,7 +213,7 @@ jobs:
           rm -rf "$workspace/runtime/build"
           cp -a "$WIICOMPILED/aurora-main" "$workspace/aurora-main"
           rm -rf "$workspace/aurora-main/.git"
-          cp -a "$WIICOMPILED/projects/animal-parade" "$workspace/projects/animal-parade"
+          cp -a "$WIICOMPILED/projects/animal-parade" "$WIICOMPILED/projects/animal-parade-europe" "$workspace/projects/"
           # Only the downloaded sources (<name>-src), as FetchContent finds them offline.
           for source in "$DEPS"/*-src; do
             cp -a "$source" "$workspace/Dependencies/"

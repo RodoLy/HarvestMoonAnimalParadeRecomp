@@ -10,9 +10,15 @@ juego espera la pone el runtime de [WiiCompiled](https://github.com/patchzyy/wii
 hay emulador. Sigue el mismo camino que la recompilación de *Magical Melody*
 ([HMMMGC](https://github.com/RodoLy/hmmmgc)).
 
-**Este repositorio no contiene datos del juego.** Necesitas tu propio disco: `Harvest Moon:
-Animal Parade (USA)`, ID `RBIEE9`, revisión 1 (`sys/main.dol` SHA-1
-`6ca574d26858941bfd1404b0293ef84bd821ddd0`).
+**Este repositorio no contiene datos del juego.** Necesitas tu propio disco de `Harvest Moon:
+Animal Parade`, revisión 1, de cualquiera de las dos versiones:
+
+| Versión | ID | SHA-1 de `sys/main.dol` |
+|---|---|---|
+| EE. UU. | `RBIEE9` | `6ca574d26858941bfd1404b0293ef84bd821ddd0` |
+| Europa | `RBIP99` | `fe356493d328ce184db47883f33c4719af2dd023` |
+
+El paquete compila el juego para el disco que elijas.
 
 > [!WARNING]
 > **Experimental.** El port todavía está en una etapa temprana. Pueden aparecer fallos gráficos,
@@ -45,7 +51,7 @@ menú **F10** dentro del juego.
 | **Calidad de vida** | Mods para cambiar de zona casi al instante, sin fundidos a negro ni letrero ([ver abajo](#pantallas-de-carga-más-cortas)), quitar los avisos de botones en el campo ([ver abajo](#una-pantalla-más-limpia)), quitar los logos del inicio (directo a la pantalla de título) y para caminar más rápido (×1.25 a ×5, R o LB lo cambian mientras juegas) y actuar más rápido, también pescar (×1.25 a ×5). Ver [docs/MODS.md](docs/MODS.md). |
 | **Trucos** | Estamina, dinero, madera, piedra y alimento infinitos, y detener el tiempo, en el launcher y en F10 (ver las preguntas abajo). |
 | **Logros** | Recomp Achievements, cuando el juego se abre desde [RecompLauncher](https://recomplauncher.com). [Ver abajo](#logros). |
-| **Cinco idiomas** | Inglés, español, francés, alemán e italiano desde el mismo disco de EE. UU. (ver abajo). |
+| **Seis idiomas** | Inglés de EE. UU. y británico, español, francés, alemán e italiano, con cualquiera de los dos discos (ver abajo). |
 | **Direct3D 12 o Vulkan** | *F10 > Graphics > Graphics API*. *Automatic* elige Direct3D 12. |
 | **Sin Wii Remote** | Un Wii Remote con Nunchuk emulado que se maneja con cualquier control conectado (Xbox, PlayStation y otros) o el teclado; el mouse es el puntero. También se puede emparejar un Wii Remote real. |
 
@@ -114,18 +120,26 @@ adopción: un bebé de la Diosa de la Cosecha. Detalles: [docs/MODS.md](docs/MOD
 | ![Casándose con la Diosa de la Cosecha](docs/images/romance-harvest-goddess.jpg) | ![Casado con el Rey de la Cosecha: le pidió un bebé a la Diosa de la Cosecha para los dos](docs/images/romance-adoption.jpg) |
 | ![El Rey de la Cosecha con el bebé](docs/images/romance-adoption-king.jpg) | |
 
-### Los idiomas, y por qué el disco de EE. UU. los tiene
+### Los idiomas
 
-El disco de EE. UU. ya trae los textos del juego en cinco idiomas: `files/msglang/`,
-`talk_la/`, `event_la/`, `param_la/` y `cg_la/` tienen carpetas `eng`, `spa`, `fre`, `ger` e
-`ita` (más `bri`, inglés británico). La versión europea y la de EE. UU. comparten esos textos;
-la de EE. UU. simplemente nunca los usa, porque su función que elige el idioma (0x8010FF04)
-siempre contesta inglés. El port contesta esa función, y la `SCGetLanguage` de la Wii, con el
-idioma que elijas en el launcher (*Idioma*) o en *F10 > Graphics > Language*. En F10, reinicia el
-juego después de cambiarlo.
+Los dos discos traen los textos del juego en seis idiomas: `files/msglang/`, `talk_la/`,
+`event_la/`, `param_la/` y `cg_la/` tienen carpetas `eng`, `bri` (inglés británico), `spa`,
+`fre`, `ger` e `ita`. El disco europeo trae los textos europeos más nuevos. El juego de EE. UU.
+nunca usa los demás idiomas, porque su función que elige el idioma (0x8010FF04) siempre contesta
+inglés. El port contesta esa función (0x8010FF64 en el juego europeo), y la `SCGetLanguage` de la
+Wii, con el idioma que elijas en el launcher (*Idioma*) o en *F10 > Graphics > Language*. En F10,
+reinicia el juego después de cambiarlo.
 
-Problema conocido: en cualquier idioma que no sea inglés, la pantalla de título muestra el logo
-japonés. El disco de EE. UU. solo trae el logo japonés y el inglés; el europeo no viene.
+Problema conocido: con el disco de EE. UU., en cualquier idioma que no sea inglés, la pantalla de
+título muestra el logo japonés. El disco europeo trae los mismos archivos de logo; todavía no se
+probó si su juego muestra otro.
+
+### La versión europea
+
+El juego europeo está hecho para televisores de 50 Hz: corre a 25 cuadros por segundo, como en una
+Wii europea, y el port le da ese modo de video. La interpolación de cuadros muestra entonces 50,
+100 o 150 cuadros por segundo. Sus partidas son aparte de las del juego de EE. UU.
+(`UserData/NAND/title/00010000/52424950`).
 
 ## Texturas HD
 
@@ -337,6 +351,10 @@ python3 -m pip install -r requirements-dev.txt   # capstone, pytest, ruff
 #    Propiedades → Sistema de archivos → clic derecho en la partición de datos →
 #    Extraer partición completa) y comprueba que sea el binario correcto
 python3 tools/check_disc.py
+
+# Los archivos de direcciones de la versión europea se escriben a partir de
+# los de EE. UU.; con los dos discos extraídos (orig/RBIEE9 y orig/RBIP99):
+python3 tools/port_release.py
 
 # 2. Regenera el mapa de funciones y corre las pruebas
 python3 tools/analyze.py

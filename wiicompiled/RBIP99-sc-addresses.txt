@@ -1,0 +1,9 @@
+# Written by tools/port_release.py from RBIEE9-sc-addresses.txt: the same rows, at the addresses
+# of RBIP99.
+# Escrito por tools/port_release.py a partir de esa tabla; no editar a mano.
+#
+# covers: runtime/src/hle/sc.cpp
+
+0x8029CEB0  0x804C12A0  the table of AREA names: JPN, USA, EUR... (five bytes each)  SCGetProductArea
+0x8029CEF8  0x804C12E8  the table of GAME names: JP, US, EU... (four bytes each; 0x48 after the first in both)  SCGetProductGameRegion
+0x803869E0  -           the buffer of SCGetProductCode: this game does not seem to call it  -

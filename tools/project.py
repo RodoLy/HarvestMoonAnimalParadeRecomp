@@ -11,7 +11,12 @@ herramientas funcionan igual desde cualquier carpeta.
 
 from pathlib import Path
 
-GAME_ID = "RBIEE9"  # Harvest Moon: Animal Parade (USA), revision 1
+GAME_ID = "RBIEE9"  # Harvest Moon: Animal Parade (USA), revision 1: every address here is its
+EUROPE_GAME_ID = "RBIP99"  # Harvest Moon: Animal Parade (Europe), revision 1
+RELEASES = {
+    GAME_ID: "Harvest Moon: Animal Parade (USA)",
+    EUROPE_GAME_ID: "Harvest Moon: Animal Parade (Europe)",
+}
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 DISC_DIRECTORY = REPOSITORY_ROOT / "orig" / GAME_ID  # the user's extracted disc
@@ -20,3 +25,19 @@ SCRIPT_DIRECTORY = DISC_DIRECTORY / "files" / "script"  # the compiled .opb even
 CONFIG_DIRECTORY = REPOSITORY_ROOT / "config" / GAME_ID
 SYMBOLS_PATH = CONFIG_DIRECTORY / "symbols.txt"
 BUILD_DIRECTORY = REPOSITORY_ROOT / "build"
+
+
+def disc_directory(game_id: str = GAME_ID) -> Path:
+    return REPOSITORY_ROOT / "orig" / game_id
+
+
+def main_dol_path(game_id: str = GAME_ID) -> Path:
+    return disc_directory(game_id) / "sys" / "main.dol"
+
+
+def config_directory(game_id: str = GAME_ID) -> Path:
+    return REPOSITORY_ROOT / "config" / game_id
+
+
+def symbols_path(game_id: str = GAME_ID) -> Path:
+    return config_directory(game_id) / "symbols.txt"

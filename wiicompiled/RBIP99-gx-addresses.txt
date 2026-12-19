@@ -1,0 +1,50 @@
+# Written by tools/port_release.py from RBIEE9-gx-addresses.txt: the same rows, at the addresses
+# of RBIP99.
+# Escrito por tools/port_release.py a partir de esa tabla; no editar a mano.
+#
+# covers: runtime/src/hle/gx
+
+# ---------------------------------------------------------------- functions
+0x8016C668  0x802773F0  GXCPInterruptHandler                            name
+0x8016ECCC  0x80279680  GXTokenInterruptHandler                         name
+0x8016ED94  0x80279760  GXFinishInterruptHandler                        name
+0x8016ED50  0x80279710  GXSetDrawDoneCallback (only Mario Kart Wii's EGG code calls it from WiiCompiled)  name
+0x8019AA60  0x8025EF90  C_MTXPerspective (wide picture builds 3D cameras wider)  name
+
+# ---------------------------------------------------------------- GXInit.c, GXFifo.c, GXDisplayList.c (.bss)
+0x80343740  0x80624080  the FIFO object GXInit sets up                  GXInit
+0x803437C0  0x80624100  __GXData, the structure `gx` points at          held at 0x806B3F88
+0x80343DC0  0x80624700  GPFifo, the FIFO object the GPU reads           GXSetGPFifo
+0x80343DE4  0x80624724  CPUFifo, the FIFO object the CPU writes         GXSetCPUFifo
+0x80344090  0x80624748  DisplayListFifo: base                           GXBeginDisplayList
+0x80344094  0x8062474C  DisplayListFifo: top                            GXBeginDisplayList
+0x80344098  0x80624750  DisplayListFifo: size                           GXBeginDisplayList
+0x803440A4  0x8062475C  DisplayListFifo: read pointer                   GXBeginDisplayList
+0x803440A8  0x80624760  DisplayListFifo: write pointer                  GXBeginDisplayList
+0x803440AC  0x80624764  DisplayListFifo: count                          GXBeginDisplayList
+0x80344110  0x806247C8  __savedGXdata, the 0x600 bytes of `gx` kept while a list is made  GXBeginDisplayList
+0x80344710  0x80624DC8  OldCPUFifo, the CPU FIFO to go back to          GXEndDisplayList
+
+# ---------------------------------------------------------------- the small ones (.sbss, .sdata2)
+0x803867B0  0x806AF588  CPGPLinked (a byte): the CPU and GPU FIFOs are the same  GXSetCPUFifo
+0x803867B1  0x806AF589  GPFifoReady (a byte)                            GXSetGPFifo
+0x803867C0  0x806AF598  the thread queue the CP interrupt wakes         GXCPInterruptHandler
+0x803867C4  0x806AF59C  __GXCurrentThread                               GXCPInterruptHandler
+0x803867D0  0x806AF5A8  FinishQueue, where GXDrawDone waits             GXDrawDone
+0x803867D8  0x806AF5B0  DrawDone (the next word but one holds GXSetDrawDoneCallback's callback)  GXDrawDone
+0x803886C8  0x806B3F88  `gx`, the pointer to __GXData                   GXInit
+
+# ---------------------------------------------------------------- Mario Kart Wii only (its EGG engine)
+0x8020FF9C  -           EGG::AsyncDisplay::endRender                    -
+0x80219FB4  -           EGG::Display::copyEFBtoXFB                      -
+0x802574A0  -           vertex positions of EGG::DrawGX                  -
+0x802574E0  -           vertex normals of EGG::DrawGX                    -
+0x80257520  -           vertex positions of EGG::DrawGX                  -
+0x80257540  -           vertex positions of EGG::DrawGX                  -
+0x80388B80  -           vertex normals of EGG::DrawGX                    -
+0x80388BA0  -           vertex normals of EGG::DrawGX                    -
+0x80388BC0  -           vertex positions of EGG::DrawGX                  -
+0x80388BE0  -           vertex positions and texture coordinates of EGG::DrawGX  -
+0x80388DD0  -           a fog constant of EGG                           -
+0x80388DE0  -           a fog constant of EGG                           -
+0x80388DF4  -           a fog constant of EGG                           -

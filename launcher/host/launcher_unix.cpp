@@ -370,7 +370,7 @@ void StartUpdate(const std::string& version) {
 // The disc: asked for in a file window, remembered in UserData/disc.txt (play.sh reads it there).
 
 bool ChooseDisc() {
-    const std::string title = "Harvest Moon: Animal Parade (USA) - RBIEE9";
+    const std::string title = "Harvest Moon: Animal Parade (RBIEE9, RBIP99)";
     std::string chosen;
 #ifdef __APPLE__
     chosen = RunAndRead("osascript -e " + Quoted("POSIX path of (choose file with prompt \"" + title + "\")") + " 2>/dev/null");

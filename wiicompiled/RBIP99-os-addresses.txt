@@ -1,0 +1,46 @@
+# Written by tools/port_release.py from RBIEE9-os-addresses.txt: the same rows, at the addresses
+# of RBIP99.
+# Escrito por tools/port_release.py a partir de esa tabla; no editar a mano.
+#
+# covers: runtime/src/hle/os runtime/src/fiber_manager.cpp
+
+# ---------------------------------------------------------------- functions
+0x801A20BC  0x80253BC0  OSInitContext                                   name
+0x801A0620  0x80251F70  InsertAlarm (the runtime calls it to queue an alarm)  name
+0x801A1ED8  0x802539C0  OSSaveContext (the scheduler calls it before switching threads)  name
+0x801A961C  0x8025A6B0  __OSThreadInit (a native runs it after its own start-up)  name
+0x801AADE0  0x8025BCF0  __OSTimeToSystemTime (for the fire times of alarms)  name
+0x801A8088  0x802590C0  __OSUnlockAllMutex                              name
+0x801AA0F0  0x8025B150  OSExitThread (the return address of every new thread)  name
+0x801ABC0C  0x8025C8B0  __OSDefaultPowerCallback                        name
+0x80192F7C  0x8029DAD0  IPCInit                                         name
+
+# ---------------------------------------------------------------- OSThread.c
+0x80347130  0x80608250  the flag OSCreateThread reads before its slow path   OSCreateThread
+0x80347498  0x806085F8  DefaultThread (an OSThread, 0x318 bytes)        __OSThreadInit
+0x803477B0  0x80608910  RunQueue[32] (right after DefaultThread)        OSResumeThread
+0x803478B0  0x80608A10  IdleContext (right after RunQueue)              0x8025AC90
+0x80385AA8  0x806ADEE8  the word OSCreateThread masks with 0xF8 (starts at 0xF8)  OSCreateThread
+0x80385AE0  0x806ADF10  SwitchThreadCallback (starts at DefaultSwitchThreadCallback, 0x8025A6A0)  __OSThreadInit
+0x80386918  0x806AF138  Reschedule: OSDisableScheduler's count          OSDisableScheduler
+0x8038691C  0x806AF13C  RunQueueHint (the next word, in the same order)  0x8025AC90
+0x80386920  0x806AF140  RunQueueBits (the next word; the idle loop at 0x8025ADE0 waits on it)  0x8025AC90
+
+# ---------------------------------------------------------------- OSAlarm.c, OSInterrupt.c, and IPC
+0x803868A0  0x806AF0B8  AlarmQueue (head, tail)                         OSCancelAlarm
+0x803868F8  0x806AF110  the pointer to the interrupt handler table      __OSGetInterruptHandler
+0x803867EC  0x806AF6D4  IPCBufferLo, which IPCInit sets from __OSGetIPCBufferLo (not that one: it starts at -1)  IPCGetBufferLo
+
+# ---------------------------------------------------------------- OSStateTM.c (five words in the same order)
+0x80386934  0x806AF154  StmReady: the state manager is set up           __OSInitSTM
+0x80386938  0x806AF158  the handle of /dev/stm/immediate                __OSInitSTM
+0x8038693C  0x806AF15C  the handle of /dev/stm/eventhook                __OSInitSTM
+0x80386940  0x806AF160  whether the event handler is waiting            OSSetPowerCallback
+0x80386948  0x806AF168  PowerCallback                                   OSSetPowerCallback
+
+# ---------------------------------------------------------------- Mario Kart Wii only
+0x80386298  -           Mario Kart Wii's RFL manager, for its own RFLiIsWorking: not an OS variable  -
+0x805529A8  -           THP::VideoDecoder, a thread of Mario Kart Wii's movie player that OSCreateThread treats apart  -
+0x80552A74  -           THP::VideoDecoderOnMemory, the same                -
+0x8055531C  -           StaticR.rel's prolog, which a native wraps: this game has no REL  -
+0x8024373C  -           EGG::Thread::start, which the fibers wait on: Mario Kart Wii's own thread library, not in this game  -

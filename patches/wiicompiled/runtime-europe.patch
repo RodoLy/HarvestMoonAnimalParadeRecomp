@@ -1,0 +1,1579 @@
+diff --git a/runtime/include/guest_abi/guest_region.h b/runtime/include/guest_abi/guest_region.h
+index 1eb7b40..410c540 100644
+--- a/runtime/include/guest_abi/guest_region.h
++++ b/runtime/include/guest_abi/guest_region.h
+@@ -14,9 +14,13 @@
+ // explicit table, guest_abi/foreign_game_addresses.inc, gives each PAL address it has. A native
+ // registered at a PAL address that game lacks is left unregistered, and MKW_GADDR of such an
+ // address stops the runtime when it is reached.
++//
++//   FOREIGN_GAME_ADDR(8050C590)  the foreign game's own address, named by its reference release, in
++//                                the release being built (see kForeignGameReference)
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include <type_traits>
+ 
+ namespace GuestRegion {
+ 
+@@ -264,23 +268,96 @@ namespace GuestRegion {
+ 
+ inline bool IsForeignGame() noexcept { return Current() == Id::ForeignGame; }
+ 
+-// For FOREIGN_GAME_NATIVE: address while the foreign game gameId is running, otherwise 0, which the
+-// registry skips.
+-inline uint32_t ForeignGameAddress(const char* gameId, uint32_t address) noexcept {
+-    const char* running = CurrentFacts().gameId;
+-    if (!IsForeignGame() || running == nullptr) {
+-        return 0;
++// A foreign game can come in several releases (the same build with its code and data shifted). The
++// runtime's own code for it names addresses by one release, the reference; the release being built
++// has them in guest_abi/foreign_game_own_addresses.inc. No table means the reference is built.
++inline constexpr const char* kForeignGameReference =
++#if __has_include("guest_abi/foreign_game_reference.inc")
++#include "guest_abi/foreign_game_reference.inc"
++#else
++    ""
++#endif
++    ;
++
++struct OwnAddress {
++    uint32_t reference;
++    uint32_t address;
++};
++
++inline constexpr OwnAddress kOwnAddresses[] = {
++#if __has_include("guest_abi/foreign_game_own_addresses.inc")
++#define FOREIGN_GAME_OWN_ADDRESS(reference, address) {0x##reference##u, 0x##address##u},
++#include "guest_abi/foreign_game_own_addresses.inc"
++#undef FOREIGN_GAME_OWN_ADDRESS
++#endif
++    {0xFFFFFFFFu, 0u},
++};
++inline constexpr size_t kOwnAddressCount = sizeof(kOwnAddresses) / sizeof(kOwnAddresses[0]) - 1;
++
++constexpr bool OwnAddressesAreSorted() {
++    for (size_t i = 1; i < kOwnAddressCount; ++i) {
++        if (kOwnAddresses[i - 1].reference >= kOwnAddresses[i].reference) {
++            return false;
++        }
++    }
++    return true;
++}
++static_assert(OwnAddressesAreSorted(), "foreign_game_own_addresses.inc must be sorted, each address once");
++
++// The running release's address for a reference address, or 0 when the table lacks it.
++constexpr uint32_t OwnAddressOrZero(uint32_t reference) {
++    if (kOwnAddressCount == 0) {
++        return reference;
++    }
++    size_t lo = 0;
++    size_t hi = kOwnAddressCount;
++    while (lo < hi) {
++        const size_t mid = lo + (hi - lo) / 2;
++        if (kOwnAddresses[mid].reference < reference) {
++            lo = mid + 1;
++        } else {
++            hi = mid;
++        }
++    }
++    return lo < kOwnAddressCount && kOwnAddresses[lo].reference == reference ? kOwnAddresses[lo].address : 0u;
++}
++
++// Same, for FOREIGN_GAME_ADDR: an address the table lacks does not compile.
++constexpr uint32_t OwnAddressChecked(uint32_t reference) {
++    const uint32_t address = OwnAddressOrZero(reference);
++    return address != 0 ? address
++                        : throw "address missing from foreign_game_own_addresses.inc (tools/port_release.py)";
++}
++
++constexpr bool SameGameId(const char* left, const char* right) noexcept {
++    if (left == nullptr || right == nullptr) {
++        return false;
+     }
+     for (size_t i = 0;; ++i) {
+-        if (running[i] != gameId[i]) {
+-            return 0;
++        if (left[i] != right[i]) {
++            return false;
+         }
+-        if (running[i] == '\0') {
+-            return address;
++        if (left[i] == '\0') {
++            return true;
+         }
+     }
+ }
+ 
++// Whether the foreign game running is gameId or a release of it (gameId being the reference).
++inline bool IsForeignGameRelease(const char* gameId) noexcept {
++    return IsForeignGame() &&
++           (SameGameId(CurrentFacts().gameId, gameId) || SameGameId(kForeignGameReference, gameId));
++}
++
++// For FOREIGN_GAME_NATIVE and FOREIGN_GAME_WRAPPER: the address (gameId's) in the release running, or
++// 0, which the registry skips, when another game runs or the release has no such address.
++inline uint32_t ForeignGameAddress(const char* gameId, uint32_t address) noexcept {
++    if (!IsForeignGameRelease(gameId)) {
++        return 0;
++    }
++    return SameGameId(CurrentFacts().gameId, gameId) ? address : OwnAddressOrZero(address);
++}
++
+ // An address looked up when it is read, not when the program starts: for constants at file scope
+ // that only Mario Kart Wii's own features use, which a foreign game never reaches.
+ template <uint32_t Pal>
+@@ -292,6 +369,11 @@ struct LazyAddress {
+ 
+ #define MKW_GADDR_LAZY(pal) (::GuestRegion::LazyAddress<0x##pal##u>{})
+ 
++// One of the foreign game's own addresses, named by its reference release (FOREIGN_GAME_ADDR(8050C590)),
++// as a constant of the release being built.
++#define FOREIGN_GAME_ADDR(reference) \
++    (::std::integral_constant<uint32_t, ::GuestRegion::OwnAddressChecked(0x##reference##u)>::value)
++
+ #if defined(MKW_TRANSLATED_GUEST_REGION)
+ namespace GuestRegion {
+ 
+diff --git a/runtime/include/hle_stubs.h b/runtime/include/hle_stubs.h
+index 79faada..33849f3 100644
+--- a/runtime/include/hle_stubs.h
++++ b/runtime/include/hle_stubs.h
+@@ -23,6 +23,9 @@ void VI_HLE_SetLateTickStart(bool enabled);
+ void VI_HLE_NoteDrawThread();
+ void VI_HLE_NoteGuestWait();
+ bool VI_HLE_IsAdvancingRetrace();
++// The TV format the retraces follow (0 NTSC, 1 PAL at 50 Hz, 5 EuRGB60): the console's from VIInit
++// on (the release's region), then the one the game's VIConfigure chose.
++uint32_t VI_HLE_TvFormat();
+ // Fast-forward: the game's clock (its retraces) runs several times faster, so whatever it waits for
+ // on screen - a black screen between areas, a message held up for a set time - goes by sooner.
+ // Fast loading does it by itself while the game shows a black screen; the key or controller button
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index 5bd1282..fc46b48 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -175,15 +175,26 @@ inline bool IsSupportedResolutionMultiplier(float value) {
+ 
+ // Must stay in step with the backend table in main.cpp, which is what actually
+ // maps these to AuroraBackend.
+-// The languages the console can be set to, as the game's SCGetLanguage reports them (0 = Japanese,
+-// 1 = English, 2 = German, 3 = French, 4 = Spanish, 5 = Italian, 6 = Dutch). Animal Parade's disc
+-// carries English, German, French, Spanish and Italian text, so those are the ones offered.
+-inline constexpr std::array<std::pair<std::string_view, uint32_t>, 5> kConsoleLanguages{{
+-    {"english", 1}, {"german", 2}, {"french", 3}, {"spanish", 4}, {"italian", 5},
++// The languages offered: the console's code as SCGetLanguage reports it (1 = English, 2 = German,
++// 3 = French, 4 = Spanish, 5 = Italian) and the game's own text language (Animal Parade's folders:
++// 1 eng, 2 ger, 3 fre, 4 spa, 5 ita, 6 bri). Both releases' discs carry all six texts.
++struct OfferedLanguage {
++    std::string_view name;
++    uint32_t consoleCode;
++    uint32_t textLanguage;
++};
++
++inline constexpr std::array<OfferedLanguage, 6> kConsoleLanguages{{
++    {"english", 1, 1},
++    {"british_english", 1, 6},
++    {"german", 2, 2},
++    {"french", 3, 3},
++    {"spanish", 4, 4},
++    {"italian", 5, 5},
+ }};
+ 
+ inline bool IsSupportedLanguage(std::string_view value) {
+-    for (const auto& [name, code] : kConsoleLanguages) {
++    for (const auto& [name, code, text] : kConsoleLanguages) {
+         if (name == value) {
+             return true;
+         }
+@@ -1212,7 +1223,7 @@ inline std::string Language(std::string fallback = "english") {
+ // The language as the console reports it to the game (see kConsoleLanguages).
+ inline uint32_t ConsoleLanguageCode() {
+     const std::string language = Language();
+-    for (const auto& [name, code] : kConsoleLanguages) {
++    for (const auto& [name, code, text] : kConsoleLanguages) {
+         if (name == language) {
+             return code;
+         }
+@@ -1220,6 +1231,17 @@ inline uint32_t ConsoleLanguageCode() {
+     return 1;
+ }
+ 
++// The game's own text language for the language chosen (see kConsoleLanguages).
++inline uint32_t TextLanguageCode() {
++    const std::string language = Language();
++    for (const auto& [name, code, text] : kConsoleLanguages) {
++        if (name == language) {
++            return text;
++        }
++    }
++    return 1;
++}
++
+ inline bool FastLoading(bool fallback = true) {
+     return Get().fastLoading.value_or(fallback);
+ }
+diff --git a/runtime/src/hle/animal_parade_loading.cpp b/runtime/src/hle/animal_parade_loading.cpp
+index 106f463..c808b22 100644
+--- a/runtime/src/hle/animal_parade_loading.cpp
++++ b/runtime/src/hle/animal_parade_loading.cpp
+@@ -38,13 +38,13 @@
+ 
+ namespace {
+ 
+-constexpr uint32_t kWipeManager = 0x80502148u;
++constexpr uint32_t kWipeManager = FOREIGN_GAME_ADDR(80502148);
+ constexpr int kWipes = 7;
+ constexpr uint32_t kCoverage = 0x6C;
+ constexpr uint32_t kColour = 0x78;
+ 
+ bool AnimalParadeScreenCovered() {
+-    static const bool running = GuestRegion::ForeignGameAddress("RBIEE9", 1u) != 0;
++    static const bool running = GuestRegion::IsForeignGameRelease("RBIEE9");
+     if (!running) {
+         return false;
+     }
+@@ -83,7 +83,7 @@ extern "C" void AnimalParadeDrawLayer(CpuContext* ctx) {
+     }
+     const uint32_t before = VI_HLE_WorldProjections();
+     HudAtEdges::BeginModelList(layer);
+-    GuestFunctions::BaseTranslation(0x80064520u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80064520))(ctx);
+     HudAtEdges::EndModelList();
+     if (hasList) {
+         g_worldLayers[layer] = VI_HLE_WorldProjections() != before;
+diff --git a/runtime/src/hle/animal_parade_photos.cpp b/runtime/src/hle/animal_parade_photos.cpp
+index fb5e594..c7f39ce 100644
+--- a/runtime/src/hle/animal_parade_photos.cpp
++++ b/runtime/src/hle/animal_parade_photos.cpp
+@@ -27,7 +27,7 @@
+ #include <cstdint>
+ 
+ namespace {
+-constexpr uint32_t kCapturePhoto = 0x801DC000u;
++constexpr uint32_t kCapturePhoto = FOREIGN_GAME_ADDR(801DC000);
+ } // namespace
+ 
+ extern "C" void AnimalParadeCapturePhoto(CpuContext* ctx) {
+diff --git a/runtime/src/hle/foreign_game_natives.cpp b/runtime/src/hle/foreign_game_natives.cpp
+index be149bd..3c9ee14 100644
+--- a/runtime/src/hle/foreign_game_natives.cpp
++++ b/runtime/src/hle/foreign_game_natives.cpp
+@@ -8,14 +8,13 @@
+ #include <cstdint>
+ #include <cstdio>
+ 
+-// Harvest Moon: Animal Parade (USA), 0x8010FF04: the language the game's own text uses. The disc
+-// has English, German, French, Spanish and Italian text, but the US build's function only ever
+-// answers 1 (English); the game stores the answer while it starts and picks every message, talk,
+-// event and menu file by it. Its numbers are the console's (1 English, 2 German, 3 French,
+-// 4 Spanish, 5 Italian), so it now answers [console] language from Config.toml, as SCGetLanguage does.
++// Harvest Moon: Animal Parade, 0x8010FF04 (US): the language the game's own text uses. The game
++// stores the answer while it starts and picks every message, talk, event and menu file by it. The US
++// build only ever answers 1 (eng); the European one maps the console's language, English giving 6
++// (bri). Both discs carry all six texts, so it answers [console] language from Config.toml.
+ extern "C" uint32_t AnimalParadeTextLanguage_HLE()
+ {
+-    const uint32_t language = RuntimeConfigFile::ConsoleLanguageCode();
++    const uint32_t language = RuntimeConfigFile::TextLanguageCode();
+     std::fprintf(stderr, "[animal-parade] text language -> %u (%s)\n", language,
+                  RuntimeConfigFile::Language().c_str());
+     return language;
+diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+index 48a2025..ce7ee94 100644
+--- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
++++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+@@ -62,7 +62,7 @@
+ namespace AnimalParadeCheats {
+ namespace {
+ 
+-constexpr uint32_t kGameState = 0x806B3A24u;
++constexpr uint32_t kGameState = FOREIGN_GAME_ADDR(806B3A24);
+ constexpr uint32_t kMoney = 0x1454u;
+ constexpr uint32_t kMoneyKept = 999999u;
+ constexpr uint32_t kStamina = 0x1468u;
+@@ -72,7 +72,7 @@ constexpr uint32_t kBirdFeed = 0x145Cu;
+ constexpr uint32_t kLumber = 0x1460u;
+ constexpr uint32_t kMaterialStone = 0x1464u;
+ constexpr uint32_t kStoreKept = 9999u;  // the most the game lets each of the four hold
+-constexpr uint32_t kFieldTickReturn = 0x80129584u;  // right after the field's call to the tick
++constexpr uint32_t kFieldTickReturn = FOREIGN_GAME_ADDR(80129584);  // right after the field's call to the tick
+ 
+ // The cheats, in the order the F10 menu lists them. Each starts as its line in Config.toml [mods]
+ // says; the F10 menu's Cheats can turn one on or off while playing, and saves the change to the same
+@@ -257,7 +257,7 @@ extern "C" void AnimalParadeClockTick(CpuContext* ctx) {
+     if (StopTime() && ctx->lr == kFieldTickReturn) {
+         return;
+     }
+-    GuestFunctions::BaseTranslation(0x80107944u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80107944))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80107944, AnimalParadeClockTick);
+ 
+@@ -272,7 +272,7 @@ extern "C" void AnimalParadeChangeAffection(CpuContext* ctx) {
+         NoteRaised("villager", character, change, raised);
+         ctx->gpr[4] = static_cast<uint32_t>(raised);
+     }
+-    GuestFunctions::BaseTranslation(0x8010A2E4u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8010A2E4))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 8010A2E4, AnimalParadeChangeAffection);
+ 
+@@ -284,7 +284,7 @@ extern "C" void AnimalParadeChangeAnimalAffection(CpuContext* ctx) {
+     const int32_t raised = Raised(kAnimalAffection, change);
+     NoteRaised("animal", ctx->gpr[3] != 0 ? Memory::Read32(ctx->gpr[3]) : 0, change, raised);
+     ctx->gpr[4] = static_cast<uint32_t>(raised);
+-    GuestFunctions::BaseTranslation(0x8008B6D8u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8008B6D8))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 8008B6D8, AnimalParadeChangeAnimalAffection);
+ 
+@@ -299,7 +299,7 @@ constexpr uint32_t kDaysGrown = 64u;
+ constexpr uint32_t kGrownUp = 72u;
+ constexpr uint32_t kAge = 80u;
+ constexpr uint32_t kDaysToBirth = 108u;
+-constexpr uint32_t kBreedCheckReturn = 0x801B52FCu;  // right after the breeding menu's call to the check
++constexpr uint32_t kBreedCheckReturn = FOREIGN_GAME_ADDR(801B52FC);  // right after the breeding menu's call to the check
+ constexpr int32_t kDaysPregnant = 3;
+ constexpr uint32_t kGrowsTomorrow = 29;  // the day's +1 makes 30, as the Gecko code sets
+ 
+@@ -320,7 +320,7 @@ uint32_t AnimalData(uint32_t animal) {
+ extern "C" void AnimalParadeBreedCheck(CpuContext* ctx) {
+     using namespace AnimalParadeCheats;
+     const uint32_t returnTo = ctx->lr;
+-    GuestFunctions::BaseTranslation(0x801B4660u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(801B4660))(ctx);
+     if (returnTo == kBreedCheckReturn && On(kBreedAny) && ctx->gpr[3] != 0 && ctx->gpr[3] != 2) {
+         RT_LOG(RT_TAG_VI) << "[breeding] the game said no (" << ctx->gpr[3] << "): bred anyway" << std::endl;
+         ctx->gpr[3] = 0;
+@@ -344,7 +344,7 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
+                               << std::endl;
+         }
+     }
+-    GuestFunctions::BaseTranslation(0x8009116Cu)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8009116C))(ctx);
+     if (data != 0 && On(kNoAging) && AnimalData(animal) == data && Memory::Read32(data + kAge) != age) {
+         Memory::Write32(data + kAge, age);
+     }
+@@ -362,6 +362,6 @@ extern "C" void AnimalParadeAnimalGrows(CpuContext* ctx) {
+         Memory::Write32(data + kDaysGrown, kGrowsTomorrow);
+         RT_LOG(RT_TAG_VI) << "[breeding] a young animal grows up tonight" << std::endl;
+     }
+-    GuestFunctions::BaseTranslation(0x80091494u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80091494))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80091494, AnimalParadeAnimalGrows);
+diff --git a/runtime/src/hle/game_mods/animal_parade_release.h b/runtime/src/hle/game_mods/animal_parade_release.h
+new file mode 100644
+index 0000000..282c830
+--- /dev/null
++++ b/runtime/src/hle/game_mods/animal_parade_release.h
+@@ -0,0 +1,15 @@
++// Harvest Moon: Animal Parade: what differs between its releases while it runs.
++#pragma once
++
++#include "hle_stubs.h"
++
++// The game draws a frame every two retraces. The European release reads the console's TV format
++// (PAL) and picks the 50 Hz mode its timing is made for: 25 frames a second. The US one runs at 30.
++inline bool AnimalParadeIs50Hz() {
++    constexpr uint32_t kViPal = 1;  // VI_PAL, the 50 Hz TV format
++    return VI_HLE_TvFormat() == kViPal;
++}
++
++inline double AnimalParadeFramesPerSecond() {
++    return AnimalParadeIs50Hz() ? 25.0 : 30.0;
++}
+diff --git a/runtime/src/hle/game_mods/fast_transitions.cpp b/runtime/src/hle/game_mods/fast_transitions.cpp
+index 87ddd5e..fae1c61 100644
+--- a/runtime/src/hle/game_mods/fast_transitions.cpp
++++ b/runtime/src/hle/game_mods/fast_transitions.cpp
+@@ -89,13 +89,13 @@
+ namespace FastTransitions {
+ namespace {
+ 
+-constexpr uint32_t kAreaChange = 0x8050C590u;
++constexpr uint32_t kAreaChange = FOREIGN_GAME_ADDR(8050C590);
+ constexpr uint32_t kStep = kAreaChange + 0x30;
+ constexpr uint32_t kSettleFrames = kAreaChange + 0x60;
+ constexpr uint32_t kShowPlaceSign = kAreaChange + 0x68;
+ constexpr uint32_t kWipeLength = 0x58;
+ constexpr uint32_t kWipeEnded = 0x74;
+-constexpr uint32_t kAreaChangeWipe = 0x80502148u + 0x18 + 2 * 4;  // the wipe steps 0 and 14 make (number 2)
++constexpr uint32_t kAreaChangeWipe = FOREIGN_GAME_ADDR(80502148) + 0x18 + 2 * 4;  // the wipe steps 0 and 14 make (number 2)
+ // ultra_fast_area_change: the length steps 0 and 14 give their wipe. Not 0: the wipe divides the time
+ // gone by its length, and 0 / 0 would leave its fade undefined for a frame.
+ constexpr float kInstantWipe = 1.0e-6f;
+@@ -301,7 +301,7 @@ bool StartsWith(const std::string& text, const char* start) {
+ // the exit and moves on to the next scene. +12 is the step inside a scene. At start: 0 the health and
+ // safety screen, 1 the game's setup, 2 waits for its loading, 3 the logos, 4 the start's own checks,
+ // 5 the title screen (its init opens the film op_title.thp).
+-constexpr uint32_t kScenes = 0x8060D028u;
++constexpr uint32_t kScenes = FOREIGN_GAME_ADDR(8060D028);
+ constexpr uint32_t kSceneStep = kScenes + 12;
+ constexpr uint32_t kScene = kScenes + 104;
+ constexpr uint32_t kScenePhase = kScenes + 128;
+@@ -378,7 +378,7 @@ void BeforeAreaChangeStep(uint32_t function) {
+         return;
+     }
+     Memory::Write32(kShowPlaceSign, 0);
+-    if (function == 0x801259F4u) {
++    if (function == FOREIGN_GAME_ADDR(801259F4)) {
+         const uint32_t step = Memory::Read32(kStep);
+         if (step >= 10 && step <= 13) {
+             Memory::Write32(kStep, 14);
+@@ -402,7 +402,7 @@ void AfterAreaChangeStep(uint32_t function, CpuContext* ctx) {
+     }
+     // ultra_fast_area_change: the wipe steps 0 and 14 have just made (inlined calls to 0x80105DA4 and
+     // 0x80105CE8, at 0x80125A58 and 0x80125E5C) lasts no time, as if made with length 0.
+-    if (UltraEnabled() && function == 0x801259F4u && (g_stepRun == 0 || g_stepRun == 14)) {
++    if (UltraEnabled() && function == FOREIGN_GAME_ADDR(801259F4) && (g_stepRun == 0 || g_stepRun == 14)) {
+         const uint32_t wipe = Memory::Read32(kAreaChangeWipe);
+         if (wipe != 0 && Memory::Read32(wipe + kWipeEnded) == 0) {
+             WriteFloat(wipe + kWipeLength, kInstantWipe);
+@@ -428,7 +428,7 @@ extern "C" void AnimalParadeWipeUpdate(CpuContext* ctx) {
+         const double length = ReadFloat(ctx->gpr[3] + kWipeLength);
+         ctx->fpr[1].d = std::max(ctx->fpr[1].d, length);
+     }
+-    GuestFunctions::BaseTranslation(0x80104094u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80104094))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80104094, AnimalParadeWipeUpdate);
+ 
+@@ -439,7 +439,7 @@ extern "C" void AnimalParadeFadeOutMusic(CpuContext* ctx) {
+     if (g_inStep && AreaChangeEnabled()) {
+         ctx->gpr[3] = std::min(ctx->gpr[3], UltraEnabled() ? kUltraMusicFadeFrames : kMusicFadeFrames);
+     }
+-    GuestFunctions::BaseTranslation(0x8021D6D4u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8021D6D4))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 8021D6D4, AnimalParadeFadeOutMusic);
+ 
+@@ -449,7 +449,7 @@ extern "C" void AnimalParadeSoundFadeStep(CpuContext* ctx) {
+     if (!t_soundFadesLetThrough && HoldSoundFades(ctx->gpr[3])) {
+         return;
+     }
+-    GuestFunctions::BaseTranslation(0x803838A0u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(803838A0))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 803838A0, AnimalParadeSoundFadeStep);
+ 
+@@ -461,7 +461,7 @@ extern "C" void AnimalParadeStreamFadeStep(CpuContext* ctx) {
+         return;
+     }
+     t_soundFadesLetThrough = true;
+-    GuestFunctions::BaseTranslation(0x803972A0u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(803972A0))(ctx);
+     t_soundFadesLetThrough = false;
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 803972A0, AnimalParadeStreamFadeStep);
+@@ -470,7 +470,7 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 803972A0, AnimalParadeStreamFadeStep);
+ // (seconds, a float at r13-28136).
+ extern "C" void AnimalParadeFrameTime(CpuContext* ctx) {
+     using namespace FastTransitions;
+-    GuestFunctions::BaseTranslation(0x8004D470u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8004D470))(ctx);
+     if (LogosEnabled()) {
+         SkipStartupScreens();
+     }
+diff --git a/runtime/src/hle/game_mods/free_camera.cpp b/runtime/src/hle/game_mods/free_camera.cpp
+index 1fae8f0..6e90250 100644
+--- a/runtime/src/hle/game_mods/free_camera.cpp
++++ b/runtime/src/hle/game_mods/free_camera.cpp
+@@ -87,6 +87,7 @@
+ // The player comes from the player's update (player_speed.cpp).
+ 
+ #include "animal_parade_player.h"
++#include "animal_parade_release.h"
+ #include "controller_button_names.h"
+ #include "game_mods.h"
+ #include "hle/input/touch_controls.h"
+@@ -114,12 +115,12 @@
+ namespace FreeCamera {
+ namespace {
+ 
+-constexpr uint32_t kCameraVtable = 0x8040DDD8u;
++constexpr uint32_t kCameraVtable = FOREIGN_GAME_ADDR(8040DDD8);
+ constexpr uint32_t kEye = 0x08;
+ constexpr uint32_t kPitch = 0x14;
+ constexpr uint32_t kYaw = 0x18;
+ 
+-constexpr uint32_t kGameState = 0x806B3B80u;
++constexpr uint32_t kGameState = FOREIGN_GAME_ADDR(806B3B80);
+ constexpr uint32_t kAreaKind = 0x148Cu;   // game variable 0x36
+ constexpr uint32_t kAreaId = 0x1490u;     // game variable 0x37
+ constexpr uint32_t kOutdoors = 0;
+@@ -130,9 +131,9 @@ constexpr float kLowestPitch = 0.05f;     // nearly level with the ground
+ constexpr float kHighestPitch = 1.40f;    // nearly straight down
+ constexpr float kDeadZone = 0.2f;
+ 
+-constexpr uint32_t kCollisionManager = 0x804D71DCu;
++constexpr uint32_t kCollisionManager = FOREIGN_GAME_ADDR(804D71DC);
+ constexpr uint32_t kShapeSize = 0xA4;
+-constexpr uint32_t kSomethingBetween = 0x80040DF4u;
++constexpr uint32_t kSomethingBetween = FOREIGN_GAME_ADDR(80040DF4);
+ constexpr uint32_t kNotCharacters = 0xFFFBu;   // every shape but the people and animals (0x4)
+ constexpr float kClosest = 1.5f;          // the nearest the camera comes to the point it looks at
+ constexpr float kWallGap = 0.3f;          // how far in front of a wall the camera stops
+@@ -145,9 +146,9 @@ constexpr float kLookHeight = 0.7f;       // the game's cameras look this far ab
+ constexpr float kFollowing = 1.5f;        // how close to the player's head the game's line of sight
+                                           // passes while it follows the player
+ constexpr float kScene = 4.0f;            // farther than this, the game's camera is a scene's
+-constexpr uint32_t kSkyCamera = 0x80501E78u;  // the camera the sky works its light out from (see above)
++constexpr uint32_t kSkyCamera = FOREIGN_GAME_ADDR(80501E78);  // the camera the sky works its light out from (see above)
+ constexpr uint32_t kSkyCameraView = 0x3C0;    // and that camera's view: 3 rows of 4 floats
+-constexpr uint32_t kCameraMode = 0x805B0710u;  // the game's camera system: what it is doing
++constexpr uint32_t kCameraMode = FOREIGN_GAME_ADDR(805B0710);  // the game's camera system: what it is doing
+ constexpr uint32_t kIntoTalk = 3;              // 3 into a talk, 4 in it, 5 out of it
+ constexpr uint32_t kOutOfTalk = 5;
+ constexpr auto kAfterTalk = std::chrono::milliseconds(500);
+@@ -622,7 +623,7 @@ bool SkyBefore(float saved[3][4], uint32_t& address) {
+ // to 10) and out of it (mode 5, going back down) moves on as many times faster as the mod's speed
+ // (from issue #9, by xArtXtrAx). The game moves the counter a step a frame; this adds the steps the
+ // speed asks for, by the clock, since this is called more than once a frame.
+-constexpr uint32_t kTalkCounter = 0x805B07E8u;
++constexpr uint32_t kTalkCounter = FOREIGN_GAME_ADDR(805B07E8);
+ constexpr uint32_t kTalkSteps = 10;
+ 
+ void HurryTalkCamera() {
+@@ -638,7 +639,7 @@ void HurryTalkCamera() {
+     }
+     if (s_last != std::chrono::steady_clock::time_point{}) {
+         const double seconds = std::min(std::chrono::duration<double>(now - s_last).count(), 0.1);
+-        s_owed += (speed - 1.0) * seconds * 30.0;
++        s_owed += (speed - 1.0) * seconds * AnimalParadeFramesPerSecond();
+     }
+     s_last = now;
+     for (; s_owed >= 1.0; s_owed -= 1.0) {
+@@ -706,7 +707,7 @@ extern "C" void AnimalParadeCameraView(CpuContext* ctx) {
+             TurnCamera(ctx, camera);
+         }
+     }
+-    GuestFunctions::BaseTranslation(0x80052778u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80052778))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80052778, AnimalParadeCameraView);
+ 
+@@ -716,7 +717,7 @@ extern "C" void AnimalParadeSunGlare(CpuContext* ctx) {
+     if (Enabled() && g_orbit.taken) {
+         return;
+     }
+-    GuestFunctions::BaseTranslation(0x80249048u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80249048))(ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80249048, AnimalParadeSunGlare);
+ 
+@@ -726,7 +727,7 @@ extern "C" void AnimalParadeSky(CpuContext* ctx) {
+     float saved[3][4];
+     uint32_t view = 0;
+     const bool turned = FreeCamera::SkyBefore(saved, view);
+-    GuestFunctions::BaseTranslation(0x800F8718u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(800F8718))(ctx);
+     if (turned) {
+         FreeCamera::WriteView(view, saved);
+     }
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+index e558b9a..a7f9a1a 100644
+--- a/runtime/src/hle/game_mods/hud_at_edges.cpp
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -58,14 +58,14 @@
+ namespace HudAtEdges {
+ namespace {
+ 
+-constexpr uint32_t kSetUpLayoutDraw = 0x80068954u;
++constexpr uint32_t kSetUpLayoutDraw = FOREIGN_GAME_ADDR(80068954);
+ // Where Pane::LoadMtx's call to GXLoadPosMtxImm returns to.
+-constexpr uint32_t kFromPaneLoadMtx = 0x803721F0u;
++constexpr uint32_t kFromPaneLoadMtx = FOREIGN_GAME_ADDR(803721F0);
+ // The game's code that writes the texts of the field's corners (FieldTextShift).
+-constexpr uint32_t kFieldTexts = 0x80174C5Cu;
+-constexpr uint32_t kFieldTextsEnd = 0x80174D44u;
+-constexpr uint32_t kFieldTextsMiddle = 0x80174D1Cu;
+-constexpr uint32_t kQueueText = 0x8022304Cu;
++constexpr uint32_t kFieldTexts = FOREIGN_GAME_ADDR(80174C5C);
++constexpr uint32_t kFieldTextsEnd = FOREIGN_GAME_ADDR(80174D44);
++constexpr uint32_t kFieldTextsMiddle = FOREIGN_GAME_ADDR(80174D1C);
++constexpr uint32_t kQueueText = FOREIGN_GAME_ADDR(8022304C);
+ 
+ constexpr uint32_t kLayoutRootPane = 0x10;
+ constexpr uint32_t kPaneNode = 0x04;
+@@ -75,7 +75,7 @@ constexpr char kFieldPrefix[] = "FLD_000";
+ 
+ // The table of the frame's model lists, and the field's corner models' list in it (the face of
+ // the person being tracked, drawn inside the compass).
+-constexpr uint32_t kModelLists = 0x8060C790u;
++constexpr uint32_t kModelLists = FOREIGN_GAME_ADDR(8060C790);
+ constexpr uint32_t kFieldModelList = 0x30;
+ 
+ // Whether the layout being drawn is one of the field's corners. Set and read on the game's thread.
+diff --git a/runtime/src/hle/game_mods/no_button_prompts.cpp b/runtime/src/hle/game_mods/no_button_prompts.cpp
+index a8082f2..a1fb90f 100644
+--- a/runtime/src/hle/game_mods/no_button_prompts.cpp
++++ b/runtime/src/hle/game_mods/no_button_prompts.cpp
+@@ -40,10 +40,10 @@ namespace NoButtonPrompts {
+ namespace {
+ 
+ constexpr const char* kMod = "no_button_prompts";
+-constexpr uint32_t kDrawPrompt = 0x801504DCu;
++constexpr uint32_t kDrawPrompt = FOREIGN_GAME_ADDR(801504DC);
+ // Where a call to kDrawPrompt returns to, for the two callers that draw the field's prompts.
+-constexpr uint32_t kFromFieldPrompts = 0x80150848u;
+-constexpr uint32_t kFromCheckState = 0x800D8FE4u;
++constexpr uint32_t kFromFieldPrompts = FOREIGN_GAME_ADDR(80150848);
++constexpr uint32_t kFromCheckState = FOREIGN_GAME_ADDR(800D8FE4);
+ 
+ // On or off: as Config.toml says when the game starts, then as the F10 menu sets it (SetEnabled).
+ std::atomic_bool& Switch() {
+diff --git a/runtime/src/hle/game_mods/no_place_sign.cpp b/runtime/src/hle/game_mods/no_place_sign.cpp
+index d92bd06..2c2cc98 100644
+--- a/runtime/src/hle/game_mods/no_place_sign.cpp
++++ b/runtime/src/hle/game_mods/no_place_sign.cpp
+@@ -44,12 +44,12 @@ void RunAreaChangeStep(uint32_t function, CpuContext* ctx) {
+ 
+ // 0x801259F4: one step of a change of area.
+ extern "C" void AnimalParadeAreaChangeStep(CpuContext* ctx) {
+-    NoPlaceSign::RunAreaChangeStep(0x801259F4u, ctx);
++    NoPlaceSign::RunAreaChangeStep(FOREIGN_GAME_ADDR(801259F4), ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 801259F4, AnimalParadeAreaChangeStep);
+ 
+ // 0x80126B84: one step of the other kind of change of area (the same steps for the sign).
+ extern "C" void AnimalParadeOtherAreaChangeStep(CpuContext* ctx) {
+-    NoPlaceSign::RunAreaChangeStep(0x80126B84u, ctx);
++    NoPlaceSign::RunAreaChangeStep(FOREIGN_GAME_ADDR(80126B84), ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80126B84, AnimalParadeOtherAreaChangeStep);
+diff --git a/runtime/src/hle/game_mods/player_speed.cpp b/runtime/src/hle/game_mods/player_speed.cpp
+index 2e05bdb..83bb072 100644
+--- a/runtime/src/hle/game_mods/player_speed.cpp
++++ b/runtime/src/hle/game_mods/player_speed.cpp
+@@ -287,7 +287,7 @@ extern "C" void AnimalParadePlayerUpdate(CpuContext* ctx) {
+     const double walking = WalkingSpeed() != 1.0 && WalkingFast() ? WalkingSpeed() : 1.0;
+     const double actions = ActionSpeed();
+     if (walking == 1.0 && actions == 1.0) {
+-        GuestFunctions::BaseTranslation(0x800CFB30u)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(800CFB30))(ctx);
+         return;
+     }
+     const uint32_t player = ctx->gpr[3];
+@@ -296,11 +296,11 @@ extern "C" void AnimalParadePlayerUpdate(CpuContext* ctx) {
+     NoteAction(action);
+     if (kWalking.count(action) != 0) {
+         ctx->fpr[1].d = step * walking;
+-        GuestFunctions::BaseTranslation(0x800CFB30u)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(800CFB30))(ctx);
+         return;
+     }
+     if (kQuickActions.count(action) == 0) {
+-        GuestFunctions::BaseTranslation(0x800CFB30u)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(800CFB30))(ctx);
+         return;
+     }
+     // How many updates this frame: the speed, with what is left over carried to the next frames
+@@ -312,7 +312,7 @@ extern "C" void AnimalParadePlayerUpdate(CpuContext* ctx) {
+     for (int i = 0; i < updates; ++i) {
+         ctx->gpr[3] = player;
+         ctx->fpr[1].d = step;
+-        GuestFunctions::BaseTranslation(0x800CFB30u)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(800CFB30))(ctx);
+         if (kQuickActions.count(Memory::Read32(player + kAction)) == 0) {
+             break;  // the action is over: the rest of the frame is the original game's
+         }
+@@ -336,7 +336,7 @@ double AnimalParadeActionSpeed() {
+ //   clock; free_camera.cpp moves the camera's way into and out of the talk on as fast.
+ namespace PlayerSpeed {
+ namespace {
+-constexpr uint32_t kCameraMode = 0x805B0710u;
++constexpr uint32_t kCameraMode = FOREIGN_GAME_ADDR(805B0710);
+ constexpr uint32_t kIntoTalk = 3;
+ constexpr uint32_t kInTalk = 4;
+ constexpr uint32_t kOutOfTalk = 5;
+@@ -403,11 +403,11 @@ void CharacterUpdate(CpuContext* ctx, uint32_t address, bool villager) {
+ } // namespace PlayerSpeed
+ 
+ extern "C" void AnimalParadeVillagerUpdate(CpuContext* ctx) {
+-    PlayerSpeed::CharacterUpdate(ctx, 0x800EF940u, true);
++    PlayerSpeed::CharacterUpdate(ctx, FOREIGN_GAME_ADDR(800EF940), true);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 800EF940, AnimalParadeVillagerUpdate);
+ 
+ extern "C" void AnimalParadeCharacterUpdate(CpuContext* ctx) {
+-    PlayerSpeed::CharacterUpdate(ctx, 0x800F0DC0u, false);
++    PlayerSpeed::CharacterUpdate(ctx, FOREIGN_GAME_ADDR(800F0DC0), false);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 800F0DC0, AnimalParadeCharacterUpdate);
+diff --git a/runtime/src/hle/game_mods/romance_adoption.cpp b/runtime/src/hle/game_mods/romance_adoption.cpp
+index 3dee0f2..c3085a7 100644
+--- a/runtime/src/hle/game_mods/romance_adoption.cpp
++++ b/runtime/src/hle/game_mods/romance_adoption.cpp
+@@ -145,7 +145,7 @@ uint32_t TestScene() {
+ // 0x801320B4 (event in r3): the file of the scene the event plays.
+ extern "C" void AnimalParadeEventScene(CpuContext* ctx) {
+     const uint32_t event = ctx->gpr[3];
+-    GuestFunctions::BaseTranslation(0x801320B4u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(801320B4))(ctx);
+     if (!Enabled()) {
+         return;
+     }
+@@ -208,7 +208,7 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 801320B4, AnimalParadeEventScene);
+ // name would become the player's. While an adoption scene names its baby and the table does not
+ // say it, the table says the baby.
+ extern "C" void AnimalParadeNameEntry(CpuContext* ctx) {
+-    constexpr uint32_t kFamilyChildren = 0x805021F0u;
++    constexpr uint32_t kFamilyChildren = FOREIGN_GAME_ADDR(805021F0);
+     const uint32_t what = Memory::Read32(ctx->gpr[6]);
+     const uint32_t who = Memory::Read32(ctx->gpr[6] + 4);
+     const uint32_t child = Memory::Read32(kFamilyChildren);
+@@ -217,7 +217,7 @@ extern "C" void AnimalParadeNameEntry(CpuContext* ctx) {
+     if (ours) {
+         Memory::Write32(kFamilyChildren, g_sceneBaby);
+     }
+-    GuestFunctions::BaseTranslation(0x8020DA98u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8020DA98))(ctx);
+     if (ours) {
+         Memory::Write32(kFamilyChildren, child);
+     }
+@@ -1225,7 +1225,7 @@ std::string KingBirthForMen(std::string data) {
+ }
+ 
+ void PrepareAdoption() {
+-    if (!Enabled() || ::GuestRegion::ForeignGameAddress("RBIEE9", 1u) == 0) {
++    if (!Enabled() || !::GuestRegion::IsForeignGameRelease("RBIEE9")) {
+         return;
+     }
+     const std::filesystem::path files = RuntimeConfigFile::ResolvedDvdRoot() / "files";
+diff --git a/runtime/src/hle/game_mods/romance_any_gender.cpp b/runtime/src/hle/game_mods/romance_any_gender.cpp
+index e833e3d..493dcbd 100644
+--- a/runtime/src/hle/game_mods/romance_any_gender.cpp
++++ b/runtime/src/hle/game_mods/romance_any_gender.cpp
+@@ -145,7 +145,7 @@ void RunAsNaturalPartner(uint32_t address, uint32_t character, CpuContext* ctx)
+ 
+ // 0x801071A8: the player's sex (game variable 0x23).
+ extern "C" void AnimalParadePlayerSex(CpuContext* ctx) {
+-    GuestFunctions::BaseTranslation(0x801071A8u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(801071A8))(ctx);
+     if (t_playerSexSeenAs >= 0) {
+         ctx->gpr[3] = static_cast<uint32_t>(t_playerSexSeenAs);
+     }
+@@ -156,10 +156,10 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 801071A8, AnimalParadePlayerSex);
+ // character's own event flag; the original only looks at the flags of the player's candidates.
+ extern "C" void AnimalParadeCandidateInLove(CpuContext* ctx) {
+     if (!Enabled()) {
+-        GuestFunctions::BaseTranslation(0x801DA2ECu)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(801DA2EC))(ctx);
+         return;
+     }
+-    RunAsNaturalPartner(0x801DA2ECu, ctx->gpr[3], ctx);
++    RunAsNaturalPartner(FOREIGN_GAME_ADDR(801DA2EC), ctx->gpr[3], ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 801DA2EC, AnimalParadeCandidateInLove);
+ 
+@@ -168,10 +168,10 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 801DA2EC, AnimalParadeCandidateInLove);
+ // the courting choices.
+ extern "C" void AnimalParadeCanCourt(CpuContext* ctx) {
+     if (!Enabled()) {
+-        GuestFunctions::BaseTranslation(0x801DA5BCu)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(801DA5BC))(ctx);
+         return;
+     }
+-    RunAsNaturalPartner(0x801DA5BCu, ctx->gpr[3], ctx);
++    RunAsNaturalPartner(FOREIGN_GAME_ADDR(801DA5BC), ctx->gpr[3], ctx);
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 801DA5BC, AnimalParadeCanCourt);
+ 
+@@ -179,7 +179,7 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 801DA5BC, AnimalParadeCanCourt);
+ // marry (1-8 for a man, 9-16 for a woman). It reads variable 0x23 itself, so it is answered here.
+ extern "C" void AnimalParadeIsVillageCandidate(CpuContext* ctx) {
+     if (!Enabled()) {
+-        GuestFunctions::BaseTranslation(0x8010F0B0u)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8010F0B0))(ctx);
+         return;
+     }
+     const uint32_t character = ctx->gpr[3];
+@@ -193,11 +193,11 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 8010F0B0, AnimalParadeIsVillageCandidate);
+ extern "C" void AnimalParadeSpouseCostume(CpuContext* ctx) {
+     const uint32_t character = ctx->gpr[3];
+     const uint32_t role = ctx->gpr[4];
+-    GuestFunctions::BaseTranslation(0x80181FF4u)(ctx);
++    GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80181FF4))(ctx);
+     if (Enabled() && ctx->gpr[3] == 0xFFFFFFFFu && (role == 1 || role == 2)) {
+         ctx->gpr[3] = character;
+         ctx->gpr[4] = 3 - role;
+-        GuestFunctions::BaseTranslation(0x80181FF4u)(ctx);
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80181FF4))(ctx);
+     }
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 80181FF4, AnimalParadeSpouseCostume);
+@@ -341,7 +341,7 @@ std::string OnlyOwnFlag(std::string data, const std::set<long>& events) {
+ }
+ 
+ void PrepareFiles() {
+-    if (!Enabled() || ::GuestRegion::ForeignGameAddress("RBIEE9", 1u) == 0) {
++    if (!Enabled() || !::GuestRegion::IsForeignGameRelease("RBIEE9")) {
+         return;
+     }
+     const std::filesystem::path eventFolder = RuntimeConfigFile::ResolvedDvdRoot() / "files" / "event";
+@@ -417,8 +417,8 @@ const GameMods::Registration kRegistration(PrepareFiles);
+ // romance_any_gender.h. The Blue Feather is item 1269 (0x4F5); the gift code at 0x801D5E1C reads
+ // the item the player holds from the player's object, *(0x80501D58 + 0x50), at + 0x650.
+ 
+-constexpr uint32_t kVillagerTable = 0x8050AA24u;
+-constexpr uint32_t kPlayerObject = 0x80501D58u + 0x50u;
++constexpr uint32_t kVillagerTable = FOREIGN_GAME_ADDR(8050AA24);
++constexpr uint32_t kPlayerObject = FOREIGN_GAME_ADDR(80501D58) + 0x50u;
+ constexpr uint32_t kBlueFeather = 1269;
+ 
+ uint32_t VillagerValueAddress(uint32_t character, uint32_t value) {
+@@ -501,7 +501,7 @@ std::vector<uint32_t> HeartEventFlags(uint32_t character, std::vector<uint32_t>&
+ // ({10, 1269, 0, >=, 0, 1} in prm_love.epc): a feather only in the hands is given as a plain gift.
+ // Then it puts the feather in the player's hands; false while the player is not on screen.
+ bool HoldBlueFeather() {
+-    constexpr uint32_t kGivenItems = 0x80502180u + 0x9Cu;
++    constexpr uint32_t kGivenItems = FOREIGN_GAME_ADDR(80502180) + 0x9Cu;
+     for (uint32_t slot = 0; slot < 30; ++slot) {
+         const uint32_t at = kGivenItems + 4 * slot;
+         if (static_cast<int16_t>(Memory::Read16(at)) == -1) {
+@@ -525,7 +525,7 @@ bool HoldBlueFeather() {
+ // parts' conditions (prm_main.epc) look at, as if all of it had happened, and moves the story on to
+ // the third part. Small flag numbers (below 1400) are counters shared with the rest of the game and
+ // are left alone, as are flags the conditions want at 2 or more. It also marks every villager as met.
+-constexpr uint32_t kStoryTable = 0x8050AAB0u;
++constexpr uint32_t kStoryTable = FOREIGN_GAME_ADDR(8050AAB0);
+ 
+ std::vector<uint32_t> StoryFlags() {
+     const std::filesystem::path eventFolder = RuntimeConfigFile::ResolvedDvdRoot() / "files" / "event";
+diff --git a/runtime/src/hle/game_mods/romance_any_gender.h b/runtime/src/hle/game_mods/romance_any_gender.h
+index 7ead784..dc506f6 100644
+--- a/runtime/src/hle/game_mods/romance_any_gender.h
++++ b/runtime/src/hle/game_mods/romance_any_gender.h
+@@ -6,6 +6,8 @@
+ // same sex, and the mod's copies of the love message packs) and romance_lines.cpp (the lines of
+ // those packs fixed for couples of the same sex).
+ 
++#include "guest_abi/guest_region.h"
++
+ #include <cstddef>
+ #include <cstdint>
+ #include <filesystem>
+@@ -71,8 +73,8 @@ std::string WithSameSexLines(const std::string& pack, const std::string& languag
+ // - Each villager's values are at state + (character - 1) * 0x400 + 0x1B98 + an offset from the
+ //   table at 0x8050AA24 (0x801118E8). Value 0 says the player has met them, value 1 is the heart
+ //   points: 900 is the proposal's minimum, 1000 the most (0x8010A2E4 caps it there).
+-inline constexpr uint32_t kGameState = 0x806B3B80u;
+-inline constexpr uint32_t kVariableTable = 0x8050AA10u;
++inline constexpr uint32_t kGameState = FOREIGN_GAME_ADDR(806B3B80);
++inline constexpr uint32_t kVariableTable = FOREIGN_GAME_ADDR(8050AA10);
+ uint32_t TableOffset(uint32_t table, uint32_t entry);  // what 0x80150134 works out
+ uint32_t VariableAddress(uint32_t variable);
+ 
+diff --git a/runtime/src/hle/game_mods/romance_lines.cpp b/runtime/src/hle/game_mods/romance_lines.cpp
+index 5a0400e..3eb2750 100644
+--- a/runtime/src/hle/game_mods/romance_lines.cpp
++++ b/runtime/src/hle/game_mods/romance_lines.cpp
+@@ -12,14 +12,17 @@
+ //
+ // Each fix is a piece of one message's text and what replaces it (every time it appears in that
+ // message). A fix whose piece is not in the message is left out and logged, so another edition of
+-// the disc only loses that fix. Covered: Spanish (spa), US English (eng) and British English
+-// (bri); French, German and Italian are not.
++// the disc only loses that fix. A fix may be for one release's text only: the European release
++// (RBIP99) rewrote much of its Spanish and British English. Covered: Spanish (spa), US English
++// (eng) and British English (bri); French, German and Italian are not.
+ //
+ // Lines about the children (who may be a boy or a girl) keep the original's words, as the original
+ // does for every couple.
+ 
+ #include "romance_any_gender.h"
+ 
++#include "guest_abi/guest_region.h"
++
+ #include <algorithm>
+ #include <cstdint>
+ #include <cstdio>
+@@ -34,8 +37,18 @@ struct LineFix {
+     uint32_t message;
+     const char* from;
+     const char* to;
++    const char* release = nullptr;  // the game ID whose text it fixes; null: every release
+ };
+ 
++constexpr const char* kUs = "RBIEE9";
++constexpr const char* kEurope = "RBIP99";
++
++// Whether a fix is for the text of the release running.
++bool ForThisRelease(const LineFix& fix) {
++    return fix.release == nullptr ||
++           ::GuestRegion::SameGameId(::GuestRegion::CurrentFacts().gameId, fix.release);
++}
++
+ // The women candidates (with the Harvest Goddess and the Witch Princess); the men candidates are the
+ // rest of the packs below.
+ bool WomanCandidate(const std::string& pack) {
+@@ -49,110 +62,111 @@ bool WomanCandidate(const std::string& pack) {
+ 
+ const LineFix kFixes[] = {
+     // Spanish, two women.
+-    {"spa", "Rena", 8364, "ocupado", "ocupada"},
+-    {"spa", "Rena", 8404, "ocupado", "ocupada"},
+-    {"spa", "Rena", 8422, "se sincero", "sé sincera"},
+-    {"spa", "Rena", 8424, "salgamos juntos", "salgamos juntas"},
++    {"spa", "Rena", 8364, "ocupado", "ocupada", kUs},
++    {"spa", "Rena", 8404, "ocupado", "ocupada", kUs},
++    {"spa", "Rena", 8422, "se sincero", "sé sincera", kUs},
++    {"spa", "Rena", 8424, "salgamos juntos", "salgamos juntas", kUs},
+     {"spa", "Rena", 8463, "juntos", "juntas"},
+     {"spa", "Rena", 8464, "¿Pero seguro", "¿Pero segura"},
+-    {"spa", "Rena", 8514, "para los dos", "para las dos"},
+-    {"spa", "Rena", 8517, "Marido mio", "Esposa mía"},
+-    {"spa", "Rena", 8519, "futuro juntos", "futuro juntas"},
+-    {"spa", "Rena", 8522, "nervioso al\nirnos los dos solos", "nerviosa al\nirnos las dos solas"},
++    {"spa", "Rena", 8514, "para los dos", "para las dos", kUs},
++    {"spa", "Rena", 8517, "Marido mio", "Esposa mía", kUs},
++    {"spa", "Rena", 8519, "futuro juntos", "futuro juntas", kUs},
++    {"spa", "Rena", 8522, "nervioso al\nirnos los dos solos", "nerviosa al\nirnos las dos solas", kUs},
+     {"spa", "Rena", 8680, "Bienvenido", "Bienvenida"},
+-    {"spa", "Rena", 8700, "Bienvenido", "Bienvenida"},
+-    {"spa", "Rena", 8750, "recien casados", "recién casadas"},
+-    {"spa", "Rena", 8773, "nosotros también\ncrezcamos como padres", "nosotras también\ncrezcamos como madres"},
++    {"spa", "Rena", 8700, "Bienvenido", "Bienvenida", kUs},
++    {"spa", "Rena", 8750, "recien casados", "recién casadas", kUs},
++    {"spa", "Rena", 8773, "nosotros también\ncrezcamos como padres", "nosotras también\ncrezcamos como madres", kUs},
+     {"spa", "Rena", 8825, "Papá\nPapi\nPapaito\nPadre", "Mamá\nMami\nMamita\nMadre"},
+-    {"spa", "Katy", 9024, "ocupado", "ocupada"},
++    {"spa", "Rena", 8776, "crezcamos\ncomo padres", "crezcamos\ncomo madres"},
++    {"spa", "Katy", 9024, "ocupado", "ocupada", kUs},
+     {"spa", "Katy", 9047, "casa juntos", "casa juntas"},
+-    {"spa", "Katy", 9084, "seguro", "segura"},
+-    {"spa", "Katy", 9089, "juntos", "juntas"},
+-    {"spa", "Katy", 9137, "Marido", "Esposa"},
++    {"spa", "Katy", 9084, "seguro", "segura", kUs},
++    {"spa", "Katy", 9089, "juntos", "juntas", kUs},
++    {"spa", "Katy", 9137, "Marido", "Esposa", kUs},
+     {"spa", "Katy", 9142, "tiempo juntos", "tiempo juntas"},
+     {"spa", "Katy", 9300, "Bienvenido", "Bienvenida"},
+-    {"spa", "Katy", 9320, "Bienvenido", "Bienvenida"},
+-    {"spa", "Katy", 9344, "que no hay hombre que se\n", "que nadie se\n"},
+-    {"spa", "Katy", 9445, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre"},
++    {"spa", "Katy", 9320, "Bienvenido", "Bienvenida", kUs},
++    {"spa", "Katy", 9344, "que no hay hombre que se\n", "que nadie se\n", kUs},
++    {"spa", "Katy", 9445, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre", kUs},
+     {"spa", "Mai", 9604, "ocupado estás ocupado", "ocupada estás ocupada"},
+     {"spa", "Mai", 9662, "juntos", "juntas"},
+     {"spa", "Mai", 9703, "juntos", "juntas"},
+     {"spa", "Mai", 9704, "seguro", "segura"},
+     {"spa", "Mai", 9757, "Marido", "Esposa"},
+-    {"spa", "Mai", 9801, "Bobo", "Boba"},
+-    {"spa", "Mai", 9821, "atento", "atenta"},
++    {"spa", "Mai", 9801, "Bobo", "Boba", kUs},
++    {"spa", "Mai", 9821, "atento", "atenta", kUs},
+     {"spa", "Mai", 9920, "Bienvenido", "Bienvenida"},
+     {"spa", "Mai", 9940, "Bienvenido", "Bienvenida"},
+-    {"spa", "Mai", 10065, "Papá\nPapaíto\nPapito\nPadre", "Mamá\nMamita\nMami\nMadre"},
++    {"spa", "Mai", 10065, "Papá\nPapaíto\nPapito\nPadre", "Mamá\nMamita\nMami\nMadre", kUs},
+     {"spa", "Selr", 10198, "ocupado", "ocupada"},
+-    {"spa", "Selr", 10245, "aburrido", "aburrida"},
++    {"spa", "Selr", 10245, "aburrido", "aburrida", kUs},
+     {"spa", "Selr", 10281, "tímido", "tímida"},
+-    {"spa", "Selr", 10284, "salgamos juntos", "salgamos juntas"},
++    {"spa", "Selr", 10284, "salgamos juntos", "salgamos juntas", kUs},
+     {"spa", "Selr", 10323, "juntos", "juntas"},
+     {"spa", "Selr", 10324, "Seguro", "Segura"},
+     {"spa", "Selr", 10329, "juntos", "juntas"},
+     {"spa", "Selr", 10377, "Marido", "Esposa"},
+     {"spa", "Selr", 10540, "Bienvenido", "Bienvenida"},
+     {"spa", "Selr", 10552, "ocupado", "ocupada"},
+-    {"spa", "Selr", 10560, "Bienvenido", "Bienvenida"},
++    {"spa", "Selr", 10560, "Bienvenido", "Bienvenida", kUs},
+     {"spa", "Selr", 10563, "para\nlos dos", "para\nlas dos"},
+-    {"spa", "Selr", 10584, "nosostros", "nosotras"},
+-    {"spa", "Selr", 10685, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre"},
++    {"spa", "Selr", 10584, "nosostros", "nosotras", kUs},
++    {"spa", "Selr", 10685, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre", kUs},
+     {"spa", "Putt", 10943, "juntos", "juntas"},
+     {"spa", "Putt", 10944, "seguro", "segura"},
+     {"spa", "Putt", 10997, "Marido", "Esposa"},
+-    {"spa", "Putt", 11064, "mi marido", "mi esposa"},
++    {"spa", "Putt", 11064, "mi marido", "mi esposa", kUs},
+     {"spa", "Putt", 11160, "Bienvenido", "Bienvenida"},
+     {"spa", "Putt", 11180, "Bienvenido", "Bienvenida"},
+-    {"spa", "Putt", 11185, "uno está ocupado", "una está ocupada"},
+-    {"spa", "Putt", 11253, "buenos\npadres", "buenas\nmadres"},
+-    {"spa", "Putt", 11256, "buenos\npadres", "buenas\nmadres"},
+-    {"spa", "Putt", 11305, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre"},
+-    {"spa", "Ktmi", 11464, "ocupado", "ocupada"},
++    {"spa", "Putt", 11185, "uno está ocupado", "una está ocupada", kUs},
++    {"spa", "Putt", 11253, "buenos\npadres", "buenas\nmadres", kUs},
++    {"spa", "Putt", 11256, "buenos\npadres", "buenas\nmadres", kUs},
++    {"spa", "Putt", 11305, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre", kUs},
++    {"spa", "Ktmi", 11464, "ocupado", "ocupada", kUs},
+     {"spa", "Ktmi", 11522, "juntos", "juntas"},
+     {"spa", "Ktmi", 11563, "juntos", "juntas"},
+-    {"spa", "Ktmi", 11564, "S-Seguro", "S-Segura"},
++    {"spa", "Ktmi", 11564, "S-Seguro", "S-Segura", kUs},
+     {"spa", "Ktmi", 11617, "Marido", "Esposa"},
+     {"spa", "Ktmi", 11780, "Bienvenido", "Bienvenida"},
+     {"spa", "Ktmi", 11803, "celebrar juntos", "celebrar juntas"},
+     {"spa", "Ktmi", 11824, "\njuntos", "\njuntas"},
+     {"spa", "Ktmi", 11873, "buenos padres", "buenas madres"},
+     {"spa", "Ktmi", 11876, "buenos padres", "buenas madres"},
+-    {"spa", "Ktmi", 11925, "Papá\nPapito\nPapaíto\nPapá", "Mamá\nMamita\nMami\nMamá"},
++    {"spa", "Ktmi", 11925, "Papá\nPapito\nPapaíto\nPapá", "Mamá\nMamita\nMami\nMamá", kUs},
+     {"spa", "Anis", 12183, "juntos", "juntas"},
+-    {"spa", "Anis", 12185, "un\nhermano menor", "una\nhermana menor"},
++    {"spa", "Anis", 12185, "un\nhermano menor", "una\nhermana menor", kUs},
+     {"spa", "Anis", 12237, "Marido", "Esposa"},
+     {"spa", "Anis", 12541, "Papá", "Mamá"},
+-    {"spa", "Anis", 12552, "Papá", "Mamá"},
+-    {"spa", "Anis", 12545, "Papá\nPapito\nPapaíto\nPapá", "Mamá\nMamita\nMami\nMamá"},
+-    {"spa", "Anis", 12572, "todo padre", "toda madre"},
++    {"spa", "Anis", 12552, "Papá", "Mamá", kUs},
++    {"spa", "Anis", 12545, "Papá\nPapito\nPapaíto\nPapá", "Mamá\nMamita\nMami\nMamá", kUs},
++    {"spa", "Anis", 12572, "todo padre", "toda madre", kUs},
+     {"spa", "Lumi", 12720, "Bienvenido", "Bienvenida"},
+-    {"spa", "Lumi", 12762, "el primero", "la primera"},
++    {"spa", "Lumi", 12762, "el primero", "la primera", kUs},
+     {"spa", "Lumi", 12767, "somos novios", "somos novias"},
+     {"spa", "Lumi", 12803, "juntos", "juntas"},
+     {"spa", "Lumi", 12857, "Marido", "Esposa"},
+-    {"spa", "Lumi", 12862, "los dos\nsolos", "las dos\nsolas"},
+-    {"spa", "Lumi", 12920, "arrepentido", "arrepentida"},
++    {"spa", "Lumi", 12862, "los dos\nsolos", "las dos\nsolas", kUs},
++    {"spa", "Lumi", 12920, "arrepentido", "arrepentida", kUs},
+     {"spa", "Lumi", 13040, "Bienvenido", "Bienvenida"},
+     {"spa", "Lumi", 13161, "Papá", "Mamá"},
+-    {"spa", "Lumi", 13172, "Papá", "Mamá"},
+-    {"spa", "Lumi", 13163, "Papaíto", "Mamita"},
+-    {"spa", "Lumi", 13165, "Papá\nPapito\nPapaíto\nPapá", "Mamá\nMamita\nMami\nMamá"},
+-    {"spa", "Lumi", 13173, "¿Papá?", "¿Mamita?"},
++    {"spa", "Lumi", 13172, "Papá", "Mamá", kUs},
++    {"spa", "Lumi", 13163, "Papaíto", "Mamita", kUs},
++    {"spa", "Lumi", 13165, "Papá\nPapito\nPapaíto\nPapá", "Mamá\nMamita\nMami\nMamá", kUs},
++    {"spa", "Lumi", 13173, "¿Papá?", "¿Mamita?", kUs},
+     // Spanish, two men.
+     {"spa", "Gil", 13298, "ocupada", "ocupado"},
+     {"spa", "Gil", 13360, "ocupada", "ocupado"},
+     {"spa", "Gil", 13469, "a la novia", "al novio"},
+-    {"spa", "Gil", 13477, "Esposa", "Esposo"},
+-    {"spa", "Gil", 13541, "ocupada", "ocupado"},
++    {"spa", "Gil", 13477, "Esposa", "Esposo", kUs},
++    {"spa", "Gil", 13541, "ocupada", "ocupado", kUs},
+     {"spa", "Gil", 13640, "Bienvenida", "Bienvenido"},
+     {"spa", "Gil", 13644, "ocupada", "ocupado"},
+-    {"spa", "Gil", 13652, "ocupada", "ocupado"},
++    {"spa", "Gil", 13652, "ocupada", "ocupado", kUs},
+     {"spa", "Gil", 13660, "Bienvenida", "Bienvenido"},
+-    {"spa", "Gil", 13663, "ocupada", "ocupado"},
++    {"spa", "Gil", 13663, "ocupada", "ocupado", kUs},
+     {"spa", "Gil", 13684, "ocupada", "ocupado"},
+-    {"spa", "Gil", 13780, "Mamá", "Papá"},
+-    {"spa", "Gil", 13785, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Gil", 13780, "Mamá", "Papá", kUs},
++    {"spa", "Gil", 13785, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "Wong", 13961, "soltera", "soltero"},
+     {"spa", "Wong", 13964, "una chica fuerte", "un chico fuerte"},
+     {"spa", "Wong", 13984, "ocupada", "ocupado"},
+@@ -162,63 +176,63 @@ const LineFix kFixes[] = {
+     {"spa", "Wong", 14260, "Bienvenida", "Bienvenido"},
+     {"spa", "Wong", 14280, "Bienvenida", "Bienvenido"},
+     {"spa", "Wong", 14304, "ocupada", "ocupado"},
+-    {"spa", "Wong", 14400, "Mamá", "Papá"},
+-    {"spa", "Wong", 14405, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
+-    {"spa", "Tao", 14564, "ocupada", "ocupado"},
+-    {"spa", "Tao", 14604, "ocupada", "ocupado"},
++    {"spa", "Wong", 14400, "Mamá", "Papá", kUs},
++    {"spa", "Wong", 14405, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
++    {"spa", "Tao", 14564, "ocupada", "ocupado", kUs},
++    {"spa", "Tao", 14604, "ocupada", "ocupado", kUs},
+     {"spa", "Tao", 14709, "a la novia", "al novio"},
+-    {"spa", "Tao", 14717, "Esposa", "Esposo"},
++    {"spa", "Tao", 14717, "Esposa", "Esposo", kUs},
+     {"spa", "Tao", 14800, "Bienvenida", "Bienvenido"},
+     {"spa", "Tao", 14880, "Bienvenida", "Bienvenido"},
+     {"spa", "Tao", 15020, "Mamá", "Papá"},
+-    {"spa", "Tao", 15025, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Tao", 15025, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "Ose", 15157, "centrada", "centrado"},
+-    {"spa", "Ose", 15201, "tu\nsola", "tú\nsolo"},
+-    {"spa", "Ose", 15205, "una chica fuerte", "un chico fuerte"},
+-    {"spa", "Ose", 15284, "llena", "lleno"},
++    {"spa", "Ose", 15201, "tu\nsola", "tú\nsolo", kUs},
++    {"spa", "Ose", 15205, "una chica fuerte", "un chico fuerte", kUs},
++    {"spa", "Ose", 15284, "llena", "lleno", kUs},
+     {"spa", "Ose", 15329, "a la novia", "al novio"},
+-    {"spa", "Ose", 15337, "Esposa", "Esposo"},
++    {"spa", "Ose", 15337, "Esposa", "Esposo", kUs},
+     {"spa", "Ose", 15500, "Bienvenida", "Bienvenido"},
+-    {"spa", "Ose", 15504, "ocupada", "ocupado"},
++    {"spa", "Ose", 15504, "ocupada", "ocupado", kUs},
+     {"spa", "Ose", 15511, "centrada", "centrado"},
+     {"spa", "Ose", 15520, "Bienvenida", "Bienvenido"},
+-    {"spa", "Ose", 15548, "absorvida", "absorbido"},
+-    {"spa", "Ose", 15640, "Mamá", "Papá"},
+-    {"spa", "Ose", 15645, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Ose", 15548, "absorvida", "absorbido", kUs},
++    {"spa", "Ose", 15640, "Mamá", "Papá", kUs},
++    {"spa", "Ose", 15645, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "Luke", 15844, "ocupada", "ocupado"},
+-    {"spa", "Luke", 15861, "atenta", "atento"},
++    {"spa", "Luke", 15861, "atenta", "atento", kUs},
+     {"spa", "Luke", 15866, "segura", "seguro"},
+     {"spa", "Luke", 15949, "a la novia", "al novio"},
+-    {"spa", "Luke", 15957, "Esposa", "Esposo"},
++    {"spa", "Luke", 15957, "Esposa", "Esposo", kUs},
+     {"spa", "Luke", 16120, "Bienvenida", "Bienvenido"},
+     {"spa", "Luke", 16140, "Bienvenida", "Bienvenido"},
+     {"spa", "Luke", 16260, "Mamá", "Papá"},
+-    {"spa", "Luke", 16265, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Luke", 16265, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "Juli", 16398, "ocupada", "ocupado"},
+     {"spa", "Juli", 16752, "ocupada", "ocupado"},
+     {"spa", "Juli", 16569, "a la novia", "al novio"},
+-    {"spa", "Juli", 16577, "Esposa", "Esposo"},
++    {"spa", "Juli", 16577, "Esposa", "Esposo", kUs},
+     {"spa", "Juli", 16660, "Bienvenida", "Bienvenido"},
+     {"spa", "Juli", 16740, "Bienvenida", "Bienvenido"},
+     {"spa", "Juli", 16760, "Bienvenida", "Bienvenido"},
+     {"spa", "Juli", 16880, "Mamá", "Papá"},
+-    {"spa", "Juli", 16885, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Juli", 16885, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "Juli", 16912, "su madre", "su padre"},
+-    {"spa", "Chya", 17142, "mi\nesposa", "mi\nesposo"},
++    {"spa", "Chya", 17142, "mi\nesposa", "mi\nesposo", kUs},
+     {"spa", "Chya", 17189, "a la novia", "al novio"},
+     {"spa", "Chya", 17197, "Esposa", "Esposo"},
+     {"spa", "Chya", 17300, "Bienvenida", "Bienvenido"},
+     {"spa", "Chya", 17360, "Bienvenida", "Bienvenido"},
+     {"spa", "Chya", 17380, "Bienvenida", "Bienvenido"},
+     {"spa", "Chya", 17500, "Mamá", "Papá"},
+-    {"spa", "Chya", 17505, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Chya", 17505, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "Clvn", 17809, "a la novia", "al novio"},
+     {"spa", "Clvn", 17817, "Esposa", "Esposo"},
+     {"spa", "Clvn", 17920, "Bienvenida", "Bienvenido"},
+-    {"spa", "Clvn", 17980, "Bienvenida", "Bienvenido"},
++    {"spa", "Clvn", 17980, "Bienvenida", "Bienvenido", kUs},
+     {"spa", "Clvn", 18000, "Bienvenida", "Bienvenido"},
+-    {"spa", "Clvn", 18120, "Mamá", "Papá"},
+-    {"spa", "Clvn", 18125, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "Clvn", 18120, "Mamá", "Papá", kUs},
++    {"spa", "Clvn", 18125, "Mamá.\nMamita.\nMamaíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     // US English, two women.
+     {"eng", "Rena", 8820, "Dada!", "Mama!"},
+     {"eng", "Katy", 9440, "Dada!", "Mama!"},
+@@ -280,14 +294,14 @@ const LineFix kFixes[] = {
+     {"eng", "Clvn", 17685, "a girl\nwith a bit of adventuring\nin her blood", "someone\nwith a bit of adventuring\nin their blood"},
+     {"eng", "Clvn", 17686, "with\na girl than a guy", "with\nyou than on my own"},
+     // British English, two women.
+-    {"bri", "Rena", 8820, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Katy", 9440, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Mai", 10060, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Selr", 10680, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Putt", 11300, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Ktmi", 11920, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Anis", 12540, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Lumi", 13160, "Da... Dada.", "Ma... Mama."},
++    {"bri", "Rena", 8820, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Katy", 9440, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Mai", 10060, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Selr", 10680, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Putt", 11300, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Ktmi", 11920, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Anis", 12540, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Lumi", 13160, "Da... Dada.", "Ma... Mama.", kUs},
+     {"bri", "Rena", 8825, "Dad\nDaddy\nPapa\nFather", "Mum\nMummy\nMama\nMother"},
+     {"bri", "Katy", 9445, "Dad\nDaddy\nPapa\nFather", "Mum\nMummy\nMama\nMother"},
+     {"bri", "Mai", 10065, "Dad\nDaddy\nPapa\nFather", "Mum\nMummy\nMama\nMother"},
+@@ -299,15 +313,15 @@ const LineFix kFixes[] = {
+     {"bri", "Katy", 9323, "Some men", "Some people"},
+     {"bri", "Katy", 9344, "to say men", "to say people"},
+     {"bri", "Selr", 10374, "Now we're husband and wife.", "Now we're married."},
+-    {"bri", "Selr", 10628, "Men need", "Both of us need"},
++    {"bri", "Selr", 10628, "Men need", "Both of us need", kUs},
+     {"bri", "Putt", 11064, "my husband", "my wife"},
+-    {"bri", "Anis", 12541, "Daddy!", "Mummy!"},
+-    {"bri", "Anis", 12552, "Daddy!", "Mummy!"},
+-    {"bri", "Lumi", 12725, "a lot of guys", "a lot of people"},
+-    {"bri", "Lumi", 13161, "Daddy!", "Mummy!"},
+-    {"bri", "Lumi", 13172, "Daddy!", "Mummy!"},
+-    {"bri", "Lumi", 13163, "Is Daddy okay?", "Is Mama okay?"},
+-    {"bri", "Lumi", 13173, "Is Daddy okay?", "Is Mama okay?"},
++    {"bri", "Anis", 12541, "Daddy!", "Mummy!", kUs},
++    {"bri", "Anis", 12552, "Daddy!", "Mummy!", kUs},
++    {"bri", "Lumi", 12725, "a lot of guys", "a lot of people", kUs},
++    {"bri", "Lumi", 13161, "Daddy!", "Mummy!", kUs},
++    {"bri", "Lumi", 13172, "Daddy!", "Mummy!", kUs},
++    {"bri", "Lumi", 13163, "Is Daddy okay?", "Is Mama okay?", kUs},
++    {"bri", "Lumi", 13173, "Is Daddy okay?", "Is Mama okay?", kUs},
+     // British English, two men.
+     {"bri", "Gil", 13469, "kiss the bride", "kiss the groom"},
+     {"bri", "Wong", 14089, "kiss the bride", "kiss the groom"},
+@@ -317,55 +331,57 @@ const LineFix kFixes[] = {
+     {"bri", "Juli", 16569, "kiss the bride", "kiss the groom"},
+     {"bri", "Chya", 17189, "kiss the bride", "kiss the groom"},
+     {"bri", "Clvn", 17809, "kiss the bride", "kiss the groom"},
+-    {"bri", "Gil", 13780, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Wong", 14400, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Tao", 15020, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Ose", 15640, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Luke", 16260, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Juli", 16880, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Chya", 17500, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Clvn", 18120, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "Gil", 13785, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Wong", 14405, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Tao", 15025, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Ose", 15645, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Luke", 16265, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Juli", 16885, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Chya", 17505, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Clvn", 18125, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "Gil", 13643, "Wife's birthday!", "Husband's birthday!"},
+-    {"bri", "Gil", 13656, "Wife's birthday!", "Husband's birthday!"},
+-    {"bri", "Gil", 13662, "Wife's birthday!", "Husband's birthday!"},
+-    {"bri", "Gil", 13682, "Wife's birthday!", "Husband's birthday!"},
+-    {"bri", "Gil", 13705, "Ask your wife.", "Ask your husband."},
+-    {"bri", "Wong", 14098, "husband and wife", "married"},
+-    {"bri", "Juli", 16486, "boyfriend and girlfriend", "boyfriends"},
+-    {"bri", "Juli", 16574, "Now we're husband and wife.", "Now we're married."},
++    {"bri", "Gil", 13780, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Wong", 14400, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Tao", 15020, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Ose", 15640, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Luke", 16260, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Juli", 16880, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Chya", 17500, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Clvn", 18120, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "Gil", 13785, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Wong", 14405, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Tao", 15025, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Ose", 15645, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Luke", 16265, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Juli", 16885, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Chya", 17505, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Clvn", 18125, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "Clvn", 17686, "a girl than a guy.", "someone like you."},
++    {"bri", "Gil", 13643, "Wife's birthday!", "Husband's birthday!", kUs},
++    {"bri", "Gil", 13656, "Wife's birthday!", "Husband's birthday!", kUs},
++    {"bri", "Gil", 13662, "Wife's birthday!", "Husband's birthday!", kUs},
++    {"bri", "Gil", 13682, "Wife's birthday!", "Husband's birthday!", kUs},
++    {"bri", "Gil", 13705, "Ask your wife.", "Ask your husband.", kUs},
++    {"bri", "Wong", 14098, "husband and wife", "married", kUs},
++    {"bri", "Juli", 16486, "boyfriend and girlfriend", "boyfriends", kUs},
++    {"bri", "Juli", 16574, "Now we're husband and wife.", "Now we're married.", kUs},
+ 
+     // The Harvest Goddess (a woman marrying her) and the Harvest King (a man marrying him), in the
+     // three languages. The King's births (19294 to 19298) are rewritten for a man: he asked the
+     // Harvest Goddess for a baby, and the player only closes his eyes (romance_adoption.cpp plays
+     // those scenes with the player cheering instead of feeling ill). British English 19256 offered
+     // "Wife's birthday!" for the King's own birthday.
+-    {"spa", "Gdss", 18264, "ocupado", "ocupada"},
++    {"spa", "Gdss", 18264, "ocupado", "ocupada", kUs},
+     {"spa", "Gdss", 18301, "\njuntos", "\njuntas"},
+     {"spa", "Gdss", 18388, "parezca a su padre", "parezca a ti"},
+     {"spa", "Gdss", 18396, "que se pareciera a su padre", "que se pareciera a ti"},
+     {"spa", "Gdss", 18425, "un padre fabuloso", "una madre fabulosa"},
+-    {"spa", "Gdss", 18460, "¡Da - Dadá!", "¡Ma - Mamá!"},
++    {"spa", "Gdss", 18460, "¡Da - Dadá!", "¡Ma - Mamá!", kUs},
+     {"spa", "Gdss", 18461, "diciendo papá", "diciendo mamá"},
+     {"spa", "Gdss", 18475, "diciendo papá", "diciendo mamá"},
+-    {"spa", "Gdss", 18465, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre"},
++    {"spa", "Gdss", 18465, "Papá\nPapi\nPapaíto\nPadre", "Mamá\nMami\nMamita\nMadre", kUs},
+     {"spa", "Gdss", 27763, "¡Son marido y mujer!", "¡Ya son esposas!"},
+     {"spa", "Gdss", 27765, "casados,", "casadas,"},
+-    {"spa", "Gdss", 27767, "\nMarido", "\nEsposa"},
++    {"spa", "Gdss", 27767, "\nMarido", "\nEsposa", kUs},
++    {"spa", "Gdss", 18303, "felices juntos", "felices juntas"},
+     {"spa", "God", 27783, "Ahora sois marido y mujer.", "Ahora sois esposos."},
+     {"spa", "God", 27787, "Mi mujer.", "Mi esposo."},
+     {"spa", "God", 19259, "considerada", "considerado"},
+-    {"spa", "God", 19340, "¡Mamá!", "¡Papá!"},
++    {"spa", "God", 19340, "¡Mamá!", "¡Papá!", kUs},
+     {"spa", "God", 19341, "ha dicho mamá.", "ha dicho papá."},
+     {"spa", "God", 19355, "¡Ha dicho mamá!", "¡Ha dicho papá!"},
+-    {"spa", "God", 19345, "Mamá.\nMamita.\nMami.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre."},
++    {"spa", "God", 19345, "Mamá.\nMamita.\nMami.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kUs},
+     {"spa", "God", 19296, "Tienes mala cara...", "Tengo una sorpresa para ti..."},
+     {"spa", "God", 19297, "¿Qué?\n¿Está en camino?", "Le pedí a la Diosa de la\nCosecha un bebé para los dos."},
+     {"spa", "God", 19298, "Rápido, túmbate.", "Cierra los ojos un momento..."},
+@@ -386,23 +402,138 @@ const LineFix kFixes[] = {
+     {"eng", "God", 19297, "What?\nThe baby?", "I asked the Harvest Goddess\nfor a baby for us two."},
+     {"eng", "God", 19298, "Quickly, lie down.", "Close your eyes a moment."},
+     {"eng", "God", 19294, "Good work.", "Now open them."},
+-    {"bri", "Gdss", 27763, "are husband and wife.", "are now married."},
++    {"bri", "Gdss", 27763, "are husband and wife.", "are now married.", kUs},
+     {"bri", "Gdss", 18388, "A boy like you", "A little boy"},
+     {"bri", "Gdss", 18396, "A boy like you", "A little boy"},
+-    {"bri", "Gdss", 18460, "Da... Dada.", "Ma... Mama."},
+-    {"bri", "Gdss", 18461, "is saying Daddy.", "is saying Mummy."},
+-    {"bri", "Gdss", 18475, "is saying Daddy.", "is saying Mummy."},
++    {"bri", "Gdss", 18460, "Da... Dada.", "Ma... Mama.", kUs},
++    {"bri", "Gdss", 18461, "is saying Daddy.", "is saying Mummy.", kUs},
++    {"bri", "Gdss", 18475, "is saying Daddy.", "is saying Mummy.", kUs},
+     {"bri", "Gdss", 18465, "Dad\nDaddy\nPapa\nFather", "Mum\nMummy\nMama\nMother"},
+-    {"bri", "God", 27783, "are husband and wife.", "are now married."},
+-    {"bri", "God", 19340, "Ma... Mama!", "Da... Dada!"},
+-    {"bri", "God", 19341, "is saying Mama.", "is saying Daddy."},
+-    {"bri", "God", 19355, "is saying Mama.", "is saying Daddy."},
+-    {"bri", "God", 19345, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather"},
+-    {"bri", "God", 19256, "Wife's birthday!", "Husband's birthday!"},
+-    {"bri", "God", 19296, "Hm, you look a little pale.", "I have a surprise for you."},
++    {"bri", "God", 27783, "are husband and wife.", "are now married.", kUs},
++    {"bri", "God", 19340, "Ma... Mama!", "Da... Dada!", kUs},
++    {"bri", "God", 19341, "is saying Mama.", "is saying Daddy.", kUs},
++    {"bri", "God", 19355, "is saying Mama.", "is saying Daddy.", kUs},
++    {"bri", "God", 19345, "Mom\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kUs},
++    {"bri", "God", 19256, "Wife's birthday!", "Husband's birthday!", kUs},
++    {"bri", "God", 19296, "Hm, you look a little pale.", "I have a surprise for you.", kUs},
+     {"bri", "God", 19297, "What?\nThe baby is coming?", "I asked the Harvest Goddess\nfor a baby for us two."},
+-    {"bri", "God", 19298, "Quick! lie down.", "Close your eyes a moment."},
+-    {"bri", "God", 19294, "Good work.", "Now open them."},
++    {"bri", "God", 19298, "Quick! lie down.", "Close your eyes a moment.", kUs},
++    {"bri", "God", 19294, "Good work.", "Now open them.", kUs},
++    {"bri", "God", 19370, "your\nmother and", "your\ndads and"},
++
++    // The Witch Princess (a woman marrying her), in the three languages: her packs for a woman are
++    // the ones for a man in English, and partly so in Spanish.
++    {"spa", "Wich", 18518, "arrepentido", "arrepentida", kEurope},
++    {"spa", "Wich", 18561, "afortunado", "afortunada", kEurope},
++    {"spa", "Wich", 18562, "afortunado", "afortunada", kEurope},
++    {"spa", "Wich", 18565, "machito", "dura", kEurope},
++    {"spa", "Wich", 18601, "halagado", "halagada", kEurope},
++    {"spa", "Wich", 18602, "no eres humano", "no eres humana"},
++    {"spa", "Wich", 18604, "Salgamos juntos.", "Salgamos juntas."},
++    {"spa", "Wich", 18604, "amigos?", "amigas?"},
++    {"spa", "Wich", 18606, "salga con un humano", "salga con una humana"},
++    {"spa", "Wich", 18607, "novio.", "novia.", kEurope},
++    {"spa", "Wich", 18607, "comprometidos", "comprometidas", kUs},
++    {"spa", "Wich", 18609, "¡Eres un estúpido!", "¡Eres una estúpida!", kEurope},
++    {"spa", "Wich", 18643, "juntos", "juntas"},
++    {"spa", "Wich", 18644, "Eres bastante raro", "Eres bastante rara", kEurope},
++    {"spa", "Wich", 18646, "eras mío", "eras mía", kEurope},
++    {"spa", "Wich", 18697, "Marido", "Esposa"},
++    {"spa", "Wich", 18766, "¡Eres un inútil!", "¡Eres una inútil!", kEurope},
++    {"spa", "Wich", 18872, "arrepentido", "arrepentida", kEurope},
++    {"spa", "Wich", 18953, "ser buenos padres", "ser buenas madres", kUs},
++    {"spa", "Wich", 19000, "¡Da - Dadá!", "¡Ma - Mamá!"},
++    {"spa", "Wich", 19005, "Papá\nPapito\nPapaíto\nPadre", "Mamá\nMamita\nMami\nMadre", kUs},
++    {"spa", "Wich", 19005, "Papá.\nPapito.\nPapaíto.\nPadre.", "Mamá.\nMamita.\nMami.\nMadre.", kEurope},
++    {"spa", "Wich", 19104, "preocupadísimos", "preocupadísimas"},
++    {"spa", "Wich", 26535, "preocupados", "preocupadas"},
++    {"eng", "Wich", 18607, "boyfriend", "girlfriend"},
++    {"eng", "Wich", 19000, "Dada!", "Mama!"},
++    {"eng", "Wich", 19005, "Dad\nDaddy\nPapa\nFather", "Mom\nMama\nMommy\nMother"},
++    {"bri", "Wich", 18607, "boyfriend", "girlfriend"},
++    {"bri", "Wich", 19000, "Da... Dada.", "Ma... Mama."},
++    {"bri", "Wich", 19005, "Dad\nDaddy\nPapa\nFather", "Mum\nMummy\nMama\nMother"},
++
++    // The European release rewrote much of its Spanish and British English: many lines already suit
++    // the couple there (the fixes marked kUs are for the US text only), and these still need one.
++    {"spa", "Rena", 8750, "recién casados", "recién casadas", kEurope},
++    {"spa", "Rena", 8773, "nosotros\ntambién crezcamos como padres", "nosotras\ntambién crezcamos como madres", kEurope},
++    {"spa", "Katy", 9083, "juntos", "juntas", kEurope},
++    {"spa", "Katy", 9445, "Papá.\nPapi.\nPapaíto.\nPadre.", "Mamá.\nMami.\nMamita.\nMadre.", kEurope},
++    {"spa", "Mai", 9762, "tiempo juntos", "tiempo juntas", kEurope},
++    {"spa", "Mai", 10065, "Papá.\nPapi.\nPapaíto.\nPadre.", "Mamá.\nMami.\nMamita.\nMadre.", kEurope},
++    {"spa", "Selr", 10382, "tiempo juntos", "tiempo juntas", kEurope},
++    {"spa", "Selr", 10584, "para\nnosotros", "para\nnosotras", kEurope},
++    {"spa", "Selr", 10685, "Papá.\nPapi.\nPapaíto.\nPadre.", "Mamá.\nMami.\nMamita.\nMadre.", kEurope},
++    {"spa", "Ktmi", 11564, "¿Seguro?", "¿Segura?", kEurope},
++    {"spa", "Anis", 12058, "estás ocupado", "estás ocupada", kEurope},
++    {"spa", "Anis", 12400, "Bienvenido", "Bienvenida", kEurope},
++    {"spa", "Anis", 12552, "decir papá", "decir mamá", kEurope},
++    {"spa", "Lumi", 12944, "cumpleaños juntos", "cumpleaños juntas", kEurope},
++    {"spa", "Lumi", 13020, "Bienvenido", "Bienvenida", kEurope},
++    {"spa", "Lumi", 13165, "Papá.\nPapi.\nPapaíto.\nPadre.", "Mamá.\nMami.\nMamita.\nMadre.", kEurope},
++    {"spa", "Lumi", 13172, "decir papá", "decir mamá", kEurope},
++    {"spa", "Gil", 13785, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Wong", 14405, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Tao", 14900, "Bienvenida", "Bienvenido", kEurope},
++    {"spa", "Tao", 15025, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Ose", 15645, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Luke", 16265, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Juli", 16577, "Mujer.", "Marido.", kEurope},
++    {"spa", "Juli", 16885, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Chya", 17505, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"spa", "Clvn", 17684, "cualquier mujer", "cualquier hombre", kEurope},
++    {"spa", "Clvn", 18125, "Mamá.\nMamita.\nMamáíta.\nMadre.", "Papá.\nPapi.\nPapaíto.\nPadre.", kEurope},
++    {"bri", "Rena", 8820, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Katy", 9440, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Mai", 10060, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Selr", 10680, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Putt", 11300, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Ktmi", 11920, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Anis", 12540, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Lumi", 13160, "Da... Dada!", "Ma... Mama!", kEurope},
++    {"bri", "Rena", 8703, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Mai", 9943, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Selr", 10563, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Putt", 11183, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Ktmi", 11803, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Anis", 12423, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Lumi", 13043, "Some men aren't good", "Some people aren't good", kEurope},
++    {"bri", "Rena", 8724, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Mai", 9964, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Selr", 10584, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Putt", 11204, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Ktmi", 11824, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Anis", 12444, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Lumi", 13064, "say men\ndon't", "say people\ndon't", kEurope},
++    {"bri", "Lumi", 12725, "lots of guys", "lots of people", kEurope},
++    {"bri", "Gil", 13782, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Wong", 14402, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Tao", 15022, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Ose", 15642, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Luke", 16262, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Juli", 16882, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Chya", 17502, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Clvn", 18122, "Ma... Mama!", "Da... Dada!", kEurope},
++    {"bri", "Gil", 13705, "Ask her.", "Ask him.", kEurope},
++    {"bri", "Juli", 16574, "husband and wife!", "married!", kEurope},
++    {"bri", "Juli", 16912, "his\nmum and", "his\ndad and", kEurope},
++    {"bri", "Chya", 17065, "a girl who\nknows her way", "someone who\nknows their way", kEurope},
++    {"bri", "Clvn", 17685, "a girl\nwith a bit of adventuring\nin her blood.", "someone\nwith a bit of adventuring\nin their blood.", kEurope},
++    {"spa", "Gdss", 18465, "Papá.\nPapi.\nPapaíto.\nPadre.", "Mamá.\nMami.\nMamita.\nMadre.", kEurope},
++    {"spa", "God", 19342, "Mamá.", "Papá.", kEurope},
++    {"bri", "Gdss", 27763, "husband and wife.", "married.", kEurope},
++    {"bri", "Gdss", 18460, "Dada!", "Mama!", kEurope},
++    {"bri", "Gdss", 18461, "is saying\nDaddy.", "is saying\nMummy.", kEurope},
++    {"bri", "Gdss", 18475, "is saying\nDaddy.", "is saying\nMummy.", kEurope},
++    {"bri", "God", 27783, "husband and wife.", "married.", kEurope},
++    {"bri", "God", 19340, "Mama!", "Dada!", kEurope},
++    {"bri", "God", 19341, "is saying\nMama.", "is saying\nDaddy.", kEurope},
++    {"bri", "God", 19355, "is saying\nMama.", "is saying\nDaddy.", kEurope},
++    {"bri", "God", 19345, "Mum\nMama\nMa\nMother", "Dad\nDaddy\nPapa\nFather", kEurope},
++    {"bri", "God", 19296, "You look a little pale.", "I have a surprise for you.", kEurope},
++    {"bri", "God", 19298, "Quick! Lie down.", "Close your eyes a moment.", kEurope},
++    {"bri", "God", 19294, "You've been working hard!", "Now open them!", kEurope},
+ };
+ 
+ // UTF-16 big-endian (the packs' text) to UTF-8 and back.
+@@ -483,7 +614,7 @@ std::string WithSameSexLines(const std::string& pack, const std::string& languag
+     }
+     bool any = false;
+     for (const LineFix& fix : kFixes) {
+-        any = any || (language == fix.language && name == fix.pack);
++        any = any || (language == fix.language && name == fix.pack && ForThisRelease(fix));
+     }
+     if (!any) {
+         return pack;
+@@ -513,7 +644,7 @@ std::string WithSameSexLines(const std::string& pack, const std::string& languag
+         std::string text;
+         bool changed = false;
+         for (const LineFix& fix : kFixes) {
+-            if (fix.message != id || language != fix.language || name != fix.pack) {
++            if (fix.message != id || language != fix.language || name != fix.pack || !ForThisRelease(fix)) {
+                 continue;
+             }
+             if (!changed) {
+diff --git a/runtime/src/hle/vi.cpp b/runtime/src/hle/vi.cpp
+index a11c53d..7ee02dc 100644
+--- a/runtime/src/hle/vi.cpp
++++ b/runtime/src/hle/vi.cpp
+@@ -142,6 +142,8 @@ struct ViState {
+ 
+ std::mutex g_viMutex;
+ ViState g_vi;
++// g_vi.tvFormat, for readers that must not take g_viMutex (VI_HLE_TvFormat).
++std::atomic<uint32_t> g_activeTvFormat{0};
+ 
+ 
+ // Guest-side state addresses used by the SDK's VI globals.
+@@ -384,7 +386,13 @@ void EnsureInitializedLocked() {
+         return;
+     }
+     g_vi.initialized = true;
++    // VIInit reads the TV format from the console's VI: the one of the release's region (its kFacts
++    // row). The game's own VIGetTvFormat reads it back and picks its video mode with it.
++    g_vi.tvFormat = ::GuestRegion::CurrentFacts().viTvFormat;
++    g_vi.pendingTvFormat = g_vi.tvFormat;
++    g_activeTvFormat.store(g_vi.tvFormat, std::memory_order_relaxed);
+     g_vi.retraceInterval = IntervalForFormat(g_vi.tvFormat);
++    g_vi.pendingRetraceInterval = g_vi.retraceInterval;
+     g_vi.lastRetrace = Clock::now();
+     WriteGuestStateLocked();
+ }
+@@ -428,6 +436,7 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
+             g_vi.nextFrameBuffer = g_vi.pendingNextFrameBuffer;
+             g_vi.black = g_vi.pendingBlack;
+             g_vi.tvFormat = g_vi.pendingTvFormat;
++            g_activeTvFormat.store(g_vi.tvFormat, std::memory_order_relaxed);
+             g_vi.renderWidth = g_vi.pendingRenderWidth;
+             g_vi.renderHeight = g_vi.pendingRenderHeight;
+             g_vi.viXOrigin = g_vi.pendingViXOrigin;
+@@ -565,6 +574,10 @@ void VI_HLE_ForceRetrace(CpuContext* ctx) {
+     AdvanceRetrace(ctx, target, true);
+ }
+ 
++uint32_t VI_HLE_TvFormat() {
++    return g_activeTvFormat.load(std::memory_order_relaxed);
++}
++
+ void VI_HLE_SetFastLoading(bool enabled) {
+     g_fastLoading.store(enabled, std::memory_order_relaxed);
+ }
+@@ -700,8 +713,9 @@ void TrackGuestFramePeriod(uint32_t retracesElapsed) {
+     if (period != s_guestRetracesPerFrame) {
+         s_guestRetracesPerFrame = period;
+         aurora_set_frame_interpolation_guest_period(period);
++        const uint32_t retracesPerSecond = VI_HLE_TvFormat() == 1 ? 50 : 60;  // 1 = VI_PAL
+         RT_LOG(RT_TAG_VI) << "guest frames last " << period << " retrace(s) ("
+-                          << (60 / period) << " FPS): frame interpolation adjusts to it" << std::endl;
++                          << (retracesPerSecond / period) << " FPS): frame interpolation adjusts to it" << std::endl;
+     }
+     s_periodWindowFrames = 0;
+     s_periodWindowSlowFrames = 0;
+diff --git a/runtime/src/platform/android_disc.cpp b/runtime/src/platform/android_disc.cpp
+index 478973a..162a988 100644
+--- a/runtime/src/platform/android_disc.cpp
++++ b/runtime/src/platform/android_disc.cpp
+@@ -17,6 +17,8 @@
+ 
+ #if defined(__ANDROID__) && defined(MKW_HAVE_NOD)
+ 
++#include "guest_abi/guest_region.h"
++
+ #include <jni.h>
+ #include <nod.h>
+ #include <unistd.h>
+@@ -35,8 +37,10 @@ namespace {
+ 
+ namespace fs = std::filesystem;
+ 
+-// The disc this game is: Harvest Moon: Animal Parade, USA.
+-constexpr char kGameId[] = "RBIEE9";
++// The disc this build is for: the release the runtime was built with (its facts' game ID).
++const char* GameId() {
++    return GuestRegion::CurrentFacts().gameId;
++}
+ 
+ // Progress for the setup screen, in bytes of the game's files.
+ std::atomic<uint64_t> g_done{0};
+@@ -173,9 +177,9 @@ std::string ExtractDisc(int fd, const fs::path& discFolder) {
+     NodHandle* partition = nullptr;
+     if (nod_disc_header(disc, &header) != NOD_RESULT_OK) {
+         error = NodError("cannot read the disc header");
+-    } else if (std::memcmp(header.game_id, kGameId, 6) != 0) {
+-        error = "This disc is " + std::string(header.game_id, 6) +
+-                "; the game needs RBIEE9 (Harvest Moon: Animal Parade, USA).";
++    } else if (std::memcmp(header.game_id, GameId(), 6) != 0) {
++        error = "This disc is " + std::string(header.game_id, 6) + "; this build of the game needs " +
++                GameId() + " (Harvest Moon: Animal Parade).";
+     } else if (nod_disc_open_partition_kind(disc, 0, nullptr, &partition) != NOD_RESULT_OK) {
+         error = NodError("cannot open the game's partition");
+     }
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 4a3953f..2922d47 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1414,8 +1414,9 @@ void DrawLanguageChoice() {
+         const char* label;
+         const char* configName;
+     };
+-    static constexpr std::array<Choice, 5> kChoices{{
+-        {"English", "english"},
++    static constexpr std::array<Choice, 6> kChoices{{
++        {"English (US)", "english"},
++        {"English (UK)", "british_english"},
+         {"Espanol", "spanish"},
+         {"Francais", "french"},
+         {"Deutsch", "german"},

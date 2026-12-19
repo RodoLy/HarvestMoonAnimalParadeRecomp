@@ -42,7 +42,7 @@ const T = {
     play: 'Jugar', prepare: 'Preparar el juego', preparing: 'Preparando…', tryAgain: 'Intentar de nuevo',
     playHint: 'Abre el juego con tu disco. Dentro del juego, F10 abre el menú de opciones.',
     prepareHint: 'La primera vez extrae el disco, traduce el juego y lo compila. Tarda varios minutos.',
-    noDiscHint: 'Primero elige la imagen de tu disco: Harvest Moon: Animal Parade (USA), RBIEE9.',
+    noDiscHint: 'Primero elige la imagen de tu disco: Harvest Moon: Animal Parade, de EE. UU. (RBIEE9) o de Europa (RBIP99).',
     stages: ['Extraer', 'Traducir', 'Compilar'],
     stageLong: ['extrayendo el disco (una sola vez).', 'traduciendo el código del juego.', 'compilando el juego.'],
     step: (i) => 'Paso ' + i + ' de 3: ',
@@ -102,7 +102,7 @@ const T = {
     android: {
       subtitle: 'versión nativa para Android', noDisc: 'Sin disco', chooseDisc: 'Elegir el disco',
       playHint: 'Abre el juego. Dentro del juego, Atrás (o el botón ≡ de la pantalla, o el botón Guía del control) abre el menú de opciones.',
-      noDiscHint: 'El juego necesita tu disco: Harvest Moon: Animal Parade (USA), RBIEE9, como .iso, .rvz, .wbfs, .wia o .ciso. Se desempaca una vez en la app (unos 5 GB, unos minutos).',
+      noDiscHint: 'El juego necesita tu disco: Harvest Moon: Animal Parade, de EE. UU. (RBIEE9) o de Europa (RBIP99), como .iso, .rvz, .wbfs, .wia o .ciso. Se desempaca una vez en la app (unos 5 GB, unos minutos).',
       changeDiscHint: 'Elige otra vez la imagen de tu disco (.rvz, .iso, .wbfs, .wia o .ciso) y se desempaca de nuevo.',
       exitHint: 'Cierra la app.', back: 'Atrás',
       optionsNote: 'Dentro del juego, Atrás abre estas mismas opciones y más (controles, sonido).',
@@ -128,7 +128,7 @@ const T = {
     play: 'Play', prepare: 'Prepare the game', preparing: 'Preparing…', tryAgain: 'Try again',
     playHint: 'Opens the game with your disc. Inside the game, F10 opens the options menu.',
     prepareHint: 'The first time it extracts the disc, translates the game and compiles it. It takes several minutes.',
-    noDiscHint: 'First choose your disc image: Harvest Moon: Animal Parade (USA), RBIEE9.',
+    noDiscHint: 'First choose your disc image: Harvest Moon: Animal Parade, the USA (RBIEE9) or European (RBIP99) release.',
     stages: ['Extract', 'Translate', 'Compile'],
     stageLong: ['extracting the disc (only once).', 'translating the game\'s code.', 'compiling the game.'],
     step: (i) => 'Step ' + i + ' of 3: ',
@@ -188,7 +188,7 @@ const T = {
     android: {
       subtitle: 'native Android port', noDisc: 'No disc', chooseDisc: 'Choose the disc',
       playHint: 'Opens the game. Inside the game, Back (or the ≡ button on the screen, or the controller\'s Guide button) opens the options menu.',
-      noDiscHint: 'The game needs your disc: Harvest Moon: Animal Parade (USA), RBIEE9, as .iso, .rvz, .wbfs, .wia or .ciso. It is unpacked once into the app (about 5 GB, a few minutes).',
+      noDiscHint: 'The game needs your disc: Harvest Moon: Animal Parade, the USA (RBIEE9) or European (RBIP99) release, as .iso, .rvz, .wbfs, .wia or .ciso. It is unpacked once into the app (about 5 GB, a few minutes).',
       changeDiscHint: 'Choose your disc image again (.rvz, .iso, .wbfs, .wia or .ciso) and it is unpacked again.',
       exitHint: 'Closes the app.', back: 'Back',
       optionsNote: 'Inside the game, Back opens these same options and more (controls, sound).',
@@ -222,9 +222,9 @@ const OPTS = [
     values: { es: ['Automática', 'Direct3D 12', 'Vulkan'], en: ['Automatic', 'Direct3D 12', 'Vulkan'] }, settings: ['auto', 'd3d12', 'vulkan'],
     hint: { es: 'Automática elige Direct3D 12, o Vulkan si Direct3D 12 cerró el juego al arrancar. Elige Vulkan solo si Direct3D 12 se ve mal.', en: 'Automatic picks Direct3D 12, or Vulkan if Direct3D 12 made the game close while starting. Choose Vulkan only if Direct3D 12 looks wrong.' } },
   { key: 'language', es: 'Idioma del juego', en: 'Game language',
-    values: { es: ['English', 'Español', 'Français', 'Deutsch', 'Italiano'], en: ['English', 'Español', 'Français', 'Deutsch', 'Italiano'] },
-    settings: ['english', 'spanish', 'french', 'german', 'italian'],
-    hint: { es: 'El disco trae cinco idiomas.', en: 'The disc has five languages.' } },
+    values: { es: ['English (US)', 'English (UK)', 'Español', 'Français', 'Deutsch', 'Italiano'], en: ['English (US)', 'English (UK)', 'Español', 'Français', 'Deutsch', 'Italiano'] },
+    settings: ['english', 'british_english', 'spanish', 'french', 'german', 'italian'],
+    hint: { es: 'El disco trae seis idiomas: inglés de EE. UU. y del Reino Unido, español, francés, alemán e italiano.', en: 'The disc has six languages: US and UK English, Spanish, French, German and Italian.' } },
   { key: 'fastForward', es: 'Avance rápido (mantener)', en: 'Fast-forward (hold)', flag: true, settings: [false, true],
     hint: { es: 'Mantener su tecla (Tab al principio) o su botón acelera todo el juego; se cambian en Controles. Las cargas rápidas están siempre activas.',
       en: 'Holding its key (Tab to begin with) or its button fast-forwards everything; change them in Controls. Fast loading is always on.' } },
@@ -502,7 +502,7 @@ const state = {
   lang: 'en',          // the launcher's own language; the game's is the 'language' option
   tab: 0, sel: 0, scroll: 0, toast: '',
   status: 'notPrepared', // 'ready' | 'notPrepared' | 'preparing' | 'failed'
-  hasDisc: false, discId: 'RBIEE9', error: '',
+  hasDisc: false, discId: '—', error: '',
   stage: 0, fraction: 0, // the preparation: which step (0 extract, 1 translate, 2 compile) and how far, 0..1
   options: { picture: 0, interpolation: 0, resolution: 0, antialiasing: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, touchControls: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
   controllers: 0,        // how many controllers the system sees (the program counts them)
@@ -1222,8 +1222,8 @@ document.addEventListener('drop', (e) => {
   if (canSendFiles) window.chrome.webview.postMessageWithAdditionalObjects({ cmd: 'droppedDisc' }, files);
   else if (!ANDROID) receive({ type: 'toast', key: 'dropInBrowser' });
 });
-// One language for both: the game's (Config.toml [console] language, five of them) and the
-// launcher's, which has Spanish and English and shows the other three in English.
+// One language for both: the game's (Config.toml [console] language, six of them) and the
+// launcher's, which has Spanish and English and shows the others in English.
 const LANGUAGE = OPTS.find((o) => o.key === 'language');
 function launcherLanguage() { return LANGUAGE.settings[state.options.language] === 'spanish' ? 'es' : 'en'; }
 function setLanguage(index) {

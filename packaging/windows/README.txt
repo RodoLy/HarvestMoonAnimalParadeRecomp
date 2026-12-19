@@ -4,7 +4,8 @@ Harvest Moon: Animal Parade - native PC build (Windows x86-64)
 Español abajo.
 
 This package has no game in it. It builds the game on your computer from your own disc
-(RBIEE9, the USA release), with WiiCompiled's runtime and no emulator.
+(RBIEE9, the USA release, or RBIP99, the European one), with WiiCompiled's runtime and no
+emulator.
 
 What you need
 -------------
@@ -52,8 +53,8 @@ The game uses Direct3D 12 by default ("Automatic" in F10 > Graphics > Graphics A
 Vulkan only runs in a reduced mode on this GPU and can stop with "Device lost"; choose it
 there only if Direct3D 12 still looks wrong after the update.
 
-Language: the disc has the game in English, Spanish, French, German and Italian. Choose
-one in F10 > Graphics > Language and restart the game.
+Language: the disc has the game in US and British English, Spanish, French, German and
+Italian. Choose one in F10 > Graphics > Language and restart the game.
 
 For PowerShell: .\play.ps1 -Disc D:\Games\AnimalParade.rvz, -Rebuild to start the build over,
 -NoStart to only build.
@@ -63,7 +64,8 @@ Harvest Moon: Animal Parade - versión nativa para PC (Windows x86-64)
 =====================================================================
 
 Este paquete no trae el juego. Lo compila en tu computadora desde tu propio disco
-(RBIEE9, la versión de Estados Unidos), con el runtime de WiiCompiled y sin emulador.
+(RBIEE9, la versión de Estados Unidos, o RBIP99, la europea), con el runtime de WiiCompiled y
+sin emulador.
 
 Qué necesitas
 -------------
@@ -116,8 +118,8 @@ publicado desde entonces la dibujan bien. El juego usa Direct3D 12 por defecto
 esta GPU y puede detenerse con "Device lost"; elígelo ahí solo si Direct3D 12 se sigue
 viendo mal después de actualizar.
 
-Idioma: el disco trae el juego en inglés, español, francés, alemán e italiano. Elige uno
-en F10 > Graphics > Language y reinicia el juego.
+Idioma: el disco trae el juego en inglés de EE. UU. y británico, español, francés, alemán e
+italiano. Elige uno en F10 > Graphics > Language y reinicia el juego.
 
 Desde PowerShell: .\play.ps1 -Disc D:\Juegos\AnimalParade.rvz, -Rebuild para compilar desde cero,
 -NoStart para solo compilar.

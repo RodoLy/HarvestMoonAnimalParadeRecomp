@@ -1,0 +1,69 @@
+# Written by tools/port_release.py from wiicompiled/RBIEE9.yml; do not edit by hand.
+# Project manifest for WiiCompiled's translator: Harvest Moon: Animal Parade (Europe), RBIP99 revision 1.
+# Manifiesto del proyecto para el traductor de WiiCompiled: Harvest Moon: Animal Parade (Europe).
+#
+# Copy this file to projects/animal-parade-europe/recomp.yml inside a clone of
+# github.com/patchzyy/wiicompiled. docs/NATIVE_RUNTIME.md explains the steps.
+# Copia este archivo a projects/animal-parade-europe/recomp.yml dentro de una copia de WiiCompiled.
+# docs/NATIVE_RUNTIME.md explica los pasos.
+#
+# WiiCompiled's runtime replaces SDK functions at Mario Kart Wii's addresses;
+# tools/export_wiicompiled_layer.py places them at this game's. docs/NATIVE_RUNTIME.md explains the steps.
+# El runtime de WiiCompiled reemplaza funciones del SDK en las direcciones de Mario Kart Wii.
+# tools/export_wiicompiled_layer.py las coloca en las de este juego.
+
+schema_version: 1
+workspace_root: ../..
+
+project:
+  id: harvest-moon-animal-parade-rbip99
+  display_name: "Harvest Moon: Animal Parade (Europe)"
+  game_id: RBIP99
+
+memory:
+  base: 0x80000000
+  size: 0x01800000  # MEM1, the console's 24 MB of main memory
+  # The small data area bases that __init_registers (0x800041C0) loads with lis/ori:
+  # r13 at 0x80004244 and r2 at 0x8000423C.
+  # Las bases del área de datos pequeños que carga __init_registers con lis/ori.
+  sda_base: 0x806B53A0
+  sda2_base: 0x806B7BE0
+
+inputs:
+  dol:
+    # Set RECOMP_RBIP99_DOL to your extracted orig/RBIP99/sys/main.dol.
+    # Pon en RECOMP_RBIP99_DOL la ruta de tu orig/RBIP99/sys/main.dol extraído.
+    path: "%RECOMP_RBIP99_DOL%"
+    sha256: 3ade984bf4cc936e622b14c18d78f77caaf3844851e10153c2a7ef101551efac
+
+translation:
+  entry_points:
+    - 0x80004050  # __start, the DOL's entry point
+  function_map:
+    # wiicompiled/RBIP99-MAP.txt, written by tools/port_release.py; copy it next to this file.
+    # wiicompiled/RBIP99-MAP.txt, lo escribe tools/port_release.py; cópialo junto a este archivo.
+    path: projects/animal-parade-europe/MAP.txt
+  # Off, as in Mario Kart Wii: an instruction the translator does not know stops it, which is what
+  # we want to find out.
+  # Apagado, como en Mario Kart Wii: una instrucción que el traductor no conozca lo detiene, que es
+  # justo lo que queremos averiguar.
+  allow_unsupported_instructions: false
+
+runtime:
+  # Holds only native/natives.cpp from tools/export_wiicompiled_layer.py: WiiCompiled's natives at
+  # this game's addresses. Left out, this setting defaults to runtime/src, and then the translator
+  # takes the natives at Mario Kart Wii's addresses as this game's.
+  # Solo contiene native/natives.cpp de tools/export_wiicompiled_layer.py. Si se omite, vale
+  # runtime/src, y el traductor toma las nativas en las direcciones de Mario Kart Wii como de este juego.
+  native_registration_root: projects/animal-parade-europe/native
+  native_abi_directories: []
+
+# The runtime's CMake reads the translation from generated/ at the clone's root, as for Mario Kart Wii
+# (generated/build_shards/shards.cmake, generated/data_sections_init.cpp, generated/RuntimeConfig.h).
+# El CMake del runtime lee la traducción de generated/ en la raíz de la copia, igual que con Mario Kart Wii.
+output:
+  root: generated
+  functions: functions
+  runtime_config: RuntimeConfig.h
+  data_initializer: data_sections_init.cpp
+  base_manifest: base/base_manifest.json

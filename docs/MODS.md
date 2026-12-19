@@ -83,10 +83,15 @@ of the same sex see the change:
 | The two of them | "juntos", "los dos", "recién casados", "buenos padres" → "juntas", "las dos", "recién casadas", "buenas madres" | (already right) |
 | Talking to the player | "ocupado", "seguro", "tímido", "atento"… → "ocupada", "segura", "tímida", "atenta"… | the other way |
 
-Each fix is a piece of one message and what replaces it: 169 in Spanish, 58 in US English (where
+Each fix is a piece of one message and what replaces it: 170 in Spanish, 58 in US English (where
 nearly everything is neutral: "Dad / Daddy" and "Mom / Mama", "kiss the bride", "husband and
-wife") and 60 in British English. A fix whose piece is not on the disc is left out and logged.
-Lines about the children keep the original's words, as the original does for every couple.
+wife") and 61 in British English. The European release rewrote much of its Spanish and British
+English, and many of those lines already suit the couple: it gets 123 in Spanish, the same 58 in
+US English and 57 in British English, some written for its text (a fix can name the release it
+is for). A fix whose piece is not on the disc is left out and logged.
+The Witch Princess's packs for a woman get the same kind of fixes ("boyfriend" → "girlfriend",
+"novio" → "novia"). Lines about the children keep the original's words, as the original does
+for every couple.
 French, German and Italian are not covered yet.
 
 **The wedding.** Each candidate's wedding (L000007) is the original scene, with one change for a
@@ -570,11 +575,16 @@ los paquetes, así que solo las parejas del mismo sexo ven el cambio:
 | Las dos personas | "juntos", "los dos", "recién casados", "buenos padres" → "juntas", "las dos", "recién casadas", "buenas madres" | (ya está bien) |
 | Hablándole a quien juega | "ocupado", "seguro", "tímido", "atento"… → "ocupada", "segura", "tímida", "atenta"… | al revés |
 
-Cada corrección es un trozo de un mensaje y lo que lo sustituye: 169 en español, 58 en inglés de
+Cada corrección es un trozo de un mensaje y lo que lo sustituye: 170 en español, 58 en inglés de
 EE. UU. (donde casi todo es neutro: "Dad / Daddy" y "Mom / Mama", "kiss the bride", "husband and
-wife") y 60 en inglés británico. Si el trozo no está en el disco, esa corrección se omite y queda en
-el registro. Las frases sobre los hijos mantienen las palabras del original, como hace el original
-con cualquier pareja. Francés, alemán e italiano todavía no están.
+wife") y 61 en inglés británico. La versión europea reescribió buena parte de su español y su inglés
+británico, y muchas de esas frases ya le van bien a la pareja: recibe 123 en español, las mismas 58
+en inglés de EE. UU. y 57 en inglés británico, algunas escritas para su texto (una corrección puede
+decir para qué versión es). Si el trozo no está en el disco, esa corrección se omite y queda en el
+registro. Los paquetes de la Princesa Bruja para una mujer reciben el mismo tipo de correcciones
+("boyfriend" → "girlfriend", "novio" → "novia"). Las frases sobre los hijos mantienen las
+palabras del original, como hace el original con cualquier pareja. Francés, alemán e italiano
+todavía no están.
 
 **La boda.** La boda de cada candidato (L000007) es la escena original, con un cambio para una
 pareja del mismo sexo. Su última toma, la foto frente a la iglesia, tiene al novio cargando a la

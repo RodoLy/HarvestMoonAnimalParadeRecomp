@@ -74,7 +74,7 @@ jobs:
         run: |
           # Recomp Achievements' library (third_party/RecompAchievements), which the runtime patch builds.
           Copy-Item third_party\RecompAchievements (Join-Path $env:WIICOMPILED 'runtime\third_party\RecompAchievements') -Recurse
-          foreach ($patch in 'skip-calls-outside-ram', 'foreign-game-addresses', 'foreign-game-translator', 'windows-arm64', 'runtime-msaa', 'runtime-nand-android', 'runtime-android-menu', 'runtime-discord-presence-off', 'runtime-recomp-achievements', 'runtime-game-mods-qol', 'runtime-save-states', 'runtime-hud-at-edges', 'runtime-android-opengles', 'runtime-renderer-check', 'runtime-slow-frame-causes', 'runtime-save-state-guest-hold', 'runtime-hud-compass-face') {
+          foreach ($patch in 'skip-calls-outside-ram', 'foreign-game-addresses', 'foreign-game-translator', 'windows-arm64', 'runtime-msaa', 'runtime-nand-android', 'runtime-android-menu', 'runtime-discord-presence-off', 'runtime-recomp-achievements', 'runtime-game-mods-qol', 'runtime-save-states', 'runtime-hud-at-edges', 'runtime-android-opengles', 'runtime-renderer-check', 'runtime-slow-frame-causes', 'runtime-save-state-guest-hold', 'runtime-hud-compass-face', 'runtime-europe') {
             git -C $env:WIICOMPILED apply --verbose "$env:GITHUB_WORKSPACE\patches\wiicompiled\$patch.patch"
             if ($LASTEXITCODE -ne 0) { throw "$patch.patch does not apply." }
           }
@@ -89,14 +89,21 @@ jobs:
       - name: Place WiiCompiled's natives at this game's addresses
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
-          python tools/export_wiicompiled_layer.py --wiicompiled $env:WIICOMPILED --out $env:LAYER
-          if ($LASTEXITCODE -ne 0) { throw 'The layer exporter failed.' }
-          $project = Join-Path $env:WIICOMPILED 'projects\animal-parade'
-          New-Item -ItemType Directory -Force -Path (Join-Path $project 'native') | Out-Null
-          Copy-Item wiicompiled\RBIEE9.yml (Join-Path $project 'recomp.yml')
-          Copy-Item wiicompiled\RBIEE9-MAP.txt (Join-Path $project 'MAP.txt')
-          Copy-Item (Join-Path $env:LAYER 'native\natives.cpp') (Join-Path $project 'native')
-          Copy-Item (Join-Path $env:LAYER 'guest_abi\*.inc') (Join-Path $env:WIICOMPILED 'runtime\include\guest_abi')
+          # One project per release; the play script copies its guest_abi\*.inc into the runtime.
+          foreach ($release in @(@('RBIEE9', 'animal-parade'), @('RBIP99', 'animal-parade-europe'))) {
+            $id, $name = $release
+            $layer = Join-Path $env:LAYER $id
+            python tools/export_wiicompiled_layer.py --game $id --wiicompiled $env:WIICOMPILED --out $layer
+            if ($LASTEXITCODE -ne 0) { throw "The layer of $id could not be written." }
+            $project = Join-Path $env:WIICOMPILED "projects\$name"
+            New-Item -ItemType Directory -Force -Path (Join-Path $project 'native'), (Join-Path $project 'guest_abi') | Out-Null
+            Copy-Item "wiicompiled\$id.yml" (Join-Path $project 'recomp.yml')
+            Copy-Item "wiicompiled\$id-MAP.txt" (Join-Path $project 'MAP.txt')
+            Copy-Item (Join-Path $layer 'native\natives.cpp') (Join-Path $project 'native')
+            Copy-Item (Join-Path $layer 'guest_abi\*.inc') (Join-Path $project 'guest_abi')
+          }
+          # The US release's layer is the runtime's own, the one the precompiled archives are built with.
+          Copy-Item (Join-Path $env:LAYER 'RBIEE9\guest_abi\*.inc') (Join-Path $env:WIICOMPILED 'runtime\include\guest_abi')
 
       # Keyed by every input of the tools, the dependencies and the precompiled archives: the pinned
       # WiiCompiled, this project's patches and the layer that goes into the runtime.
@@ -105,7 +112,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\wc\Launcher\artifacts
-          key: wiicompiled-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'third_party/RecompAchievements/**', 'config/RBIEE9/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/RBIEE9-*-addresses.txt') }}
+          key: wiicompiled-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-${{ hashFiles('patches/wiicompiled/*.patch', 'third_party/RecompAchievements/**', 'config/*/symbols.txt', 'tools/export_wiicompiled_layer.py', 'tools/wiicompiled_coverage.py', 'wiicompiled/*-addresses.txt') }}
           # A partial match still saves the downloads; the precompiled archives are rebuilt below.
           restore-keys: |
             wiicompiled-artifacts-${{ env.PREPARATION_VERSION }}-${{ env.WIICOMPILED_COMMIT }}-
@@ -193,7 +200,9 @@ jobs:
           Remove-Item (Join-Path $workspace 'aurora-main\.git') -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem (Join-Path $workspace 'aurora-main\extern') -Directory -Force | Remove-Item -Recurse -Force
           New-Item -ItemType Directory -Force -Path (Join-Path $workspace 'projects') | Out-Null
-          Copy-Item (Join-Path $wc 'projects\animal-parade') (Join-Path $workspace 'projects\animal-parade') -Recurse
+          foreach ($name in 'animal-parade', 'animal-parade-europe') {
+            Copy-Item (Join-Path $wc "projects\$name") (Join-Path $workspace "projects\$name") -Recurse
+          }
           Copy-Item (Join-Path $wc 'Launcher\NativeBuildFlags.ps1') $workspace
           Copy-Item (Join-Path $artifacts 'dependencies') (Join-Path $workspace 'Dependencies') -Recurse
           # Only the C++/WinRT headers the runtime includes, and the libraries without their

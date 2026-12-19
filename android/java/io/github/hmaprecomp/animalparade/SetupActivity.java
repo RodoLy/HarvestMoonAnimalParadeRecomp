@@ -208,12 +208,12 @@ public class SetupActivity extends Activity {
 
     private void showDiscHelp(File root) {
         showProblem(say(
-            "The game needs your disc: Harvest Moon: Animal Parade for Wii, the USA release (RBIEE9), "
-            + "as the image Dolphin plays (.iso, .rvz, .wbfs, .wia or .ciso).\n\n"
+            "The game needs your disc: Harvest Moon: Animal Parade for Wii, the release this app was "
+            + "built for (USA: RBIEE9, Europe: RBIP99), as the image Dolphin plays (.iso, .rvz, .wbfs, .wia or .ciso).\n\n"
             + "Choose it below. The app unpacks it once to its own folder (about 5 GB, a few minutes); "
             + "the image itself can be deleted afterwards.",
-            "El juego necesita tu disco: Harvest Moon: Animal Parade de Wii, la versión de Estados Unidos "
-            + "(RBIEE9), como la imagen que juegas en Dolphin (.iso, .rvz, .wbfs, .wia o .ciso).\n\n"
+            "El juego necesita tu disco: Harvest Moon: Animal Parade de Wii, la versión para la que se "
+            + "armó esta app (EE. UU.: RBIEE9, Europa: RBIP99), como la imagen que juegas en Dolphin (.iso, .rvz, .wbfs, .wia o .ciso).\n\n"
             + "Elígela abajo. La app la desempaca una vez a su propia carpeta (unos 5 GB, unos minutos); "
             + "después puedes borrar la imagen."));
         mChooseDisc.setVisibility(Button.VISIBLE);

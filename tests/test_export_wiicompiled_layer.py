@@ -14,17 +14,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from code_facts import read_code_facts  # noqa: E402
 from dol import Dol  # noqa: E402
 from export_wiicompiled_layer import (  # noqa: E402
-    ARENA_LO,
-    FACTS,
     IOS_VERSION,
+    RELEASE_FACTS,
     Placement,
     address_lines,
+    game_native_blocks,
+    own_address_lines,
     place_natives,
     same_letters,
     statement_at,
 )
 from function_finder import find_small_data_bases  # noqa: E402
-from project import SYMBOLS_PATH  # noqa: E402
+from project import EUROPE_GAME_ID, GAME_ID, symbols_path  # noqa: E402
 from symbols import Symbol, SymbolTable  # noqa: E402
 from wiicompiled_coverage import Replacement, name_from_function  # noqa: E402
 
@@ -119,13 +120,58 @@ def test_the_game_boots_under_ios53_with_the_number_in_the_high_half():
     assert IOS_VERSION & 0xFFFF == 5663
 
 
-DOL_PATH = os.environ.get("HM_AP_DOL")
+def test_the_facts_rows_say_each_release_s_region():
+    assert RELEASE_FACTS[GAME_ID].row() == (
+        "    {\"RBIEE9\", 'E', 0x52424945u /* RBIE */, 0u /* NTSC */, 0x806CC680u, "
+        '"USA", "RVL-001(USA)", "LU", "NTSC", "US"},'
+    )
+    europe = RELEASE_FACTS[EUROPE_GAME_ID].row()
+    assert "0x52424950u /* RBIP */, 1u /* PAL */" in europe
+    assert '"EUR", "RVL-001(EUR)", "LEH", "PAL", "EU"' in europe
 
 
-@pytest.mark.skipif(not DOL_PATH or not Path(DOL_PATH).is_file(), reason="set HM_AP_DOL to your main.dol")
-def test_the_arena_this_game_starts_with_is_the_one_osinit_builds():
-    dol = Dol(Path(DOL_PATH))
-    symbols = SymbolTable.read(SYMBOLS_PATH)
+def test_the_game_s_own_natives_take_the_release_s_address(tmp_path):
+    source = tmp_path / "runtime" / "src" / "mod.cpp"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "FOREIGN_GAME_WRAPPER(RBIEE9, 801259F4, AreaChange);\n"
+        "FOREIGN_GAME_NATIVE(RBIEE9, 8010FF04, Language, uint32_t, (), ());\n",
+        encoding="utf-8",
+    )
+    reference = game_native_blocks(tmp_path)
+    assert 'REGISTER_NATIVE_WRAPPER_AS(0x801259F4, AreaChange, "AreaChange");' in reference[1]
+    europe = game_native_blocks(tmp_path, {0x801259F4: 0x80125AD4, 0x8010FF04: 0x8010FF64})
+    assert "PPC_NATIVE_OVERRIDE(8010FF64, Language, uint32_t, (), ());" in europe[0]
+    assert 'REGISTER_NATIVE_WRAPPER_AS(0x80125AD4, AreaChange, "AreaChange");' in europe[1]
+    with pytest.raises(ValueError):
+        game_native_blocks(tmp_path, {0x801259F4: 0x80125AD4})
+
+
+def test_the_own_address_lines_are_sorted():
+    assert own_address_lines({0x8050C590: 0x80507310, 0x801259F4: 0x80125AD4}) == [
+        "FOREIGN_GAME_OWN_ADDRESS(801259F4, 80125AD4)",
+        "FOREIGN_GAME_OWN_ADDRESS(8050C590, 80507310)",
+    ]
+
+
+DOL_PATHS = {GAME_ID: os.environ.get("HM_AP_DOL"), EUROPE_GAME_ID: os.environ.get("HM_AP_EUROPE_DOL")}
+
+
+@pytest.mark.parametrize(
+    "game_id",
+    [
+        pytest.param(
+            game_id,
+            marks=pytest.mark.skipif(
+                not path or not Path(path).is_file(),
+                reason=f"set the main.dol of {game_id} (HM_AP_DOL, HM_AP_EUROPE_DOL)",
+            ),
+        )
+        for game_id, path in DOL_PATHS.items()
+    ],
+)
+def test_the_arena_this_game_starts_with_is_the_one_osinit_builds(game_id):
+    dol = Dol(Path(DOL_PATHS[game_id]))
+    symbols = SymbolTable.read(symbols_path(game_id))
     facts = read_code_facts(dol, symbols.by_name("OSInit"), symbols, find_small_data_bases(dol))
-    assert ARENA_LO in facts.addresses
-    assert f"0x{ARENA_LO:08X}u" in FACTS
+    assert RELEASE_FACTS[game_id].arena_lo in facts.addresses

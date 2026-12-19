@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check that an extracted disc matches the target binary (RBIEE9 rev 1).
+"""Check that an extracted disc is one of the supported releases (RBIEE9 or RBIP99, rev 1).
 
-Comprueba que un disco extraído coincide con el binario objetivo (RBIEE9 rev 1).
+Comprueba que un disco extraído es una de las versiones soportadas (RBIEE9 o RBIP99, rev 1).
 
 Usage / Uso:
     python3 tools/check_disc.py                  # checks orig/RBIEE9
@@ -16,11 +16,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dol import Dol  # noqa: E402
-from project import DISC_DIRECTORY, GAME_ID  # noqa: E402
+from project import DISC_DIRECTORY, EUROPE_GAME_ID, GAME_ID  # noqa: E402
 
-EXPECTED_GAME_ID = GAME_ID.encode("ascii")
 EXPECTED_REVISION = 1
-EXPECTED_DOL_SHA1 = "6ca574d26858941bfd1404b0293ef84bd821ddd0"
+# The main.dol of each supported release, revision 1.
+EXPECTED_DOL_SHA1 = {
+    GAME_ID: "6ca574d26858941bfd1404b0293ef84bd821ddd0",
+    EUROPE_GAME_ID: "fe356493d328ce184db47883f33c4719af2dd023",
+}
 
 # boot.bin starts with the disc header, laid out the same on GameCube and Wii
 # (Yet Another GameCube Documentation, "Disc header"; WiiBrew, "Wii disc").
@@ -63,17 +66,17 @@ def main() -> int:
     revision = disc_header[REVISION_OFFSET]
     title = disc_header[TITLE_FIELD].split(b"\0", 1)[0].decode("ascii", "replace")
 
-    matches_target = True
+    game_id_text = game_id.decode("ascii", "replace")
+    expected_sha1 = EXPECTED_DOL_SHA1.get(game_id_text)
+    matches_target = expected_sha1 is not None and revision == EXPECTED_REVISION
     print(f"Title:    {title}")
-    print(f"Game ID:  {game_id.decode('ascii', 'replace')}  (expected {GAME_ID})")
+    print(f"Game ID:  {game_id_text}  (expected one of {', '.join(EXPECTED_DOL_SHA1)})")
     print(f"Revision: {revision}  (expected {EXPECTED_REVISION})")
-    if game_id != EXPECTED_GAME_ID or revision != EXPECTED_REVISION:
-        matches_target = False
 
     dol_sha1 = sha1_of(dol_path)
     print(f"main.dol: {dol_sha1}")
-    if dol_sha1 != EXPECTED_DOL_SHA1:
-        print(f"          expected {EXPECTED_DOL_SHA1}")
+    if expected_sha1 is not None and dol_sha1 != expected_sha1:
+        print(f"          expected {expected_sha1}")
         matches_target = False
 
     # The DOL layout, handy when comparing against docs/DISC_ANALYSIS.md.
@@ -86,7 +89,7 @@ def main() -> int:
         )
 
     if matches_target:
-        print("\nOK: this is the target binary.")
+        print(f"\nOK: this is the target binary of {game_id_text}.")
         return 0
     print("\nMISMATCH: this is not the target binary.")
     return EXIT_MISMATCH

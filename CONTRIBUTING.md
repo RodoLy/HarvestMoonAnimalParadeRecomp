@@ -81,6 +81,7 @@ Sigue las convenciones de [dtk-template](https://github.com/encounter/dtk-templa
 |---|---|
 | `orig/RBIEE9/` | Tu copia extraída del disco. Nunca se sube. |
 | `config/RBIEE9/` | `symbols.txt` en la sintaxis de decomp-toolkit: la única fuente de verdad para nombres y tamaños. |
+| `orig/RBIP99/`, `config/RBIP99/` | Lo mismo para la versión europea; su `symbols.txt` lo escribe `tools/port_release.py`. |
 | `tools/` | Herramientas de análisis. |
 | `tests/` | Pruebas. |
 | `docs/` | Documentación bilingüe. |
@@ -176,6 +177,7 @@ Follows the conventions of [dtk-template](https://github.com/encounter/dtk-templ
 |---|---|
 | `orig/RBIEE9/` | Your extracted copy of the disc. Never committed. |
 | `config/RBIEE9/` | `symbols.txt` in decomp-toolkit syntax: the single source of truth for names and sizes. |
+| `orig/RBIP99/`, `config/RBIP99/` | The same for the European release; `tools/port_release.py` writes its `symbols.txt`. |
 | `tools/` | Analysis tools. |
 | `tests/` | Tests. |
 | `docs/` | Bilingual documentation. |

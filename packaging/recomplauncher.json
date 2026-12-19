@@ -5,10 +5,11 @@
   "name": "Harvest Moon: Animal Parade",
   "game": {
     "kind": "iso_or_folder",
-    "label": "Your disc image of Harvest Moon: Animal Parade, USA release (RBIEE9): .rvz, .iso, .wbfs, .wia, .gcz or .ciso, or a folder Dolphin extracted.",
+    "label": "Your disc image of Harvest Moon: Animal Parade, USA (RBIEE9) or European (RBIP99) release: .rvz, .iso, .wbfs, .wia, .gcz or .ciso, or a folder Dolphin extracted.",
     "check": {
       "ids": [
-        "RBIEE9"
+        "RBIEE9",
+        "RBIP99"
       ]
     }
   },
@@ -1100,7 +1101,8 @@
 
   ],
   "saves": [
-    "{install}/UserData/NAND/title/00010000/52424945/data"
+    "{install}/UserData/NAND/title/00010000/52424945/data",
+    "{install}/UserData/NAND/title/00010000/52424950/data"
   ],
   "folders": {
     "logs": [
@@ -1111,6 +1113,9 @@
     "saves": [
       {
         "path": "{install}/UserData/NAND/title/00010000/52424945/data"
+      },
+      {
+        "path": "{install}/UserData/NAND/title/00010000/52424950/data"
       }
     ],
     "hd_textures": [

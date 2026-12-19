@@ -51,7 +51,6 @@ $toolkit = Join-Path $root 'Toolkit'
 $android = Join-Path $root 'Android'
 $workspace = Join-Path $android 'BuildWorkspace'
 $userData = Join-Path $root 'UserData'
-$project = 'projects\animal-parade\recomp.yml'
 $packageName = 'io.github.hmaprecomp.animalparade'
 $apk = Join-Path $root 'AnimalParade.apk'
 
@@ -121,6 +120,33 @@ if (-not $discRoot) {
 $mainDol = Join-Path $discRoot 'sys\main.dol'
 Write-Host "Disc / Disco: $discRoot"
 
+# The release on the disc picks the project (Android\BuildWorkspace\projects): by its ID, or, for a
+# folder without sys\boot.bin, by its main.dol.
+$projectOf = @{ 'RBIEE9' = 'animal-parade'; 'RBIP99' = 'animal-parade-europe' }
+$gameId = ''
+$bootBin = Join-Path $discRoot 'sys\boot.bin'
+if (Test-Path -LiteralPath $bootBin -PathType Leaf) {
+    $bytes = [IO.File]::ReadAllBytes($bootBin)
+    $gameId = [Text.Encoding]::ASCII.GetString($bytes, 0, 6).TrimEnd([char]0)
+}
+if (-not $gameId) {
+    $sha = Get-MkwFileSha256 $mainDol
+    foreach ($folder in Get-ChildItem -LiteralPath (Join-Path $workspace 'projects') -Directory) {
+        $manifest = Join-Path $folder.FullName 'recomp.yml'
+        if ((Test-Path -LiteralPath $manifest -PathType Leaf) -and
+            (Select-String -LiteralPath $manifest -Pattern "sha256: $sha" -Quiet)) {
+            $gameId = (Select-String -LiteralPath $manifest -Pattern '^\s*game_id:\s*(\S+)').Matches[0].Groups[1].Value
+        }
+    }
+}
+if (-not $gameId -or -not $projectOf.ContainsKey($gameId)) {
+    $shown = if ($gameId) { $gameId } else { 'unknown / desconocido' }
+    throw "This disc is $shown; the package is for RBIEE9 (USA) and RBIP99 (Europe). " +
+        "/ Este disco es $shown; el paquete es para RBIEE9 (EE. UU.) y RBIP99 (Europa)."
+}
+$projectDir = Join-Path 'projects' $projectOf[$gameId]
+$project = Join-Path $projectDir 'recomp.yml'
+
 Get-ChildItem -LiteralPath $android -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Unblock-File
 
 $workspace = Get-MkwBuildSafePath $workspace 'android-workspace' 'runtime\CMakeLists.txt'
@@ -154,7 +180,17 @@ $globalJobs = [math]::Max($translatedJobs, [Environment]::ProcessorCount)
 $oldPath = $env:PATH
 $env:PATH = (@((Join-Path $toolkit 'CMake\bin'), (Join-Path $toolkit 'Ninja'),
     (Join-Path $env:SystemRoot 'System32'), $env:SystemRoot) -join ';')
-$env:RECOMP_RBIEE9_DOL = $mainDol
+Set-Item -Path "Env:RECOMP_$($gameId)_DOL" -Value $mainDol
+
+# The runtime is compiled for one release at a time: its addresses and facts (guest_abi\*.inc) come
+# from the release's project. Copied only when they differ, so the same release stays compiled.
+foreach ($layerFile in Get-ChildItem -LiteralPath (Join-Path $workspace "$projectDir\guest_abi") -Filter '*.inc' -File) {
+    $target = Join-Path $workspace "runtime\include\guest_abi\$($layerFile.Name)"
+    $same = (Test-Path -LiteralPath $target -PathType Leaf) -and
+        ((Get-FileHash -LiteralPath $layerFile.FullName).Hash -eq (Get-FileHash -LiteralPath $target).Hash)
+    if (-not $same) { Copy-Item -LiteralPath $layerFile.FullName -Destination $target -Force }
+}
+
 Push-Location $workspace
 try {
     $translated = (Test-Path -LiteralPath (Join-Path $shards 'shards.cmake') -PathType Leaf) -and
@@ -175,7 +211,7 @@ try {
         Invoke-Checked $translator @(
             'emit-build-shards', '--project', $project, '--base-metadata', $metadata,
             '--base-functions-dir', $functions,
-            '--native-source-dir', (Join-Path $workspace 'projects\animal-parade\native'), '--out', $shards
+            '--native-source-dir', (Join-Path $workspace "$projectDir\native"), '--out', $shards
         ) 'Preparing the build shards' -TimeoutSeconds 1800
         Set-Content -LiteralPath $stamp -Value $dolSha -Encoding ASCII
     } else {

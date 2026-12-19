@@ -245,7 +245,7 @@ extract_disc() {
 # Checked on every run, so a wrong disc never reaches the recompiler.
 verify_disc() {
     step "Checking that the disc is Harvest Moon: Animal Parade (USA)"
-    python3 "$REPOSITORY_ROOT/tools/check_disc.py" "$EXTRACTED_DIRECTORY" > /dev/null ||
+    python3 "$REPOSITORY_ROOT/tools/check_disc.py" "$EXTRACTED_DIRECTORY" | grep -q 'target binary of RBIEE9' ||
         fail "$EXTRACTED_DIRECTORY is not the RBIEE9 revision 1 disc; delete it and run again with the right image"
     note "OK"
 }

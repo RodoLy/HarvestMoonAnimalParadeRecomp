@@ -13,7 +13,7 @@ the release's version in it. The format is RecompLauncher's own:
 What it says:
 
 - **The disc (`game`):** the player's own disc image (.rvz, .iso, .wbfs, .wia, .gcz or .ciso) or a
-  folder Dolphin extracted. RecompLauncher checks its disc ID, `RBIEE9` (the USA release), and refuses
+  folder Dolphin extracted. RecompLauncher checks its disc ID, `RBIEE9` (USA) or `RBIP99` (Europe), and refuses
   another game's disc. There are no `dumps`: the checksums of a known good copy have not been taken
   from Redump yet, so the "verified" badge is left out rather than guessed.
 - **The setup step (`prepare`):** the same build the launcher's Prepare button does, with no window:
@@ -51,8 +51,8 @@ What it says:
   ×5, and the affection cheats Off, ×2 … ×64, written as the launcher writes them (`faster_actions = true` and
   `faster_actions_percent = 150`). The launcher, the F10 menu and RecompLauncher read and write the
   same lines, so each one shows what the others changed.
-- **Saves:** `UserData\NAND\title\00010000\52424945\data`, the game's save. Logs: `UserData\Logs`,
-  with a button to open them.
+- **Saves:** `UserData\NAND\title\00010000\52424945\data` (USA) or `...\52424950\data`
+  (Europe), the game's save. Logs: `UserData\Logs`, with a button to open them.
 - **Achievements:** the game reports to RecompLauncher's achievements (Recomp Achievements) when
   RecompLauncher starts it (`RL_SESSION`); the list is written on recomplauncher.com. The real
   cheats (the Cheats group and the testing buttons of Romance for everyone) make the session's
@@ -79,8 +79,8 @@ la versión del release. El formato es el de RecompLauncher:
 Lo que dice:
 
 - **El disco (`game`):** la imagen del disco de cada quien (.rvz, .iso, .wbfs, .wia, .gcz o .ciso) o
-  una carpeta extraída con Dolphin. RecompLauncher revisa su ID, `RBIEE9` (la versión de Estados
-  Unidos), y rechaza el disco de otro juego. No tiene `dumps`: las sumas de una copia buena conocida
+  una carpeta extraída con Dolphin. RecompLauncher revisa su ID, `RBIEE9` (Estados Unidos) o
+  `RBIP99` (Europa), y rechaza el disco de otro juego. No tiene `dumps`: las sumas de una copia buena conocida
   todavía no se tomaron de Redump, así que la insignia de "verificado" se deja fuera en vez de
   inventarla.
 - **El paso de preparación (`prepare`):** la misma compilación que hace el botón Preparar del
@@ -120,8 +120,8 @@ Lo que dice:
   los trucos de cariño Off, ×2 … ×64, escritos como los escribe el launcher (`faster_actions = true` y `faster_actions_percent = 150`).
   El launcher, el menú F10 y RecompLauncher leen y escriben las mismas líneas, así que cada uno
   muestra lo que cambiaron los otros.
-- **Partidas:** `UserData\NAND\title\00010000\52424945\data`, la partida del juego. Registros:
-  `UserData\Logs`, con un botón para abrirlos.
+- **Partidas:** `UserData\NAND\title\00010000\52424945\data` (EE. UU.) o `...\52424950\data`
+  (Europa), la partida del juego. Registros: `UserData\Logs`, con un botón para abrirlos.
 - **Logros:** el juego le avisa a los logros de RecompLauncher (Recomp Achievements) cuando
   RecompLauncher lo abre (`RL_SESSION`); la lista se escribe en recomplauncher.com. Los trucos de
   verdad (el grupo Cheats y los botones de prueba de Amor para todos) hacen que los logros de esa

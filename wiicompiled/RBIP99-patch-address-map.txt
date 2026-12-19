@@ -1,0 +1,65 @@
+# The game's own addresses that the runtime patches use, RBIEE9 -> RBIP99.
+# Las direcciones propias del juego que usan los parches del runtime, RBIEE9 -> RBIP99.
+#
+# Written by tools/port_release.py; tools/export_wiicompiled_layer.py turns it into
+# guest_abi/foreign_game_own_addresses.inc. Columns: the US address, this release's,
+# how it was found.
+
+0x80040DF4  0x80040E14  function of the same shape
+0x8004D470  0x8004D494  function of the same shape
+0x80052778  0x8005279C  function of the same shape
+0x80064520  0x8006454C  function of the same shape
+0x80068954  0x80068980  function of the same shape
+0x8008B6D8  0x8008B738  function of the same shape
+0x8009116C  0x800911CC  function of the same shape
+0x80091494  0x800914F4  function of the same shape
+0x800CFB30  0x800CFB90  function of the same shape
+0x800D8FE4  0x800D9044  0x34 into a function of the same shape
+0x800EF940  0x800EF9A0  function of the same shape
+0x800F0DC0  0x800F0E20  function of the same shape
+0x800F8718  0x800F8778  function of the same shape
+0x80104094  0x801040F4  function of the same shape
+0x801071A8  0x80107208  function of the same shape
+0x80107944  0x801079A4  function of the same shape
+0x8010A2E4  0x8010A344  function of the same shape
+0x8010F0B0  0x8010F110  function of the same shape
+0x8010FF04  0x8010FF64  function in the same place
+0x801259F4  0x80125AD4  function of the same shape
+0x80126B84  0x80126C64  function of the same shape
+0x80129584  0x80129664  0x94 into a function of the same shape
+0x801320B4  0x80132194  function of the same shape
+0x801504DC  0x801505D4  function of the same shape
+0x80150848  0x80150940  0x100 into a function of the same shape
+0x80174C5C  0x80174D18  function of the same shape
+0x80174D1C  0x80174DD8  0xC0 into a function of the same shape
+0x80174D44  0x80174E00  function of the same shape
+0x80181FF4  0x801820B0  function of the same shape
+0x801B4660  0x801B4754  function of the same shape
+0x801B52FC  0x801B53F0  0xAC into a function of the same shape
+0x801DA2EC  0x801DA3E0  function of the same shape
+0x801DA5BC  0x801DA6B0  function of the same shape
+0x801DC000  0x801DC0F4  function of the same shape
+0x8020DA98  0x8020DB8C  function of the same shape
+0x8021D6D4  0x8021D7C8  function of the same shape
+0x8022304C  0x80223140  function of the same shape
+0x80249048  0x8024913C  function of the same shape
+0x803721F0  0x80371EA0  0x40 into a function of the same shape
+0x803838A0  0x80383550  function of the same shape
+0x803972A0  0x80396F50  function of the same shape
+0x8040DDD8  0x80408B78  used at the same place by the same code
+0x804D71DC  0x804D1F5C  used at the same place by the same code
+0x80501D58  0x804FCAD8  used at the same place by the same code
+0x80501E78  0x804FCBF8  between 0x80501E40 and 0x80502070, same shift
+0x80502148  0x804FCEC8  used at the same place by the same code
+0x80502180  0x804FCF00  used at the same place by the same code
+0x805021F0  0x804FCF70  between 0x80502180 and 0x8050AA00, same shift
+0x8050AA10  0x80505790  between 0x8050AA0C and 0x8050AAC0, same shift
+0x8050AA24  0x805057A4  between 0x8050AA0C and 0x8050AAC0, same shift
+0x8050AAB0  0x80505830  between 0x8050AA0C and 0x8050AAC0, same shift
+0x8050C590  0x80507310  used at the same place by the same code
+0x805B0710  0x805AB490  between 0x805A8074 and 0x805D2228, same shift
+0x805B07E8  0x805AB568  between 0x805A8074 and 0x805D2228, same shift
+0x8060C790  0x80607510  used at the same place by the same code
+0x8060D028  0x80607DA8  used at the same place by the same code
+0x806B3A24  0x806AE7A4  used at the same place by the same code
+0x806B3B80  0x806AE900  used at the same place by the same code

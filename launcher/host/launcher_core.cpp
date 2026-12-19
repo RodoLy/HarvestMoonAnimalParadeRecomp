@@ -688,11 +688,33 @@ bool HasDisc() {
     return fs::exists(Root() / "Disc" / "sys" / "main.dol") || fs::exists(Root() / "Disc" / "DATA" / "sys" / "main.dol");
 }
 
+// The game ID of the disc (sys/boot.bin: RBIEE9 for the USA release, RBIP99 for the European one),
+// once it is extracted or is a folder; empty before.
+std::string DiscId() {
+    std::vector<fs::path> roots;
+    const std::string chosen = Trim(ReadText(DiscFile()));
+    if (!chosen.empty()) {
+        roots.push_back(fs::u8path(chosen));
+        roots.push_back(fs::u8path(chosen) / "DATA");
+    }
+    roots.push_back(Root() / "Disc" / "DATA");
+    roots.push_back(Root() / "Disc");
+    for (const fs::path& root : roots) {
+        std::error_code error;
+        if (!fs::is_regular_file(root / "sys" / "boot.bin", error)) continue;
+        std::ifstream boot(root / "sys" / "boot.bin", std::ios::binary);
+        std::array<char, 6> id{};
+        if (boot.read(id.data(), id.size())) return std::string(id.data(), id.size());
+    }
+    return {};
+}
+
 std::string StateJson(const char* status, int controllers) {
     const ConfigFile config = ConfigFile::Load();
     std::ostringstream json;
+    const std::string discId = HasDisc() ? DiscId() : "";
     json << "{\"type\":\"state\",\"status\":\"" << status << "\",\"hasDisc\":" << (HasDisc() ? "true" : "false")
-         << ",\"discId\":\"" << (HasDisc() ? "RBIEE9" : "—") << "\",\"controllers\":" << controllers;
+         << ",\"discId\":" << JsonString(discId.empty() ? "—" : discId) << ",\"controllers\":" << controllers;
     const std::string version = Trim(ReadText(Root() / "version.txt"));
     json << ",\"version\":" << JsonString(version.empty() ? "dev" : version);
     // The version this program was built as (launcher/build.ps1, build.sh and the Android build pass
