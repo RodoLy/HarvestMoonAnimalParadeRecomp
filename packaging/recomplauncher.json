@@ -52,6 +52,53 @@
   ],
   "settings": [
     {
+      "id": "language",
+      "label": "Language",
+      "help": "The game's text. Both discs have all six languages.",
+      "group": "Game",
+      "choices": [
+        {
+          "label": "English (US)",
+          "set": {
+            "console/language": "\"english\""
+          }
+        },
+        {
+          "label": "English (UK)",
+          "set": {
+            "console/language": "\"british_english\""
+          }
+        },
+        {
+          "label": "Español",
+          "set": {
+            "console/language": "\"spanish\""
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "console/language": "\"french\""
+          }
+        },
+        {
+          "label": "Deutsch",
+          "set": {
+            "console/language": "\"german\""
+          }
+        },
+        {
+          "label": "Italiano",
+          "set": {
+            "console/language": "\"italian\""
+          }
+        }
+      ],
+      "defaults": {
+        "console/language": "\"english\""
+      }
+    },
+    {
       "id": "picture",
       "label": "Picture",
       "help": "Wide fills a widescreen window: the 3D cameras see more at the sides, the clock and the money go to the sides of the window and the menus keep their shape in the middle.",

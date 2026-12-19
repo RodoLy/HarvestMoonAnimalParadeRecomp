@@ -46,6 +46,8 @@ What it says:
   PlayStation ones ("Cross", "L1"), and the launcher writes them the same way. The Nunchuk stick is
   the left stick. Keys are set in the game's F10 menu or the launcher's Controls tab, since the game
   keeps them in a file of its own (`UserData\keyboard_bindings.dat`).
+- **Language:** the game's text, in any of the six languages (`[console] language` in
+  `UserData\Config.toml`, the same line as the launcher's and the F10 menu's).
 - **Settings:** the mods and the cheats, in two groups (Mods and Cheats), each one a line of
   `[mods]` in `UserData\Config.toml` (`mods/<name>` in the file). The speed mods are Off, ×1.25 …
   ×5, and the affection cheats Off, ×2 … ×64, written as the launcher writes them (`faster_actions = true` and
@@ -115,6 +117,8 @@ Lo que dice:
   Nunchuk es el stick izquierdo. Las teclas se cambian en el menú F10 del juego o en la pestaña
   Controles del launcher, porque el juego las guarda en un archivo propio
   (`UserData\keyboard_bindings.dat`).
+- **Idioma:** el texto del juego, en cualquiera de los seis idiomas (`[console] language` en
+  `UserData\Config.toml`, la misma línea que la del launcher y la del menú F10).
 - **Ajustes:** los mods y los trucos, en dos grupos (Mods y Cheats), cada uno una línea de `[mods]`
   en `UserData\Config.toml` (`mods/<nombre>` en el archivo). Los de velocidad son Off, ×1.25 … ×5, y
   los trucos de cariño Off, ×2 … ×64, escritos como los escribe el launcher (`faster_actions = true` y `faster_actions_percent = 150`).
