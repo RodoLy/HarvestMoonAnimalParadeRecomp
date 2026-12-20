@@ -59,6 +59,7 @@
 0x8050C590  0x80507310  used at the same place by the same code
 0x805B0710  0x805AB490  between 0x805A8074 and 0x805D2228, same shift
 0x805B07E8  0x805AB568  between 0x805A8074 and 0x805D2228, same shift
+0x805D2358  0x805CD0D8  same shift as 0x805D2228 and 0x8060C790 (by hand, not yet checked with port_release.py)
 0x8060C790  0x80607510  used at the same place by the same code
 0x8060D028  0x80607DA8  used at the same place by the same code
 0x806B3A24  0x806AE7A4  used at the same place by the same code

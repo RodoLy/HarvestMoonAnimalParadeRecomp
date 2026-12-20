@@ -348,6 +348,14 @@ What the game does, and what changes (`runtime/src/hle/game_mods/hud_at_edges.cp
   drawn, a model it places (`GXLoadPosMtxImm`) moves with the compass only when it is in the
   compass's corner (the bottom left) and the field's corners are on screen: the same list also
   holds the tool wheel's tools and an item picked up in the rucksack, which stay where they are.
+- The map (the game's menu 12, whose number is at 0x805D2358) is a picture of the island 720 wide
+  around the 640 x 448 screen, which leaves the wide window's sides empty. While it is open, its own
+  layouts (the tiles, the places marked on it, its cursor) are drawn bigger, about the middle,
+  until the picture fills the window's width. Its button guide and the place's name (`MAP_000`),
+  the window about a place and its words (`Cmn_01_mesW`, `TxtL_`, `TxtT_`) and the frame that cuts
+  the map (`MAP_002_clip`) and the game's common layouts (`CMN_000_...`, such as the message window
+  under a place's pictures) keep their size; of those, only the map's cursor (`CMN_000_cursor`) grows,
+  so it stays on the place it points at. Asked for by CzArtz (issue #13).
 
 ### Faster actions and faster walking (`faster_actions`, `faster_walking`)
 
@@ -849,6 +857,15 @@ Qué hace el juego y qué cambia (`runtime/src/hle/game_mods/hud_at_edges.cpp`):
   dibuja esa lista, un modelo que coloca (`GXLoadPosMtxImm`) se mueve con la brújula solo si está
   en su esquina (abajo a la izquierda) y se ven las esquinas del campo: la misma lista tiene las
   herramientas de la rueda y el objeto que agarras en la mochila, que se quedan en su sitio.
+- El mapa (el menú 12 del juego, cuyo número está en 0x805D2358) es un dibujo de la isla de 720 de
+  ancho alrededor de la pantalla de 640 x 448, así que deja vacíos los lados de una ventana ancha.
+  Mientras está abierto, sus propios layouts (los cuadros del mapa, los lugares marcados, su
+  cursor) se dibujan más grandes, alrededor del centro, hasta que el dibujo llena el ancho de la
+  ventana. Su guía de botones y el nombre del lugar (`MAP_000`), la ventana de un lugar y sus
+  palabras (`Cmn_01_mesW`, `TxtL_`, `TxtT_`) y el marco que recorta el mapa (`MAP_002_clip`) se
+  quedan de su tamaño, igual que los layouts comunes del juego (`CMN_000_...`, como la ventana de
+  mensajes bajo las fotos de un lugar); de esos solo crece el cursor del mapa (`CMN_000_cursor`),
+  para que siga sobre el lugar que señala. Lo pidió CzArtz (issue #13).
 
 ### Acciones más rápidas y caminar más rápido (`faster_actions`, `faster_walking`)
 

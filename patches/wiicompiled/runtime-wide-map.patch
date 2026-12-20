@@ -1,0 +1,144 @@
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+index 644f765..c21247d 100644
+--- a/runtime/src/hle/game_mods/hud_at_edges.cpp
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -28,6 +28,13 @@
+ // returning to 0x80174D1C) stays. The button prompts of the field (no_button_prompts.cpp) are drawn
+ // by other code with their x in r3, and move to the right.
+ //
++// The map. The game's map (its menu 12) is a 4:3 picture: its sheet of tiles (menu_MAP_003, 720 x 480
++// around the 640 x 448 screen) leaves the sides of a wide window empty. While it is open, the
++// layouts of the map itself (the tiles, the places marked on it, its cursor) are drawn larger, as
++// much as the window is wider, so the sheet reaches the window's sides; the button guide and the
++// place's name (menu_MAP_000) and the window about a place (menu_MAP_001, with its words) stay as
++// they are.
++//
+ // The face of the person being tracked (from the Friends page) is not a pane of those layouts: it
+ // is a model the 2D pass draws inside the compass, from the frame's model list +0x30 of the table at
+ // 0x8060C790 (0x80064520 draws a list). That list is not only the compass's: the tool wheel's tools
+@@ -51,6 +58,7 @@
+ #include "memory.h"
+ #include "runtime_config.h"
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
+@@ -72,6 +80,9 @@ constexpr uint32_t kPaneNode = 0x04;
+ constexpr uint32_t kPaneChildrenEnd = 0x14;
+ constexpr uint32_t kPaneName = 0xBC;
+ constexpr char kFieldPrefix[] = "FLD_000";
++constexpr uint32_t kMenuManagerId = FOREIGN_GAME_ADDR(805D2358);  // the menu the game shows, -1 none
++constexpr uint32_t kMapMenu = 12;
++constexpr float kMapSheetWidth = 720.0f;
+ 
+ // The table of the frame's model lists, and the field's corner models' list in it (the face of
+ // the person being tracked, drawn inside the compass).
+@@ -82,6 +93,8 @@ constexpr uint32_t kFieldModelList = 0x30;
+ bool g_fieldLayout = false;
+ // Whether the 2D pass is drawing the field's corner models.
+ bool g_fieldModels = false;
++// How much larger the layout being drawn is (a layout of the map), 1 for none.
++float g_mapScale = 1.0f;
+ // Whether a layout of the field's corners was drawn in this frame, and in the last one.
+ bool g_fieldThisFrame = false;
+ bool g_fieldLastFrame = false;
+@@ -137,6 +150,57 @@ bool HasFieldPane(uint32_t pane, int depth, int& budget) {
+     return false;
+ }
+ 
++// Whether a pane, or one under it, has a name that starts with one of `prefixes`.
++bool HasPaneStartingWith(uint32_t pane, const char* const* prefixes, int depth, int& budget) {
++    if (pane == 0 || --budget < 0) {
++        return false;
++    }
++    for (const char* const* prefix = prefixes; *prefix != nullptr; ++prefix) {
++        if (NameStartsWith(pane, *prefix)) {
++            return true;
++        }
++    }
++    if (depth >= 8) {
++        return false;
++    }
++    const uint32_t end = pane + kPaneChildrenEnd;
++    uint32_t node = 0;
++    if (!Read32(end, node)) {
++        return false;
++    }
++    while (node != end && node != 0 && budget > 0) {
++        if (HasPaneStartingWith(node - kPaneNode, prefixes, depth + 1, budget)) {
++            return true;
++        }
++        if (!Read32(node, node)) {
++            return false;
++        }
++    }
++    return false;
++}
++
++// How much larger a layout drawn while the game's map is open is drawn: the map's own (1 for its
++// guide, its place's name, its window about a place and the game's common layouts).
++float MapScale(uint32_t layout) {
++    uint32_t menu = 0;
++    uint32_t root = 0;
++    if (!Read32(kMenuManagerId, menu) || menu != kMapMenu || layout == 0 || !Read32(layout + kLayoutRootPane, root)) {
++        return 1.0f;
++    }
++    // The game's common layouts (CMN_000_...: the message window, the A button, the help) stay too,
++    // all but the map's cursor, which has to stay on the place it points at.
++    static const char* const kStays[] = {"MAP_000", "Cmn_01_mesW", "MAP_002_clip", "TxtL_", "TxtT_", "CMN_000_",
++                                         nullptr};
++    static const char* const kCursor[] = {"CMN_000_cursor", nullptr};
++    int budget = 400;
++    int cursorBudget = 400;
++    if (HasPaneStartingWith(root, kStays, 0, budget) && !HasPaneStartingWith(root, kCursor, 0, cursorBudget)) {
++        return 1.0f;
++    }
++    // A little more: the sheet's edges fade out.
++    return std::max(1.0f, 1.05f * 640.0f * WideFactor() / kMapSheetWidth);
++}
++
+ bool IsFieldLayout(uint32_t layout) {
+     uint32_t root = 0;
+     if (layout == 0 || !Read32(layout + kLayoutRootPane, root) || !NameStartsWith(root, "RootPane")) {
+@@ -149,7 +213,7 @@ bool IsFieldLayout(uint32_t layout) {
+ } // namespace
+ 
+ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
+-    if ((!g_fieldLayout && !g_fieldModels) || scaleX == 0.0f) {
++    if ((!g_fieldLayout && !g_fieldModels && g_mapScale == 1.0f) || scaleX == 0.0f) {
+         return;
+     }
+     // A layout's pane is placed by Pane::LoadMtx; a corner model by the model's own drawing.
+@@ -157,6 +221,13 @@ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
+     if (!g_fieldModels && (cpu == nullptr || cpu->lr != kFromPaneLoadMtx)) {
+         return;
+     }
++    if (!g_fieldLayout && !g_fieldModels) {
++        // A layout of the map: larger around the screen's middle, where the layout's origin is.
++        for (int i = 0; i < 8; ++i) {
++            mtx[i] *= g_mapScale;
++        }
++        return;
++    }
+     const float factor = WideFactor();
+     if (!(factor > 1.001f)) {
+         return;
+@@ -188,6 +259,7 @@ void EndModelList() {
+ 
+ void EndFrame() {
+     g_fieldModels = false;
++    g_mapScale = 1.0f;
+     g_fieldLastFrame = g_fieldThisFrame;
+     g_fieldThisFrame = false;
+     g_fieldLayout = false;
+@@ -248,6 +320,9 @@ int32_t PromptShift(int32_t x) {
+ extern "C" void AnimalParadeSetUpLayoutDraw(CpuContext* ctx) {
+     // Only with the wide picture: with 4:3 nothing moves, so the layout is not looked into.
+     HudAtEdges::g_fieldLayout = HudAtEdges::WideFactor() > 1.001f && HudAtEdges::IsFieldLayout(ctx->gpr[4]);
++    HudAtEdges::g_mapScale = HudAtEdges::WideFactor() > 1.001f && !HudAtEdges::g_fieldLayout
++                                 ? HudAtEdges::MapScale(ctx->gpr[4])
++                                 : 1.0f;
+     if (HudAtEdges::g_fieldLayout) {
+         HudAtEdges::g_fieldThisFrame = true;
+     }

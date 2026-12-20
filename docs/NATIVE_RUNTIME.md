@@ -391,6 +391,15 @@ explícita en lugar de tramos:
   (arriba al centro, con las esquinas del campo a la vista) y el objeto que
   agarras en la mochila (sin ellas): en la v0.3.3 se movían también y quedaban
   fuera de su aro o de su casilla (issue #23).
+- `patches/wiicompiled/runtime-wide-map.patch` hace que el mapa llene una
+  ventana ancha (issue #13). El mapa es un dibujo de 720 de ancho; mientras el
+  menú abierto (0x805D2358) es el 12, el mapa, los layouts que 0x80068954
+  prepara se colocan más grandes (`HudAtEdges::MapScale`), todos menos su guía
+  de botones, el nombre del lugar, la ventana de un lugar, el marco que
+  recorta el mapa y los layouts comunes del juego (`CMN_000_...`, como la
+  ventana de mensajes), salvo el cursor del mapa (`CMN_000_cursor`). Va después de `runtime-europe.patch`; la dirección europea
+  de 0x805D2358 (0x805CD0D8) se sacó con el mismo desplazamiento de sus
+  vecinas en `wiicompiled/RBIP99-patch-address-map.txt`, sin el disco europeo.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1220,6 +1229,16 @@ instead of stretches:
   corners on screen) and an item picked up in the rucksack (without them): in
   v0.3.3 they moved too and ended up outside their ring or their slot (issue
   #23).
+- `patches/wiicompiled/runtime-wide-map.patch` makes the map fill a wide
+  window (issue #13). The map is a picture 720 wide; while the menu on screen
+  (0x805D2358) is 12, the map, the layouts 0x80068954 sets up are placed bigger
+  (`HudAtEdges::MapScale`), all but its button guide, the place's name, the
+  window about a place, the frame that cuts the map and the game's common
+  layouts (`CMN_000_...`, such as the message window), the map's cursor
+  (`CMN_000_cursor`) aside. It goes after
+  `runtime-europe.patch`; the European address of 0x805D2358 (0x805CD0D8) was
+  taken from the same shift as its neighbours in
+  `wiicompiled/RBIP99-patch-address-map.txt`, without the European disc.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller
