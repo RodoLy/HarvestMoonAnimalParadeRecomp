@@ -50,6 +50,10 @@ Updates: run build-android again with the new package and add-on. The app is sig
 made on your computer the first time (UserData\android-signing.pfx); keep it, so the new app
 installs over the old one and keeps its saves.
 
+The app is made for the release of the disc you play on the computer (American or European).
+Both releases are the same app to Android, so installing one replaces the other; each keeps its
+own saves.
+
 This is early work and has not been tried on many devices yet. If the game stops, please report
 the newest file in UserData/Logs on the device and which device it is.
 
@@ -108,6 +112,10 @@ Cómo se juega
 Actualizar: corre build-android otra vez con el paquete y el complemento nuevos. La app se firma con
 una llave hecha en tu computadora la primera vez (UserData\android-signing.pfx); guárdala, para que
 la app nueva se instale encima de la vieja y conserve las partidas.
+
+La app se hace para la versión del disco que juegas en la computadora (americana o europea). Para
+Android las dos versiones son la misma app, así que instalar una reemplaza a la otra; cada una
+conserva sus partidas.
 
 Es un trabajo en progreso y todavía no se ha probado en muchos dispositivos. Si el juego se detiene,
 por favor reporta el archivo más nuevo de UserData/Logs del dispositivo y qué dispositivo es.

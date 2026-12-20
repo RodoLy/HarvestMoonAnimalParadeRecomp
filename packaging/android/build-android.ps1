@@ -184,11 +184,15 @@ Set-Item -Path "Env:RECOMP_$($gameId)_DOL" -Value $mainDol
 
 # The runtime is compiled for one release at a time: its addresses and facts (guest_abi\*.inc) come
 # from the release's project. Copied only when they differ, so the same release stays compiled.
+# Copy-Item keeps the source's old date, so the copy is stamped now for CMake and Ninja to rebuild.
 foreach ($layerFile in Get-ChildItem -LiteralPath (Join-Path $workspace "$projectDir\guest_abi") -Filter '*.inc' -File) {
     $target = Join-Path $workspace "runtime\include\guest_abi\$($layerFile.Name)"
     $same = (Test-Path -LiteralPath $target -PathType Leaf) -and
         ((Get-FileHash -LiteralPath $layerFile.FullName).Hash -eq (Get-FileHash -LiteralPath $target).Hash)
-    if (-not $same) { Copy-Item -LiteralPath $layerFile.FullName -Destination $target -Force }
+    if (-not $same) {
+        Copy-Item -LiteralPath $layerFile.FullName -Destination $target -Force
+        (Get-Item -LiteralPath $target).LastWriteTime = Get-Date
+    }
 }
 
 Push-Location $workspace
