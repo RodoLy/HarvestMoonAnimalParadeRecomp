@@ -409,7 +409,7 @@
     {
       "id": "fast_area_change",
       "label": "Faster area changes",
-      "help": "No fades to black and no sign with the place's name when you change area, and the loading behind the black goes faster: a change of area is almost instant. Faster keeps the music changing as in the original game. Ultra-fast also stops the old music at once instead of waiting for it to fade out (you can hear the cut): when the music changes, about 0.2 s less on the black screen. Ultra-fast is xArtXtrAx's idea. It includes what the No area sign mod did. Being tested.",
+      "help": "No fades to black and no sign with the place's name when you change area, and the loading behind the black goes faster: a change of area is almost instant. Faster keeps the music changing as in the original game. Ultra-fast also stops the old music at once instead of waiting for it to fade out (you can hear the cut): when the music changes, about 0.2 s less on the black screen. It includes what the No area sign mod did. Being tested.",
       "group": "Mods",
       "choices": [
         {
