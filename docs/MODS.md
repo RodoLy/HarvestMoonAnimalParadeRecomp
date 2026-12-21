@@ -506,8 +506,8 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
   hours awake: the clock adds 1 each hour, up to 24, at 0x80107AE8) and 0x33 (the nights gone to
   bed worn out: 0x8012BBD8 adds 1 at 0x8012BD2C, and 0x8012A7D4 makes the farmer ill at 3) at 0
   once a frame.
-- The tools' skills are variables 0x3B to 0x40, in the items' order: sickle, hoe, axe, hammer,
-  watering can, fishing rod. A tool's use puts what it earns in the player (+0x3B0C the tool, -1
+- The tools' skills are variables 0x3B to 0x40, in this order (tried in the game, it isn't the
+  items' order): hoe, sickle, axe, hammer, watering can, fishing rod. A tool's use puts what it earns in the player (+0x3B0C the tool, -1
   for none; +0x3B10 how much), and 0x800D1730 adds it (through 0x801075C0) and puts it back at 0.
   Quick tool skill raises that number before the player's update and after it, once a use, and logs
   the first 40 as `[tool skill] tool <n>: +X raised to +Y`.
@@ -1068,8 +1068,8 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
   las variables 0x32 (las horas despierto: el reloj suma 1 cada hora, hasta 24, en 0x80107AE8) y
   0x33 (las noches que te acostaste sin energía: 0x8012BBD8 suma 1 en 0x8012BD2C, y 0x8012A7D4
   deja enfermo al granjero al llegar a 3).
-- Las habilidades de las herramientas son las variables 0x3B a 0x40, en el orden de los objetos:
-  hoz, azada, hacha, martillo, regadera, caña. Un uso de una herramienta deja lo que gana en el
+- Las habilidades de las herramientas son las variables 0x3B a 0x40, en este orden (probado en el
+  juego; no es el de los objetos): azada, hoz, hacha, martillo, regadera, caña. Un uso de una herramienta deja lo que gana en el
   personaje (+0x3B0C la herramienta, -1 ninguna; +0x3B10 cuánto), y 0x800D1730 lo suma (con
   0x801075C0) y lo vuelve a 0. La habilidad más rápida aumenta ese número antes de la actualización
   del personaje y después, una vez por uso, y anota los primeros 40 como
