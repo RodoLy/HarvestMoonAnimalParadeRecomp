@@ -1,5 +1,7 @@
 # Harvest Moon: Animal Parade – port nativo para PC
 
+> **Prototipo comunitario:** [Seamless World (precarga en RAM, transiciones casi instantáneas y logos de arranque acelerados)](docs/SEAMLESS_WORLD_PROTOTYPE.md). Documento técnico de pruebas locales en Windows; falta portar los cambios generados a una implementación mantenible.
+
 [English](README.md)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
