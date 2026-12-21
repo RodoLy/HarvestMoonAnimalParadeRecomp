@@ -25,6 +25,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
 import android.view.WindowManager;
 
 final class SecondScreen {
@@ -181,20 +182,25 @@ final class SecondScreen {
                     dropSurface();
                 }
             });
-            view.setOnTouchListener((touched, event) -> {
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        nativeTouch(event.getX(), event.getY(), DOWN);
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        nativeTouch(event.getX(), event.getY(), MOVE);
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        nativeTouch(event.getX(), event.getY(), UP);
-                        return true;
-                    default:
-                        return true;
+            // An anonymous class, not a lambda: the app's shell is compiled without the lambda
+            // runtime (.github/workflows/package-android.yml).
+            view.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View touched, MotionEvent event) {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            nativeTouch(event.getX(), event.getY(), DOWN);
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            nativeTouch(event.getX(), event.getY(), MOVE);
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            nativeTouch(event.getX(), event.getY(), UP);
+                            return true;
+                        default:
+                            return true;
+                    }
                 }
             });
             setContentView(view);
