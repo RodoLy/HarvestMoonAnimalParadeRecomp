@@ -477,7 +477,9 @@ cameras, keys and maps). The farm animals', the weeds' and the crops' ones are *
 it sets the money, the stamina, the affection of one villager (0 to 1000, 100 a heart; their names
 come from the disc), or a tool's level (1 to 5, or its exact skill), and gives any item of the game,
 chosen by its kind (tools, seeds, crops, fish, dishes, ores and gems...) and its name, 1 to 99 at a
-time (one at a time for what does not stack). Each shows what the game has now next to it; the
+time (one at a time for what does not stack). It says how many of the rucksack's slots are used,
+and when the item does not fit (no slot free and no stack of it with room) Give stays off: the game
+would make you throw something away, and tools cannot be thrown. Each shows what the game has now next to it; the
 game does it in its next frame while you are playing, and saving in the game keeps it. The
 launcher's Cheats tab says where it is, under every cheat: it changes the game you are playing,
 so it is only in the game.
@@ -538,7 +540,10 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
   in `item.dat` (0 to 5 the six tools, 8 seeds, 11 crops, 16 fish, 17 dishes, 22 ores and gems,
   33 key items...). An item goes in the game's queue of items
   to give (`0x80502180 + 0x9C`, 30 pairs of a 16-bit item and count, -1 an empty one), which
-  0x80122D90 empties into the rucksack (0x8010DC5C, 0x80107E88), asking what to do when it is full.
+  0x80122D90 empties into the rucksack (0x8010DC5C, 0x80107E88). With no slot free it opens Items
+  Obtained ("You have too many items! Choose an item to throw away."), where B does not close it
+  and tools are crossed out; a stacking item that has a stack with room joins it without asking.
+  The panel gives only what fits, counting the items still in the queue as a slot each.
   The villagers' names come from `param_la/eng/male/init/valPeopleDataBase.dat` (63 records of
   0x258 bytes at the end, the name at +0x14).
 
@@ -564,6 +569,8 @@ search finds them by any part of the name, in capitals too; with stacks at 99 of
 gave 3, a Gold Sickle came alone, and 150 Rice Balls asked became 99; the money, the stamina and
 Gill's affection, set to 12345, 50 and 500. Leaving the menu open for minutes makes the game say
 the Wii Remote's communications were interrupted, as on a Wii left alone; A goes back to the game.
+The rucksack full (30 of 30): one more tool opened Items Obtained, which made me throw the brush
+away; two Herbal Teas joined the eleven already there without asking.
 
 ---
 
@@ -1054,7 +1061,10 @@ animales, las malas hierbas y las cosechas están **en pruebas**.
 dinero, la estamina, el cariño de un aldeano (0 a 1000, 100 por corazón; los nombres salen del
 disco) o el nivel de una herramienta (1 a 5, o su habilidad exacta), y da cualquier objeto del
 juego, elegido por su tipo (herramientas, semillas, cosechas, pescados, platos, minerales y
-gemas...) y su nombre, de 1 a 99 a la vez (de uno en uno lo que no se amontona). Junto a cada uno
+gemas...) y su nombre, de 1 a 99 a la vez (de uno en uno lo que no se amontona). Dice cuántos
+huecos de la mochila están ocupados, y cuando el objeto no cabe (ningún hueco libre ni un montón
+suyo con sitio) Give se queda apagado: el juego te obligaría a tirar algo, y las herramientas no se
+pueden tirar. Junto a cada uno
 se ve lo que tiene el juego ahora; el juego lo hace en su siguiente cuadro mientras juegas, y
 guardar en el juego lo conserva. La pestaña Trucos del launcher dice dónde está, debajo de cada
 truco: cambia la partida que estás jugando, así que solo está en el juego.
@@ -1119,8 +1129,11 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
   las seis herramientas, 8 semillas, 11 cosechas, 16 pescados, 17 platos, 22 minerales y gemas, 33
   objetos clave...). Un objeto va a la
   cola de objetos por dar del juego (`0x80502180 + 0x9C`, 30 pares de un objeto y una cantidad de
-  16 bits, -1 uno vacío), que 0x80122D90 vacía en la mochila (0x8010DC5C, 0x80107E88), y pregunta
-  qué hacer si está llena. Los nombres de los aldeanos salen de
+  16 bits, -1 uno vacío), que 0x80122D90 vacía en la mochila (0x8010DC5C, 0x80107E88). Sin hueco
+  libre abre Items Obtained ("You have too many items! Choose an item to throw away."), donde B no
+  la cierra y las herramientas salen tachadas; un objeto que se amontona y tiene un montón con sitio
+  se junta sin preguntar. El panel solo da lo que cabe, y cuenta lo que sigue en la cola como un
+  hueco cada uno. Los nombres de los aldeanos salen de
   `param_la/eng/male/init/valPeopleDataBase.dat` (63 registros de 0x258 bytes al final, el nombre en
   +0x14).
 
@@ -1146,4 +1159,6 @@ el nivel 3); cada tipo de objeto muestra los suyos, y la búsqueda los encuentra
 del nombre, también en mayúsculas; sin los montones en 99, 3 Rainbow Trout dieron 3, una Gold Sickle
 llegó sola y 150 Rice Balls pedidas se quedaron en 99; el dinero, la estamina y el cariño de Gill, en
 12345, 50 y 500. Dejar el menú abierto unos minutos hace que el juego diga que se cortó la
-comunicación con el mando de Wii, como una Wii que se deja sola; A vuelve al juego.
+comunicación con el mando de Wii, como una Wii que se deja sola; A vuelve al juego. Con la mochila
+llena (30 de 30): una herramienta más abrió Items Obtained, que me obligó a tirar el cepillo; dos
+Herbal Tea se juntaron con las once que había sin preguntar.

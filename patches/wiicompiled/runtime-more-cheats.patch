@@ -1,5 +1,5 @@
 diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
-index ce7ee94..5226efd 100644
+index ce7ee94..93ed7b9 100644
 --- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
 +++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
 @@ -36,8 +36,51 @@
@@ -108,7 +108,7 @@ index ce7ee94..5226efd 100644
              int chosen = 0;
              for (int i = 0; i < static_cast<int>(std::size(kAffectionTimes)); ++i) {
                  if (kAffectionTimes[i] == cheat.times.load(std::memory_order_relaxed)) {
-@@ -216,11 +276,640 @@ bool Always() { return true; }
+@@ -216,11 +276,695 @@ bool Always() { return true; }
  
  const bool kCheatsMenu = (GameMods::RegisterCheatsPanel({"Cheats", Always, DrawCheatsMenu}), true);
  
@@ -262,6 +262,48 @@ index ce7ee94..5226efd 100644
 +constexpr int kAffectionPerHeart = 100;
 +constexpr int kMostGiven = 99;
 +
++// Whether `count` of `item` fit in the rucksack. With no slot free the game makes the player throw
++// something away (B does not close that window, and tools cannot be thrown), so the panel does not
++// give what does not fit. A stacking item joins a stack of its own when that stack has room (tried:
++// two Herbal Teas joined eleven in a full rucksack); the items still waiting in the game's queue
++// count as taking a slot each.
++struct Room {
++    int used = 0;      // slots in use, with the items still waiting
++    int slots = 0;     // 0 while the game has no rucksack
++    bool fits = true;
++};
++Room RucksackRoom(int item, int count) {
++    Room room;
++    const uint32_t state = Memory::Read32(RomanceAnyGender::kGameState);
++    const uint32_t slotsAt = Variable(kRucksackSlots);
++    if (state == 0 || slotsAt == 0) {
++        return room;
++    }
++    const uint32_t slots = std::min(Memory::Read32(slotsAt), kMostRucksackSlots);
++    const uint32_t rucksack = state + kRucksack;
++    if (slots == 0 || !Memory::Contains(rucksack, 4 * slots) || !Memory::Contains(kGivenItems, 4 * kGivenItemSlots)) {
++        return room;
++    }
++    bool joins = false;
++    for (uint32_t slot = 0; slot < slots; ++slot) {
++        const int16_t held = static_cast<int16_t>(Memory::Read16(rucksack + 4 * slot));
++        const int16_t heldCount = static_cast<int16_t>(Memory::Read16(rucksack + 4 * slot + 2));
++        if (held == -1) {
++            continue;
++        }
++        ++room.used;
++        joins = joins || (held == item && Stacks(item) && heldCount + count <= kFullStack);
++    }
++    for (uint32_t slot = 0; slot < kGivenItemSlots; ++slot) {
++        if (static_cast<int16_t>(Memory::Read16(kGivenItems + 4 * slot)) != -1) {
++            ++room.used;
++        }
++    }
++    room.slots = static_cast<int>(slots);
++    room.fits = item < 0 || joins || room.used < room.slots;
++    return room;
++}
++
 +enum class Ask { kMoney, kStamina, kAffection, kToolSkill, kItem };
 +struct Request {
 +    Ask what;
@@ -342,13 +384,17 @@ index ce7ee94..5226efd 100644
 +               std::to_string(most) + ").";
 +    }
 +    case Ask::kItem:
++        // Checked again here: two clicks before the game took the first could both pass the menu.
++        if (!RucksackRoom(request.which, Stacks(request.which) ? std::clamp(request.value, 1, kMostGiven) : 1).fits) {
++            return "Not given: the rucksack is full. Make room first.";
++        }
 +        for (uint32_t slot = 0; slot < kGivenItemSlots; ++slot) {
 +            const uint32_t at = kGivenItems + 4 * slot;
 +            if (static_cast<int16_t>(Memory::Read16(at)) == -1) {
 +                Memory::Write16(at, static_cast<uint16_t>(request.which));
 +                const int count = Stacks(request.which) ? std::clamp(request.value, 1, kMostGiven) : 1;
 +                Memory::Write16(at + 2, static_cast<uint16_t>(count));
-+                return "Given: it goes into the rucksack now (if it is full, the game asks what to do).";
++                return "Given: it goes into the rucksack now.";
 +            }
 +        }
 +        return "The game is still giving other items: try again in a moment.";
@@ -712,11 +758,20 @@ index ce7ee94..5226efd 100644
 +        ImGui::SameLine();
 +        ImGui::TextDisabled("(one at a time)");
 +    }
-+    ImGui::BeginDisabled(item < 0);
++    const Room room = RucksackRoom(item, stacks ? count : 1);
++    ImGui::BeginDisabled(item < 0 || !room.fits);
 +    if (ImGui::Button("Give")) {
 +        AskFor(Ask::kItem, item, count);
 +    }
 +    ImGui::EndDisabled();
++    if (room.slots > 0) {
++        ImGui::SameLine();
++        ImGui::TextDisabled("Rucksack: %d of %d slots used", std::min(room.used, room.slots), room.slots);
++    }
++    if (!room.fits) {
++        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "The rucksack is full: make room first.");
++        ImGui::TextWrapped("With no room the game would make you throw something away, and tools cannot be thrown.");
++    }
 +    if (Items().empty()) {
 +        ImGui::TextDisabled("The items' names were not found on the disc.");
 +    }
@@ -749,7 +804,7 @@ index ce7ee94..5226efd 100644
      if (!InfiniteStamina() && !InfiniteMoney() && !InfiniteLumber() && !InfiniteStone() &&
          !InfiniteFeed()) {
          return;
-@@ -250,6 +939,32 @@ void AnimalParadeCheatsEveryFrame() {
+@@ -250,6 +994,32 @@ void AnimalParadeCheatsEveryFrame() {
      }
  }
  
@@ -782,7 +837,7 @@ index ce7ee94..5226efd 100644
  // 0x80107944: two seconds of game time. Left out when the field's update calls it and the clock is
  // stopped.
  extern "C" void AnimalParadeClockTick(CpuContext* ctx) {
-@@ -299,6 +1014,8 @@ constexpr uint32_t kDaysGrown = 64u;
+@@ -299,6 +1069,8 @@ constexpr uint32_t kDaysGrown = 64u;
  constexpr uint32_t kGrownUp = 72u;
  constexpr uint32_t kAge = 80u;
  constexpr uint32_t kDaysToBirth = 108u;
@@ -791,7 +846,7 @@ index ce7ee94..5226efd 100644
  constexpr uint32_t kBreedCheckReturn = FOREIGN_GAME_ADDR(801B52FC);  // right after the breeding menu's call to the check
  constexpr int32_t kDaysPregnant = 3;
  constexpr uint32_t kGrowsTomorrow = 29;  // the day's +1 makes 30, as the Gecko code sets
-@@ -348,6 +1065,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
+@@ -348,6 +1120,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
      if (data != 0 && On(kNoAging) && AnimalData(animal) == data && Memory::Read32(data + kAge) != age) {
          Memory::Write32(data + kAge, age);
      }
