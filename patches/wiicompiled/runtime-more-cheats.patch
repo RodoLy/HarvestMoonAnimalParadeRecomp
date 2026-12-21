@@ -1,0 +1,719 @@
+diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+index ce7ee94..5a8643a 100644
+--- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
++++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+@@ -36,8 +36,51 @@
+ //   0x8008B6D8 (an animal in r3, the change in r4): the same for an animal of the farm or a wild one
+ //              (at 0x8008B700), kept between 0 and its most.
+ // A raised change is never more than kMostRaised, so the game's own sum cannot overflow.
++//
++// More cheats, the same as TNTkryzt's Gecko codes in issue #22 (and one asked for in issue #19):
++//   cheat_never_sleepy = true          game variable 0x32 (the hours the player has been awake, up to 24,
++//                                      added to on every hour by the clock at 0x80107AE8) stays at 0
++//   cheat_never_fatigued = true        game variable 0x33 (the nights in a row the player went to bed
++//                                      worn out; at 3 the next day starts ill, 0x8012A7D4) stays at 0
++//   cheat_quick_tool_skill = true      cheat_quick_tool_skill_times = 4   (2, 3, 4, 8, 16 or 64)
++//                                      a tool's use raises its skill so many times as much. The player
++//                                      keeps the skill a use earns (+0x3B10) and the tool's number
++//                                      (+0x3B0C, 0 to 5, -1 for none) until 0x800D1730 adds it to that
++//                                      tool's game variable (0x3B to 0x40) with 0x801075C0; the
++//                                      player's update raises it on its way there.
++//   cheat_never_mad_livestock = true   a farm animal's mood (+0x44 of its data, 0 the worst) is never 0
++//                                      after its new day (0x800915F0, from 0x8009116C), unless it is
++//                                      ill (+0x48 is 1), the same as the Gecko code
++//   cheat_no_weeds = true              no weeds sprout overnight: the share of each field's empty
++//                                      ground they take, a range for each season (the first two of six
++//                                      numbers in a row of a table at 0x804AEEF0, read by 0x80244750),
++//                                      is put at 0 while the cheat is on
++//   cheat_shining_crops = true         a crop's quality is drawn from a table of chances at 0x806B3120
++//                                      (50, 30, 15, 5 percent; 0x80244B60): the cheat makes it 0, 0, 0,
++//                                      100, the best the game gives (the shining quality once the game
++//                                      has opened it, flag 0x5F9; the one below it until then)
++//   cheat_items_stay_99 = true         a stack of two or more in the rucksack stays at 99. The rucksack
++//                                      is {item, count} pairs of 16 bits at state + 0x55D5C (state
++//                                      *(0x806B3B80), read by 0x8011204C), as many as game variable 0x27
++//                                      says; an empty slot is item -1, a stack is at most 99 (0x80109760).
++// The two tables are found by what they hold (the same in every release of the game), and a table that
++// does not hold it is left alone: the cheat then does nothing.
++//
++// F10 > Cheats > Set amounts (issue #25) puts a number where the game keeps it: the money (up to
++// 999,999), the stamina (up to its maximum), a character's affection (their value 1, at state +
++// (character - 1) * 0x400 + 0x1B98 + an offset from the table at 0x8050AA24; 0 to 1000, 100 a heart)
++// and a tool's skill (game variables 0x3B to 0x40, kept within their limits: the variable table at
++// 0x8050AA10 has {clamped, least, most} for each at +8, 12 bytes a variable). It also gives the player
++// items the way the game's scenes do (romance_any_gender.cpp): {item, count} into the queue at
++// 0x80502180 + 0x9C, which the game empties into the rucksack (0x80122D90 asks what to do when the
++// rucksack is full). Each is done from the player's update, never while the game is not running the
++// player. The names it shows are the disc's: the items' at param_la/eng/<sex>/item/item.dat (a 12-byte
++// head, then 0x50 bytes an item, its name 32 UTF-16 characters at +4), the characters' at
++// param_la/eng/<sex>/init/valPeopleDataBase.dat (the count at +8, then 0x258 bytes a character at the
++// end of the file, the name at +0x14).
+ 
+ #include "animal_parade_cheats.h"
++#include "romance_any_gender.h"
+ 
+ #include "game_mods.h"
+ #include "guest_abi/cpu_context.h"
+@@ -51,11 +94,16 @@
+ #include <imgui.h>
+ 
+ #include <algorithm>
++#include <array>
+ #include <atomic>
++#include <cctype>
+ #include <cstdint>
++#include <filesystem>
+ #include <iostream>
+ #include <iterator>
++#include <mutex>
+ #include <string>
++#include <vector>
+ 
+ // Its own namespace: the runtime is built in unity batches, where another mod's names can share this
+ // file's translation unit.
+@@ -101,13 +149,23 @@ Cheat g_cheats[] = {
+     {"cheat_no_aging", "Animals do not age", "Farm animals keep their age."},
+     {"cheat_grow_overnight", "Animals grow up overnight", "A young farm animal is grown up the next day."},
+     {"cheat_short_pregnancy", "Shorter pregnancy", "A pregnant farm animal gives birth within 3 days."},
++    {"cheat_never_sleepy", "Never sleepy", "However late it gets, the player never gets sleepy."},
++    {"cheat_never_fatigued", "Never fatigued",
++     "Going to bed worn out never leaves the player fatigued or ill the next days."},
++    {"cheat_quick_tool_skill", "Quick tool skill", "Using a tool raises its skill so many times as much.",
++     "cheat_quick_tool_skill_times"},
++    {"cheat_never_mad_livestock", "Farm animals never upset", "A farm animal never starts a day in a bad mood."},
++    {"cheat_no_weeds", "No weeds", "Weeds no longer sprout in the fields overnight."},
++    {"cheat_shining_crops", "Best crops", "Every crop comes out at the best quality the game gives."},
++    {"cheat_items_stay_99", "Stacks stay at 99", "A stack of two or more in the rucksack stays at 99."},
+ };
+ enum CheatIndex {
+     kInfiniteStamina, kInfiniteMoney, kInfiniteLumber, kInfiniteStone, kInfiniteFeed, kStopTime,
+-    kVillagerAffection, kAnimalAffection, kBreedAny, kNoAging, kGrowOvernight, kShortPregnancy
++    kVillagerAffection, kAnimalAffection, kBreedAny, kNoAging, kGrowOvernight, kShortPregnancy,
++    kNeverSleepy, kNeverFatigued, kQuickToolSkill, kNeverMadLivestock, kNoWeeds, kShiningCrops, kItemsStay99
+ };
+ 
+-// How many times the affection cheats can raise it (the launcher offers the same).
++// How many times the affection and tool skill cheats can raise it (the launcher offers the same).
+ constexpr int kAffectionTimes[] = {2, 3, 4, 8, 16, 64};
+ constexpr const char* kAffectionTimesNames[] = {"x2", "x3", "x4", "x8", "x16", "x64"};
+ constexpr int32_t kMostRaised = 100000;
+@@ -190,7 +248,7 @@ void DrawCheatsMenu() {
+         }
+         ImGui::Indent();
+         ImGui::TextDisabled("%s", cheat.description);
+-        if (cheat.timesKey != nullptr && on) {
++        if (cheat.timesKey != nullptr && on) {  // how many times, for the affection and tool skill cheats
+             int chosen = 0;
+             for (int i = 0; i < static_cast<int>(std::size(kAffectionTimes)); ++i) {
+                 if (kAffectionTimes[i] == cheat.times.load(std::memory_order_relaxed)) {
+@@ -216,11 +274,506 @@ bool Always() { return true; }
+ 
+ const bool kCheatsMenu = (GameMods::RegisterCheatsPanel({"Cheats", Always, DrawCheatsMenu}), true);
+ 
++
++// ---------------------------------------------------------------------------------------------
++// The cheats of issues #19 and #22 (see the top of this file).
++
++constexpr uint32_t kHoursAwake = 0x32;      // game variables
++constexpr uint32_t kTiredNights = 0x33;
++constexpr uint32_t kRucksackSlots = 0x27;
++constexpr uint32_t kFirstToolSkill = 0x3B;  // 0x3B to 0x40, a tool's skill each
++constexpr int kToolCount = 6;
++constexpr uint32_t kRucksack = 0x55D5Cu;    // from the state: {item, count} pairs of 16 bits
++constexpr uint32_t kMostRucksackSlots = 64;
++constexpr int16_t kFullStack = 99;
++constexpr uint32_t kSkillTool = 0x3B0Cu;    // in the player: the tool a use raises (-1 none)
++constexpr uint32_t kSkillGain = 0x3B10u;    // and how much
++
++// Where game variable `variable` is kept, or 0 while the game has no state.
++uint32_t Variable(uint32_t variable) {
++    if (Memory::Read32(RomanceAnyGender::kGameState) == 0 ||
++        Memory::Read32(RomanceAnyGender::kVariableTable + 0xC) == 0) {
++        return 0;
++    }
++    const uint32_t at = RomanceAnyGender::VariableAddress(variable);
++    return Memory::Contains(at, 4) ? at : 0;
++}
++
++void PutVariable(uint32_t variable, uint32_t value) {
++    const uint32_t at = Variable(variable);
++    if (at != 0 && Memory::Read32(at) != value) {
++        Memory::Write32(at, value);
++    }
++}
++
++// The weeds: a row of six 16-bit numbers for each value of game variable 1; the first two are the
++// least and the most of a field's empty ground (in percent) that weeds take overnight.
++constexpr int kWeedRows = 6;
++constexpr int16_t kWeedTable[kWeedRows][6] = {
++    {3, 5, 0, 0, 0, 0}, {5, 7, 0, 0, 0, 0}, {2, 4, 0, 0, 0, 0},
++    {0, 0, 2, 3, 0, 1}, {0, 0, 0, 0, 0, 0}, {0, 0, 3, 5, 1, 1},
++};
++// The crops' chances of each quality, in percent, and what the cheat puts there.
++constexpr int16_t kCropChances[4] = {50, 30, 15, 5};
++constexpr int16_t kBestCrops[4] = {0, 0, 0, 100};
++
++bool Holds(uint32_t at, const int16_t* values, int count) {
++    if (!Memory::Contains(at, 2 * count)) {
++        return false;
++    }
++    for (int i = 0; i < count; ++i) {
++        if (static_cast<int16_t>(Memory::Read16(at + 2 * i)) != values[i]) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// The weed table, found by what it holds between two of the game's tables around it (0x804AEEF0
++// in the US release); 0 when it is not there.
++uint32_t WeedTable() {
++    static const uint32_t table = [] {
++        const uint32_t from = FOREIGN_GAME_ADDR(8040DDD8);
++        const uint32_t to = FOREIGN_GAME_ADDR(804D71DC);
++        for (uint32_t at = from; at + sizeof(kWeedTable) <= to; at += 2) {
++            if (Holds(at, &kWeedTable[0][0], kWeedRows * 6)) {
++                RT_LOG(RT_TAG_VI) << "[cheats] weed table at 0x" << std::hex << at << std::dec << std::endl;
++                return at;
++            }
++        }
++        RT_LOG(RT_TAG_VI) << "[cheats] the weed table was not found: no weeds does nothing" << std::endl;
++        return 0u;
++    }();
++    return table;
++}
++
++// The crops' chances: a small variable of the game, as far before the state's pointer (0x806B3B80)
++// as in the US release (0x806B3120); 0 when it does not hold them.
++uint32_t CropChances() {
++    static const uint32_t table = [] {
++        const uint32_t at = FOREIGN_GAME_ADDR(806B3B80) - (0x806B3B80u - 0x806B3120u);
++        if (Holds(at, kCropChances, 4) || Holds(at, kBestCrops, 4)) {
++            return at;
++        }
++        RT_LOG(RT_TAG_VI) << "[cheats] the crop chances were not found: best crops does nothing" << std::endl;
++        return 0u;
++    }();
++    return table;
++}
++
++// Puts the weeds' ranges at 0 while no weeds is on, and back as they were when it is turned off.
++void KeepWeeds() {
++    static bool s_cleared = false;
++    const bool clear = On(kNoWeeds);
++    if (clear == s_cleared) {
++        return;
++    }
++    s_cleared = clear;
++    const uint32_t table = WeedTable();
++    for (int row = 0; table != 0 && row < kWeedRows; ++row) {
++        for (int i = 0; i < 2; ++i) {
++            Memory::Write16(table + 12 * row + 2 * i, static_cast<uint16_t>(clear ? 0 : kWeedTable[row][i]));
++        }
++    }
++}
++
++void KeepCrops() {
++    static bool s_best = false;
++    const bool best = On(kShiningCrops);
++    if (best == s_best) {
++        return;
++    }
++    s_best = best;
++    const uint32_t table = CropChances();
++    for (int i = 0; table != 0 && i < 4; ++i) {
++        Memory::Write16(table + 2 * i, static_cast<uint16_t>(best ? kBestCrops[i] : kCropChances[i]));
++    }
++}
++
++bool Stacks(int item);
++
++// Every stack of two or more in the rucksack back at 99 (only of what the game lets you stack).
++void FillStacks() {
++    const uint32_t state = Memory::Read32(RomanceAnyGender::kGameState);
++    const uint32_t slotsAt = Variable(kRucksackSlots);
++    if (state == 0 || slotsAt == 0) {
++        return;
++    }
++    const uint32_t slots = std::min(Memory::Read32(slotsAt), kMostRucksackSlots);
++    const uint32_t rucksack = state + kRucksack;
++    if (!Memory::Contains(rucksack, 4 * slots)) {
++        return;
++    }
++    for (uint32_t slot = 0; slot < slots; ++slot) {
++        const int16_t item = static_cast<int16_t>(Memory::Read16(rucksack + 4 * slot));
++        const int16_t count = static_cast<int16_t>(Memory::Read16(rucksack + 4 * slot + 2));
++        if (item != -1 && count >= 2 && count < kFullStack && Stacks(item)) {
++            Memory::Write16(rucksack + 4 * slot + 2, static_cast<uint16_t>(kFullStack));
++        }
++    }
++}
++
++// ---------------------------------------------------------------------------------------------
++// F10 > Cheats > Set amounts (issue #25). The menu asks, the player's update does it.
++
++constexpr uint32_t kVillagerTable = FOREIGN_GAME_ADDR(8050AA24);
++constexpr uint32_t kGivenItems = FOREIGN_GAME_ADDR(80502180) + 0x9Cu;
++constexpr uint32_t kGivenItemSlots = 30;
++constexpr int kCharacterCount = 63;
++constexpr int kMostAffection = 1000;
++constexpr int kAffectionPerHeart = 100;
++constexpr int kMostGiven = 99;
++
++enum class Ask { kMoney, kStamina, kAffection, kToolSkill, kItem };
++struct Request {
++    Ask what;
++    int32_t which;  // the character, the tool or the item
++    int32_t value;
++};
++std::mutex g_requestsLock;
++std::vector<Request> g_requests;
++std::string g_lastDone;  // what the last request did, for the menu
++
++void AskFor(Ask what, int32_t which, int32_t value) {
++    std::lock_guard<std::mutex> lock(g_requestsLock);
++    g_requests.push_back({what, which, value});
++    g_lastDone = "Waiting for the game (it is done while you are playing, not in a menu or a scene)...";
++}
++
++uint32_t AffectionAddress(int character) {
++    const uint32_t state = Memory::Read32(RomanceAnyGender::kGameState);
++    if (state == 0 || Memory::Read32(kVillagerTable + 0xC) == 0) {
++        return 0;
++    }
++    const uint32_t at = state + static_cast<uint32_t>(character - 1) * 0x400u + 0x1B98u +
++                        RomanceAnyGender::TableOffset(kVillagerTable, 1);
++    return Memory::Contains(at, 4) ? at : 0;
++}
++
++// The least and the most game variable `variable` can hold.
++bool VariableLimits(uint32_t variable, int32_t& least, int32_t& most) {
++    const uint32_t limits = Memory::Read32(RomanceAnyGender::kVariableTable + 8) + 12 * variable;
++    if (!Memory::Contains(limits, 12)) {
++        return false;
++    }
++    least = static_cast<int32_t>(Memory::Read32(limits + 4));
++    most = static_cast<int32_t>(Memory::Read32(limits + 8));
++    return least <= most;
++}
++
++std::string Done(const Request& request) {
++    const uint32_t state = Memory::Read32(kGameState);
++    switch (request.what) {
++    case Ask::kMoney: {
++        if (state == 0 || !Memory::Contains(state + kMoney, 4)) {
++            return "No game is loaded.";
++        }
++        const uint32_t money = static_cast<uint32_t>(std::clamp<int32_t>(request.value, 0, kMoneyKept));
++        Memory::Write32(state + kMoney, money);
++        return "Money: " + std::to_string(money) + " G.";
++    }
++    case Ask::kStamina: {
++        if (state == 0 || !Memory::Contains(state + kStaminaMaximum, 4)) {
++            return "No game is loaded.";
++        }
++        const int32_t most = static_cast<int32_t>(Memory::Read32(state + kStaminaMaximum));
++        const int32_t stamina = std::clamp<int32_t>(request.value, 0, std::max(most, 0));
++        Memory::Write32(state + kStamina, static_cast<uint32_t>(stamina));
++        return "Stamina: " + std::to_string(stamina) + " of " + std::to_string(most) + ".";
++    }
++    case Ask::kAffection: {
++        const uint32_t at = AffectionAddress(request.which);
++        if (at == 0) {
++            return "No game is loaded.";
++        }
++        const int32_t affection = std::clamp(request.value, 0, kMostAffection);
++        Memory::Write32(at, static_cast<uint32_t>(affection));
++        return "Affection: " + std::to_string(affection) + ".";
++    }
++    case Ask::kToolSkill: {
++        const uint32_t variable = kFirstToolSkill + static_cast<uint32_t>(request.which);
++        const uint32_t at = Variable(variable);
++        int32_t least = 0;
++        int32_t most = 0;
++        if (at == 0 || !VariableLimits(variable, least, most)) {
++            return "No game is loaded.";
++        }
++        const int32_t skill = std::clamp(request.value, least, most);
++        Memory::Write32(at, static_cast<uint32_t>(skill));
++        return "Tool skill: " + std::to_string(skill) + " (it can go from " + std::to_string(least) + " to " +
++               std::to_string(most) + ").";
++    }
++    case Ask::kItem:
++        for (uint32_t slot = 0; slot < kGivenItemSlots; ++slot) {
++            const uint32_t at = kGivenItems + 4 * slot;
++            if (static_cast<int16_t>(Memory::Read16(at)) == -1) {
++                Memory::Write16(at, static_cast<uint16_t>(request.which));
++                const int count = Stacks(request.which) ? std::clamp(request.value, 1, kMostGiven) : 1;
++                Memory::Write16(at + 2, static_cast<uint16_t>(count));
++                return "Given: it goes into the rucksack now (if it is full, the game asks what to do).";
++            }
++        }
++        return "The game is still giving other items: try again in a moment.";
++    }
++    return {};
++}
++
++void DoRequests() {
++    std::vector<Request> requests;
++    {
++        std::lock_guard<std::mutex> lock(g_requestsLock);
++        requests.swap(g_requests);
++    }
++    for (const Request& request : requests) {
++        const std::string done = Done(request);
++        RT_LOG(RT_TAG_VI) << "[cheats] set amounts: " << done << std::endl;
++        RecompAchievements::NoteCheat("cheats");
++        std::lock_guard<std::mutex> lock(g_requestsLock);
++        g_lastDone = done;
++    }
++}
++
++// The disc's names, in English: the items' and the characters' (empty when the file is not there).
++std::string NamesFile(const char* folder, const char* name) {
++    const std::filesystem::path root = RuntimeConfigFile::ResolvedDvdRoot() / "files" / "param_la";
++    for (const char* language : {"eng", "bri"}) {
++        const std::filesystem::path path = root / language / "male" / folder / name;
++        std::error_code ec;
++        if (std::filesystem::exists(path, ec)) {
++            return RomanceAnyGender::ReadFile(path);
++        }
++    }
++    return {};
++}
++
++// A name of up to `characters` big-endian UTF-16 characters at `at`, as UTF-8; empty for a name in
++// Japanese (the game's names for what it never shows).
++std::string NameAt(const std::string& data, size_t at, size_t characters) {
++    std::string name;
++    for (size_t i = 0; i < characters && at + 2 * i + 1 < data.size(); ++i) {
++        const uint32_t c = (uint32_t(uint8_t(data[at + 2 * i])) << 8) | uint8_t(data[at + 2 * i + 1]);
++        if (c == 0) {
++            break;
++        }
++        if (c >= 0x3000) {
++            return {};
++        }
++        if (c < 0x80) {
++            name += static_cast<char>(c);
++        } else if (c < 0x800) {
++            name += static_cast<char>(0xC0 | (c >> 6));
++            name += static_cast<char>(0x80 | (c & 0x3F));
++        } else {
++            name += static_cast<char>(0xE0 | (c >> 12));
++            name += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
++            name += static_cast<char>(0x80 | (c & 0x3F));
++        }
++    }
++    return name;
++}
++
++struct Named {
++    int id;
++    std::string name;
++};
++
++// item.dat: three numbers, then a record of 0x50 bytes for each item, with its name at +4 and, at
++// +0x4A, flags whose lowest bit says whether it stacks (tools, cameras, keys and maps do not).
++constexpr size_t kItemRecords = 12;
++constexpr size_t kItemRecord = 0x50;
++constexpr size_t kItemFlags = 0x4A;
++
++const std::string& ItemFile() {
++    static const std::string data = NamesFile("item", "item.dat");
++    return data;
++}
++
++size_t ItemCount() {
++    const std::string& data = ItemFile();
++    const size_t count = data.size() >= kItemRecords ? RomanceAnyGender::ReadBigEndian32(data, 0) : 0;
++    return std::min(count, data.size() >= kItemRecords ? (data.size() - kItemRecords) / kItemRecord : 0);
++}
++
++bool Stacks(int item) {
++    if (item < 0 || static_cast<size_t>(item) >= ItemCount()) {
++        return false;
++    }
++    const std::string& data = ItemFile();
++    const size_t at = kItemRecords + kItemRecord * size_t(item) + kItemFlags + 1;
++    return (uint8_t(data[at]) & 1) != 0;
++}
++
++const std::vector<Named>& Items() {
++    static const std::vector<Named> items = [] {
++        std::vector<Named> list;
++        for (size_t item = 0; item < ItemCount(); ++item) {
++            std::string name = NameAt(ItemFile(), kItemRecords + kItemRecord * item + 4, 32);
++            if (!name.empty()) {
++                list.push_back({static_cast<int>(item), std::move(name)});
++            }
++        }
++        return list;
++    }();
++    return items;
++}
++
++const std::vector<Named>& Characters() {
++    static const std::vector<Named> characters = [] {
++        std::vector<Named> list;
++        const std::string data = NamesFile("init", "valPeopleDataBase.dat");
++        const size_t count = data.size() >= 12 ? RomanceAnyGender::ReadBigEndian32(data, 8) : 0;
++        const size_t first = count != 0 && data.size() >= 0x258 * count ? data.size() - 0x258 * count : 0;
++        for (int character = 1; character <= kCharacterCount; ++character) {
++            std::string name;
++            if (first != 0 && size_t(character) <= count) {
++                name = NameAt(data, first + 0x258 * size_t(character - 1) + 0x14, 24);
++            }
++            list.push_back({character, name.empty() ? "Character " + std::to_string(character) : name});
++        }
++        return list;
++    }();
++    return characters;
++}
++
++// The tools, in the order of their skill variables (the same as the items': six of each kind).
++constexpr const char* kToolNames[kToolCount] = {"Sickle", "Hoe", "Axe", "Hammer", "Watering can", "Fishing rod"};
++
++// A number and a button that asks for it.
++void SetRow(const char* label, int& value, int least, int most, Ask what, int which) {
++    ImGui::PushID(label);
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
++    if (ImGui::InputInt("##value", &value, 0, 0)) {
++        value = std::clamp(value, least, most);
++    }
++    ImGui::SameLine();
++    if (ImGui::Button(label)) {
++        AskFor(what, which, value);
++    }
++    ImGui::PopID();
++}
++
++void DrawSetAmounts() {
++    if (!ImGui::CollapsingHeader("Set amounts and give items")) {
++        return;
++    }
++    ImGui::TextDisabled("Puts a number in the game you are playing. Save in the game to keep it.");
++    const uint32_t state = Memory::Read32(kGameState);
++    const bool loaded = state != 0 && Memory::Contains(state + kStaminaMaximum, 4);
++
++    static int money = 0;
++    static int stamina = 0;
++    ImGui::TextUnformatted("Money (0 to 999,999 G)");
++    if (loaded) {
++        ImGui::SameLine();
++        ImGui::TextDisabled("now %u G", Memory::Read32(state + kMoney));
++    }
++    SetRow("Set money", money, 0, static_cast<int>(kMoneyKept), Ask::kMoney, 0);
++    ImGui::TextUnformatted("Stamina (up to its maximum)");
++    if (loaded) {
++        ImGui::SameLine();
++        ImGui::TextDisabled("now %u of %u", Memory::Read32(state + kStamina), Memory::Read32(state + kStaminaMaximum));
++    }
++    SetRow("Set stamina", stamina, 0, 100000, Ask::kStamina, 0);
++
++    static int character = 9;  // Gill, the first in the Friends page
++    static int affection = 0;
++    ImGui::TextUnformatted("Affection (0 to 1000, 100 a heart)");
++    if (const uint32_t at = AffectionAddress(character); at != 0) {
++        ImGui::SameLine();
++        ImGui::TextDisabled("now %d", static_cast<int32_t>(Memory::Read32(at)));
++    }
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
++    if (ImGui::BeginCombo("##character", Characters()[character - 1].name.c_str())) {
++        for (const Named& named : Characters()) {
++            if (ImGui::Selectable(named.name.c_str(), named.id == character)) {
++                character = named.id;
++            }
++        }
++        ImGui::EndCombo();
++    }
++    ImGui::SameLine();
++    SetRow("Set affection", affection, 0, kMostAffection, Ask::kAffection, character);
++
++    static int tool = 0;
++    static int skill = 0;
++    ImGui::TextUnformatted("Tool skill");
++    if (const uint32_t at = Variable(kFirstToolSkill + static_cast<uint32_t>(tool)); at != 0) {
++        ImGui::SameLine();
++        ImGui::TextDisabled("now %d", static_cast<int32_t>(Memory::Read32(at)));
++    }
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
++    ImGui::Combo("##tool", &tool, kToolNames, kToolCount);
++    ImGui::SameLine();
++    SetRow("Set skill", skill, 0, 1000000, Ask::kToolSkill, tool);
++
++    static char filter[64] = "";
++    static int item = -1;
++    static int count = 1;
++    ImGui::TextUnformatted("Give an item");
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
++    ImGui::InputTextWithHint("##filter", "Search", filter, sizeof(filter));
++    std::string wanted = filter;
++    std::transform(wanted.begin(), wanted.end(), wanted.begin(), [](unsigned char c) { return std::tolower(c); });
++    if (ImGui::BeginListBox("##items", ImVec2(ImGui::GetFontSize() * 16.0f, ImGui::GetFontSize() * 8.0f))) {
++        for (const Named& named : Items()) {
++            std::string lower = named.name;
++            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
++            if (!wanted.empty() && lower.find(wanted) == std::string::npos) {
++                continue;
++            }
++            ImGui::PushID(named.id);
++            if (ImGui::Selectable(named.name.c_str(), named.id == item)) {
++                item = named.id;
++            }
++            ImGui::PopID();
++        }
++        ImGui::EndListBox();
++    }
++    const bool stacks = item < 0 || Stacks(item);
++    ImGui::BeginDisabled(!stacks);
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
++    if (ImGui::InputInt("How many (1 to 99)", &count, 1, 10)) {
++        count = std::clamp(count, 1, kMostGiven);
++    }
++    ImGui::EndDisabled();
++    if (!stacks) {
++        ImGui::SameLine();
++        ImGui::TextDisabled("(one at a time)");
++    }
++    ImGui::BeginDisabled(item < 0);
++    if (ImGui::Button("Give")) {
++        AskFor(Ask::kItem, item, count);
++    }
++    ImGui::EndDisabled();
++    if (Items().empty()) {
++        ImGui::TextDisabled("The items' names were not found on the disc.");
++    }
++
++    std::lock_guard<std::mutex> lock(g_requestsLock);
++    if (!g_lastDone.empty()) {
++        ImGui::TextWrapped("%s", g_lastDone.c_str());
++    }
++}
++
++const bool kSetAmountsMenu = (GameMods::RegisterCheatsPanel({"Set amounts", Always, DrawSetAmounts}), true);
++
+ } // namespace
+ } // namespace AnimalParadeCheats
+ 
+ void AnimalParadeCheatsEveryFrame() {
+     using namespace AnimalParadeCheats;
++    DoRequests();
++    KeepWeeds();
++    KeepCrops();
++    if (On(kNeverSleepy)) {
++        PutVariable(kHoursAwake, 0);
++    }
++    if (On(kNeverFatigued)) {
++        PutVariable(kTiredNights, 0);
++    }
++    if (On(kItemsStay99)) {
++        FillStacks();
++    }
+     if (!InfiniteStamina() && !InfiniteMoney() && !InfiniteLumber() && !InfiniteStone() &&
+         !InfiniteFeed()) {
+         return;
+@@ -250,6 +803,32 @@ void AnimalParadeCheatsEveryFrame() {
+     }
+ }
+ 
++void AnimalParadeCheatsForPlayer(uint32_t player) {
++    using namespace AnimalParadeCheats;
++    static int32_t s_raisedTo = 0;  // the gain this cheat last wrote, so it is raised once
++    if (!On(kQuickToolSkill) || player == 0 || !Memory::Contains(player + kSkillGain, 4)) {
++        return;
++    }
++    const int32_t tool = static_cast<int32_t>(Memory::Read32(player + kSkillTool));
++    const int32_t gain = static_cast<int32_t>(Memory::Read32(player + kSkillGain));
++    if (tool < 0 || tool >= kToolCount || gain <= 0) {
++        s_raisedTo = 0;
++        return;
++    }
++    if (gain == s_raisedTo) {
++        return;
++    }
++    const int64_t raised = std::min<int64_t>(static_cast<int64_t>(gain) * g_cheats[kQuickToolSkill].times.load(),
++                                             kMostRaised);
++    s_raisedTo = static_cast<int32_t>(raised);
++    Memory::Write32(player + kSkillGain, static_cast<uint32_t>(raised));
++    static int s_reported = 0;
++    if (s_reported < 40) {
++        ++s_reported;
++        RT_LOG(RT_TAG_VI) << "[tool skill] tool " << tool << ": +" << gain << " raised to +" << raised << std::endl;
++    }
++}
++
+ // 0x80107944: two seconds of game time. Left out when the field's update calls it and the clock is
+ // stopped.
+ extern "C" void AnimalParadeClockTick(CpuContext* ctx) {
+@@ -299,6 +878,8 @@ constexpr uint32_t kDaysGrown = 64u;
+ constexpr uint32_t kGrownUp = 72u;
+ constexpr uint32_t kAge = 80u;
+ constexpr uint32_t kDaysToBirth = 108u;
++constexpr uint32_t kMood = 0x44u;  // 0 (upset) to 5, set each new day by 0x800915F0
++constexpr uint32_t kIll = 0x48u;   // 1 while the animal is ill
+ constexpr uint32_t kBreedCheckReturn = FOREIGN_GAME_ADDR(801B52FC);  // right after the breeding menu's call to the check
+ constexpr int32_t kDaysPregnant = 3;
+ constexpr uint32_t kGrowsTomorrow = 29;  // the day's +1 makes 30, as the Gecko code sets
+@@ -348,6 +929,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
+     if (data != 0 && On(kNoAging) && AnimalData(animal) == data && Memory::Read32(data + kAge) != age) {
+         Memory::Write32(data + kAge, age);
+     }
++    if (data != 0 && On(kNeverMadLivestock) && AnimalData(animal) == data && Memory::Read32(data + kMood) == 0 &&
++        Memory::Read32(data + kIll) != 1) {
++        Memory::Write32(data + kMood, 1);
++        RT_LOG(RT_TAG_VI) << "[livestock] an animal woke up upset: in a better mood now" << std::endl;
++    }
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 8009116C, AnimalParadeAnimalNewDay);
+ 
+diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.h b/runtime/src/hle/game_mods/animal_parade_cheats.h
+index 9ed4312..4015142 100644
+--- a/runtime/src/hle/game_mods/animal_parade_cheats.h
++++ b/runtime/src/hle/game_mods/animal_parade_cheats.h
+@@ -1,6 +1,12 @@
+ // Harvest Moon: Animal Parade cheats (animal_parade_cheats.cpp).
+ #pragma once
+ 
++#include <cstdint>
++
+ // Keeps the money and the stamina as the cheats that are on want them. Once a frame, from the
+ // player's update (player_speed.cpp).
+ void AnimalParadeCheatsEveryFrame();
++
++// The tool skill cheat raises the skill a tool's use earns before the game adds it. From the player's
++// update, before and after it (player_speed.cpp).
++void AnimalParadeCheatsForPlayer(uint32_t player);
+diff --git a/runtime/src/hle/game_mods/player_speed.cpp b/runtime/src/hle/game_mods/player_speed.cpp
+index 83bb072..196803f 100644
+--- a/runtime/src/hle/game_mods/player_speed.cpp
++++ b/runtime/src/hle/game_mods/player_speed.cpp
+@@ -284,6 +284,12 @@ extern "C" void AnimalParadePlayerUpdate(CpuContext* ctx) {
+     AnimalParadeCheatsEveryFrame();  // the cheats' money and stamina, once a frame
+     g_player = ctx->gpr[3];
+     g_playerSeen = std::chrono::steady_clock::now();
++    // The tool skill cheat, before the update and after it, whichever way it ends.
++    struct ToolSkillAfter {
++        uint32_t player;
++        ~ToolSkillAfter() { AnimalParadeCheatsForPlayer(player); }
++    } toolSkillAfter{ctx->gpr[3]};
++    AnimalParadeCheatsForPlayer(ctx->gpr[3]);
+     const double walking = WalkingSpeed() != 1.0 && WalkingFast() ? WalkingSpeed() : 1.0;
+     const double actions = ActionSpeed();
+     if (walking == 1.0 && actions == 1.0) {
+diff --git a/runtime/src/recomp_achievements.cpp b/runtime/src/recomp_achievements.cpp
+index 0cd3096..34e6dc7 100644
+--- a/runtime/src/recomp_achievements.cpp
++++ b/runtime/src/recomp_achievements.cpp
+@@ -138,7 +138,10 @@ void Start() {
+     for (const char* cheat : {"cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
+                               "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
+                               "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",
+-                              "cheat_no_aging", "cheat_grow_overnight", "cheat_short_pregnancy"}) {
++                              "cheat_no_aging", "cheat_grow_overnight", "cheat_short_pregnancy",
++                              "cheat_never_sleepy", "cheat_never_fatigued", "cheat_quick_tool_skill",
++                              "cheat_never_mad_livestock", "cheat_no_weeds", "cheat_shining_crops",
++                              "cheat_items_stay_99"}) {
+         if (RuntimeConfigFile::ModEnabled(cheat)) {
+             NoteCheat("cheats");
+         }

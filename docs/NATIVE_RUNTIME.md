@@ -400,6 +400,15 @@ explícita en lugar de tramos:
   ventana de mensajes), salvo el cursor del mapa (`CMN_000_cursor`). Va después de `runtime-europe.patch`; la dirección europea
   de 0x805D2358 (0x805CD0D8) se sacó con el mismo desplazamiento de sus
   vecinas en `wiicompiled/RBIP99-patch-address-map.txt`, sin el disco europeo.
+- `patches/wiicompiled/runtime-more-cheats.patch` añade los trucos de los issues
+  #19 y #22 (nunca con sueño, nunca agotado, habilidad con herramientas más
+  rápida, animales nunca enfadados, sin malas hierbas, las mejores cosechas, los
+  montones en 99) y el panel *Set amounts and give items* del issue #25 a
+  `animal_parade_cheats.cpp` (ver `docs/MODS.md`). No usa ninguna dirección
+  nueva: escribe variables y datos del juego desde la actualización del
+  personaje, y las dos tablas que cambia (malas hierbas y cosechas) se buscan
+  por lo que tienen, así que en el disco europeo, si no aparecen, esos dos
+  trucos no hacen nada. Va después de `runtime-wide-map.patch`.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1239,6 +1248,14 @@ instead of stretches:
   `runtime-europe.patch`; the European address of 0x805D2358 (0x805CD0D8) was
   taken from the same shift as its neighbours in
   `wiicompiled/RBIP99-patch-address-map.txt`, without the European disc.
+- `patches/wiicompiled/runtime-more-cheats.patch` adds the cheats of issues #19
+  and #22 (never sleepy, never fatigued, quick tool skill, farm animals never
+  upset, no weeds, best crops, stacks stay at 99) and the *Set amounts and give
+  items* panel of issue #25 to `animal_parade_cheats.cpp` (see `docs/MODS.md`).
+  It uses no new address: it writes the game's variables and data from the
+  player's update, and the two tables it changes (weeds and crops) are found by
+  what they hold, so on the European disc, if they are not there, those two
+  cheats do nothing. It goes after `runtime-wide-map.patch`.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

@@ -1144,6 +1144,204 @@
       "defaults": {
         "mods/cheat_short_pregnancy": "false"
       }
+    },
+    {
+      "id": "cheat_never_sleepy",
+      "label": "Never sleepy",
+      "help": "However late it gets, the player never gets sleepy. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_never_sleepy": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_never_sleepy": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_never_sleepy": "false"
+      }
+    },
+    {
+      "id": "cheat_never_fatigued",
+      "label": "Never fatigued",
+      "help": "Going to bed worn out never leaves the player fatigued or ill the next days. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_never_fatigued": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_never_fatigued": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_never_fatigued": "false"
+      }
+    },
+    {
+      "id": "cheat_quick_tool_skill",
+      "label": "Quick tool skill",
+      "help": "Each use of a tool raises its skill as many times as you choose. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_quick_tool_skill": "false"
+          }
+        },
+        {
+          "label": "×2",
+          "set": {
+            "mods/cheat_quick_tool_skill": "true",
+            "mods/cheat_quick_tool_skill_times": "2"
+          }
+        },
+        {
+          "label": "×3",
+          "set": {
+            "mods/cheat_quick_tool_skill": "true",
+            "mods/cheat_quick_tool_skill_times": "3"
+          }
+        },
+        {
+          "label": "×4",
+          "set": {
+            "mods/cheat_quick_tool_skill": "true",
+            "mods/cheat_quick_tool_skill_times": "4"
+          }
+        },
+        {
+          "label": "×8",
+          "set": {
+            "mods/cheat_quick_tool_skill": "true",
+            "mods/cheat_quick_tool_skill_times": "8"
+          }
+        },
+        {
+          "label": "×16",
+          "set": {
+            "mods/cheat_quick_tool_skill": "true",
+            "mods/cheat_quick_tool_skill_times": "16"
+          }
+        },
+        {
+          "label": "×64",
+          "set": {
+            "mods/cheat_quick_tool_skill": "true",
+            "mods/cheat_quick_tool_skill_times": "64"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_quick_tool_skill": "false",
+        "mods/cheat_quick_tool_skill_times": "2"
+      }
+    },
+    {
+      "id": "cheat_never_mad_livestock",
+      "label": "Farm animals never upset",
+      "help": "A farm animal never starts a day in a bad mood. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_never_mad_livestock": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_never_mad_livestock": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_never_mad_livestock": "false"
+      }
+    },
+    {
+      "id": "cheat_no_weeds",
+      "label": "No weeds",
+      "help": "Weeds no longer sprout in the fields overnight. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_no_weeds": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_no_weeds": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_no_weeds": "false"
+      }
+    },
+    {
+      "id": "cheat_shining_crops",
+      "label": "Best crops",
+      "help": "Every crop comes out at the best quality the game gives. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_shining_crops": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_shining_crops": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_shining_crops": "false"
+      }
+    },
+    {
+      "id": "cheat_items_stay_99",
+      "label": "Stacks stay at 99",
+      "help": "A stack of two or more in the rucksack stays at 99. Also in the game's F10 menu, under Cheats.",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/cheat_items_stay_99": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/cheat_items_stay_99": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/cheat_items_stay_99": "false"
+      }
     }
 
   ],

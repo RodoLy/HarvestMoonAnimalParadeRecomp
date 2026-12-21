@@ -606,7 +606,7 @@ void ResetControls() {
 // The game's mods (runtime/src/hle/game_mods in WiiCompiled's patch): each is a line in [mods] of
 // Config.toml, off unless it says true. Some have a setting, a number in a line of its own in [mods]:
 // the speed mods' percentage (from 100, the original game, to 500) and how many times the affection
-// cheats raise it (2, 3, 4, 8, 16 or 64). The page has their names, descriptions and limits.
+// and tool skill cheats raise it (2, 3, 4, 8, 16 or 64). The page has their names, descriptions and limits.
 const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
                               "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
@@ -614,9 +614,13 @@ const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
                               "cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
                               "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
                               "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",
-                              "cheat_no_aging",       "cheat_grow_overnight",   "cheat_short_pregnancy"};
+                              "cheat_no_aging",       "cheat_grow_overnight",   "cheat_short_pregnancy",
+                              "cheat_never_sleepy",   "cheat_never_fatigued",   "cheat_quick_tool_skill",
+                              "cheat_never_mad_livestock", "cheat_no_weeds",    "cheat_shining_crops",
+                              "cheat_items_stay_99"};
 const char* const kModSettings[] = {"faster_actions_percent", "faster_walking_percent",
-                                    "cheat_villager_affection_times", "cheat_animal_affection_times"};
+                                    "cheat_villager_affection_times", "cheat_animal_affection_times",
+                                    "cheat_quick_tool_skill_times"};
 
 // Whether a number may go in a setting's line (see kModSettings).
 bool ModSettingAllowed(const std::string& name, int value) {

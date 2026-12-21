@@ -443,7 +443,7 @@ are kept by the button's place (`save_state_<save|load|slot|hold>_key` and `_but
 so they are the same buttons on an Xbox, PlayStation or Nintendo controller, and both menus show
 the names of the controller that is connected.
 
-### Cheats (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`)
+### Cheats (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`, `cheat_never_sleepy`, `cheat_never_fatigued`, `cheat_quick_tool_skill`, `cheat_never_mad_livestock`, `cheat_no_weeds`, `cheat_shining_crops`, `cheat_items_stay_99`)
 
 In the launcher's own Cheats tab (next to Mods) and in the game's F10 menu, under Cheats, where
 each can be turned on and off while playing: the change applies at once and is saved to the same
@@ -461,6 +461,23 @@ For breeding (TNTkryzt's Gecko codes and an idea by sandwich11132, issue #8): br
 lets the farm's animals be bred when the game would say no; animals do not age keeps their age as
 it is; animals grow up overnight makes a young animal grown up the next day; and shorter pregnancy
 has a pregnant animal give birth within 3 days. **Being tested.**
+From TNTkryzt's list in issue #22 and FarhanHA442's issue #19: never sleepy keeps the hours you
+have been awake at zero, so it never gets late enough to be sleepy; never fatigued keeps at zero
+the nights you went to bed worn out, so you are never left fatigued or ill (that is what infinite
+stamina alone does not stop, issue #19); quick tool skill makes each use of a tool raise its skill
+so many times as much (`cheat_quick_tool_skill_times`, as the affection ones); farm animals never
+upset start a farm animal one step above the worst mood when the day would start it there (an ill
+one is still ill); no weeds stops the new weeds of each night (the ones already there stay, and so
+does what a storm leaves); best crops always draws the best quality for a crop (shining ones once
+the game allows them in your file, one step below until then); and stacks stay at 99 keeps at 99
+anything you have two or more of in the rucksack, leaving alone what does not stack (tools,
+cameras, keys and maps). The farm animals', the weeds' and the crops' ones are **being tested**.
+
+**Set amounts and give items** (issue #25) is a part of the F10 menu's Cheats only, at its bottom:
+it sets the money, the stamina, the affection of one villager (0 to 1000, 100 a heart; their names
+come from the disc), or a tool's skill, and gives any item of the game by its name, 1 to 99 at a
+time (one at a time for what does not stack). Each shows what the game has now next to it; the
+game does it in its next frame while you are playing, and saving in the game keeps it.
 
 Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
@@ -484,6 +501,36 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
   r3, the change in r4) is the same for an animal of the farm or a wild one (at 0x8008B700). Each
   raised change goes to the log as `[affection] villager <n>: +X raised to +Y` (or `animal`), the
   first 40.
+- Game variables (the ones the limits above are for) are kept at `*(0x806B3B80) + 0x1398` plus
+  their place in the table `0x8050AA10`. Never sleepy and never fatigued put variables 0x32 (the
+  hours awake: the clock adds 1 each hour, up to 24, at 0x80107AE8) and 0x33 (the nights gone to
+  bed worn out: 0x8012BBD8 adds 1 at 0x8012BD2C, and 0x8012A7D4 makes the farmer ill at 3) at 0
+  once a frame.
+- The tools' skills are variables 0x3B to 0x40, in the items' order: sickle, hoe, axe, hammer,
+  watering can, fishing rod. A tool's use puts what it earns in the player (+0x3B0C the tool, -1
+  for none; +0x3B10 how much), and 0x800D1730 adds it (through 0x801075C0) and puts it back at 0.
+  Quick tool skill raises that number before the player's update and after it, once a use, and logs
+  the first 40 as `[tool skill] tool <n>: +X raised to +Y`.
+- 0x800915F0 sets an animal's mood (its data +0x44, 0 the worst) in its new day (0x8009116C);
+  +0x48 is 1 while it is ill. The cheat writes 1 after that day when it is 0 and the animal is well.
+- 0x80244750 spreads new weeds over a field each night, as a percent of its free ground taken from
+  a table of six 16-bit numbers for each value of variable 1 (0x804AEEF0 in the US release, found by
+  what it holds): the first two are the least and the most. No weeds puts those two at 0 while on
+  and back when off. A storm's mess (0x80240D14) comes from elsewhere and stays.
+- 0x80244B60 draws a crop's quality from 0 to 99 against `{50, 30, 15, 5}` (16-bit, at 0x806B3120);
+  the best one also needs flag 0x5F9, or it comes out one below. Best crops writes `{0, 0, 0, 100}`
+  there while on, after checking it holds one or the other.
+- The rucksack is at `*(0x806B3B80) + 0x55D5C`, variable 0x27 slots of a 16-bit item and a 16-bit
+  count (-1 an empty slot, 99 the most). Whether an item stacks is the lowest bit of the 16 bits at
+  +0x4A of its 0x50-byte record in `param_la/<language>/<male|female>/item/item.dat`, after three
+  numbers of 4 bytes (the game reads the same bit at 0x80156B74).
+- Set amounts writes the money and the stamina where the other cheats look; a villager's affection
+  at `*(0x806B3B80) + (n - 1) * 0x400 + 0x1B98` plus its place in the table `0x8050AA24`; a tool's
+  skill in its variable, between that variable's limits. An item goes in the game's queue of items
+  to give (`0x80502180 + 0x9C`, 30 pairs of a 16-bit item and count, -1 an empty one), which
+  0x80122D90 empties into the rucksack (0x8010DC5C, 0x80107E88), asking what to do when it is full.
+  The villagers' names come from `param_la/eng/male/init/valPeopleDataBase.dat` (63 records of
+  0x258 bytes at the end, the name at +0x14).
 
 - The four breeding cheats do what TNTkryzt's Gecko codes in issue #8 do, with the functions around
   what those codes change. A farm animal keeps at +4020 a pointer to its data: +64 the days it has
@@ -499,6 +546,8 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
 Tried: the money, the stamina, the lumber, the stone and the feed in the cloud. Stop time still has to be tried outdoors.
 Faster animal affection: petting a wild chipmunk at ×64 (+10 raised to +640). Faster villager
 affection still has to be tried.
+Quick tool skill: watering at ×4 (+1 raised to +4). Set amounts: the money; giving a tool (it comes
+alone) and turnip seeds (they stack, and stacks stay at 99 took them to 99).
 
 ---
 
@@ -954,7 +1003,7 @@ del launcher o en *F10 > Save states*; se guardan por el lugar del botón
 (`save_state_<save|load|slot|hold>_key` y `_button` en `[mods]`), así que son los mismos botones en un
 control de Xbox, PlayStation o Nintendo, y los dos menús muestran los nombres del control conectado.
 
-### Trucos (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`)
+### Trucos (`cheat_infinite_stamina`, `cheat_infinite_money`, `cheat_infinite_lumber`, `cheat_infinite_stone`, `cheat_infinite_feed`, `cheat_stop_time`, `cheat_villager_affection`, `cheat_animal_affection`, `cheat_breed_any`, `cheat_no_aging`, `cheat_grow_overnight`, `cheat_short_pregnancy`, `cheat_never_sleepy`, `cheat_never_fatigued`, `cheat_quick_tool_skill`, `cheat_never_mad_livestock`, `cheat_no_weeds`, `cheat_shining_crops`, `cheat_items_stay_99`)
 
 En su propia pestaña del launcher, Trucos (junto a Mods), y en el menú F10 del juego, en Cheats,
 donde cada uno se activa o desactiva mientras juegas: el cambio se aplica al momento y se guarda en
@@ -971,6 +1020,25 @@ Para la cría (códigos Gecko de TNTkryzt e idea de sandwich11132, issue #8): cr
 cruzar a los animales de la granja aunque el juego diría que no; los animales no envejecen les deja la
 edad que tienen; los animales crecen en una noche hace adulta a una cría al día siguiente; y embarazo
 más corto hace que un animal que espera cría dé a luz en 3 días o menos. **En pruebas.**
+De la lista de TNTkryzt en el issue #22 y del issue #19 de FarhanHA442: nunca con sueño deja en
+cero las horas que llevas despierto, así que nunca se hace tan tarde como para tener sueño; nunca
+agotado deja en cero las noches que te acostaste sin energía, así que nunca quedas agotado ni
+enfermo (eso es lo que la estamina infinita sola no evita, issue #19); habilidad con herramientas
+más rápida hace que cada uso de una herramienta suba su habilidad varias veces más
+(`cheat_quick_tool_skill_times`, como los de cariño); animales de la granja nunca enfadados hace
+que un animal empiece un paso por encima del peor humor cuando el día lo iba a dejar ahí (uno
+enfermo sigue enfermo); sin malas hierbas quita las malas hierbas nuevas de cada noche (las que ya
+hay se quedan, y lo que deja una tormenta también); las mejores cosechas siempre saca la mejor
+calidad (las brillantes cuando el juego ya las permite en tu partida, un paso por debajo hasta
+entonces); y los montones se quedan en 99 deja en 99 lo que tengas de dos en adelante en la
+mochila, sin tocar lo que no se amontona (herramientas, cámaras, llaves y mapas). Los de los
+animales, las malas hierbas y las cosechas están **en pruebas**.
+
+**Set amounts and give items** (issue #25) está solo en el menú F10, abajo de Cheats: pone el
+dinero, la estamina, el cariño de un aldeano (0 a 1000, 100 por corazón; los nombres salen del
+disco) o la habilidad de una herramienta, y da cualquier objeto del juego por su nombre, de 1 a 99
+a la vez (de uno en uno lo que no se amontona). Junto a cada uno se ve lo que tiene el juego ahora;
+el juego lo hace en su siguiente cuadro mientras juegas, y guardar en el juego lo conserva.
 
 Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
@@ -995,6 +1063,40 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
   r3, el cambio en r4) es lo mismo para un animal de la granja o uno salvaje (en 0x8008B700). Cada
   cambio aumentado se anota en el log como `[affection] villager <n>: +X raised to +Y` (o `animal`),
   los primeros 40.
+- Las variables del juego (las de los límites de arriba) se guardan en `*(0x806B3B80) + 0x1398` más
+  su lugar en la tabla `0x8050AA10`. Nunca con sueño y nunca agotado ponen en 0 una vez por cuadro
+  las variables 0x32 (las horas despierto: el reloj suma 1 cada hora, hasta 24, en 0x80107AE8) y
+  0x33 (las noches que te acostaste sin energía: 0x8012BBD8 suma 1 en 0x8012BD2C, y 0x8012A7D4
+  deja enfermo al granjero al llegar a 3).
+- Las habilidades de las herramientas son las variables 0x3B a 0x40, en el orden de los objetos:
+  hoz, azada, hacha, martillo, regadera, caña. Un uso de una herramienta deja lo que gana en el
+  personaje (+0x3B0C la herramienta, -1 ninguna; +0x3B10 cuánto), y 0x800D1730 lo suma (con
+  0x801075C0) y lo vuelve a 0. La habilidad más rápida aumenta ese número antes de la actualización
+  del personaje y después, una vez por uso, y anota los primeros 40 como
+  `[tool skill] tool <n>: +X raised to +Y`.
+- 0x800915F0 pone el humor de un animal (sus datos +0x44, 0 el peor) en su día nuevo (0x8009116C);
+  +0x48 es 1 mientras está enfermo. El truco escribe 1 después de ese día si es 0 y el animal está sano.
+- 0x80244750 reparte malas hierbas nuevas en un campo cada noche, como un porcentaje de su tierra
+  libre sacado de una tabla de seis números de 16 bits para cada valor de la variable 1 (0x804AEEF0
+  en la versión de EE. UU., encontrada por lo que tiene): los dos primeros son el mínimo y el
+  máximo. Sin malas hierbas los deja en 0 mientras está activo y los devuelve al apagarlo. Lo que
+  deja una tormenta (0x80240D14) viene de otro lado y se queda.
+- 0x80244B60 sortea la calidad de una cosecha de 0 a 99 contra `{50, 30, 15, 5}` (16 bits, en
+  0x806B3120); la mejor además necesita la bandera 0x5F9, o sale una por debajo. Las mejores
+  cosechas escribe ahí `{0, 0, 0, 100}` mientras está activo, después de ver que tiene uno u otro.
+- La mochila está en `*(0x806B3B80) + 0x55D5C`: tantas casillas como dice la variable 0x27, de un
+  objeto y una cantidad de 16 bits (-1 una casilla vacía, 99 lo más). Si un objeto se amontona lo
+  dice el bit más bajo de los 16 bits en +0x4A de su registro de 0x50 bytes en
+  `param_la/<idioma>/<male|female>/item/item.dat`, después de tres números de 4 bytes (el juego lee
+  el mismo bit en 0x80156B74).
+- Set amounts escribe el dinero y la estamina donde los miran los otros trucos; el cariño de un
+  aldeano en `*(0x806B3B80) + (n - 1) * 0x400 + 0x1B98` más su lugar en la tabla `0x8050AA24`; la
+  habilidad de una herramienta en su variable, entre los límites de esa variable. Un objeto va a la
+  cola de objetos por dar del juego (`0x80502180 + 0x9C`, 30 pares de un objeto y una cantidad de
+  16 bits, -1 uno vacío), que 0x80122D90 vacía en la mochila (0x8010DC5C, 0x80107E88), y pregunta
+  qué hacer si está llena. Los nombres de los aldeanos salen de
+  `param_la/eng/male/init/valPeopleDataBase.dat` (63 registros de 0x258 bytes al final, el nombre en
+  +0x14).
 
 - Los cuatro trucos de cría hacen lo de los códigos Gecko de TNTkryzt del issue #8, con las funciones
   alrededor de lo que esos códigos cambian. Un animal de la granja guarda en +4020 un puntero a sus
@@ -1010,3 +1112,5 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
 Probado: el dinero, la estamina, la madera, la piedra y el alimento en la nube. Detener el tiempo falta probarlo al aire libre.
 Cariño de los animales más rápido: acariciar a una ardilla salvaje a ×64 (+10 se volvió +640). Cariño
 de los aldeanos más rápido falta probarlo.
+Habilidad con herramientas más rápida: regar a ×4 (+1 se volvió +4). Set amounts: el dinero; dar una
+herramienta (llega sola) y semillas de nabo (se amontonan, y los montones en 99 las subieron a 99).
