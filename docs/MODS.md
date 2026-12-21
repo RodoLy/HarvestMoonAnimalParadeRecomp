@@ -532,8 +532,9 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
   skill in its variable, between that variable's limits. A tool's level is where the game says it
   starts: it loads the table from its data into `*(0x80500E80 + 0xC)` (0x24 bytes a tool; levels 2
   to 5 start at +8, +0xC, +0x10 and +0x14, which 0x80089110 compares the skill with), and each tool
-  has its own: the hoe 0, 150, 2400, 21600 and 43200, the fishing rod 0, 1050, 9000, 48000 and
-  99000. An item's kind is the 16-bit number at +0x44 of its record
+  has its own: the hoe 0, 150, 2400, 21600 and 43200; the sickle, the hammer and the watering can
+  0, 210, 3360, 30240 and 60480; the axe 0, 126, 2016, 8064 and 24192; the fishing rod 0, 1050,
+  9000, 48000 and 99000. An item's kind is the 16-bit number at +0x44 of its record
   in `item.dat` (0 to 5 the six tools, 8 seeds, 11 crops, 16 fish, 17 dishes, 22 ores and gems,
   33 key items...). An item goes in the game's queue of items
   to give (`0x80502180 + 0x9C`, 30 pairs of a 16-bit item and count, -1 an empty one), which
@@ -557,7 +558,12 @@ Faster animal affection: petting a wild chipmunk at ×64 (+10 raised to +640). F
 affection still has to be tried.
 Quick tool skill: watering at ×4 (+1 raised to +4). Set amounts: the money; giving a tool (it comes
 alone) and turnip seeds (they stack, and stacks stay at 99 took them to 99); the hoe at level 4,
-then 5 (the game said the hoe was maxed and gave a Power Berry); fish chosen by their kind.
+then 5 (the game said the hoe was maxed and gave a Power Berry); the level lists of the six tools;
+the watering can's exact skill (5000 is level 3); every kind of item shows its own items, and the
+search finds them by any part of the name, in capitals too; with stacks at 99 off, 3 Rainbow Trout
+gave 3, a Gold Sickle came alone, and 150 Rice Balls asked became 99; the money, the stamina and
+Gill's affection, set to 12345, 50 and 500. Leaving the menu open for minutes makes the game say
+the Wii Remote's communications were interrupted, as on a Wii left alone; A goes back to the game.
 
 ---
 
@@ -1108,7 +1114,8 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
   herramienta es donde el juego dice que empieza: carga la tabla de sus datos en
   `*(0x80500E80 + 0xC)` (0x24 bytes por herramienta; los niveles 2 a 5 empiezan en +8, +0xC,
   +0x10 y +0x14, con los que 0x80089110 compara la habilidad), y cada herramienta tiene
-  los suyos: la azada 0, 150, 2400, 21600 y 43200, la caña 0, 1050, 9000, 48000 y 99000. El tipo de un objeto es el número de 16 bits en +0x44 de su registro en `item.dat` (0 a 5
+  los suyos: la azada 0, 150, 2400, 21600 y 43200; la hoz, el martillo y la regadera 0, 210, 3360,
+  30240 y 60480; el hacha 0, 126, 2016, 8064 y 24192; la caña 0, 1050, 9000, 48000 y 99000. El tipo de un objeto es el número de 16 bits en +0x44 de su registro en `item.dat` (0 a 5
   las seis herramientas, 8 semillas, 11 cosechas, 16 pescados, 17 platos, 22 minerales y gemas, 33
   objetos clave...). Un objeto va a la
   cola de objetos por dar del juego (`0x80502180 + 0x9C`, 30 pares de un objeto y una cantidad de
@@ -1134,4 +1141,9 @@ de los aldeanos más rápido falta probarlo.
 Habilidad con herramientas más rápida: regar a ×4 (+1 se volvió +4). Set amounts: el dinero; dar una
 herramienta (llega sola) y semillas de nabo (se amontonan, y los montones en 99 las subieron a 99);
 la azada al nivel 4 y luego al 5 (el juego dijo que la azada llegó al máximo y dio una Power
-Berry); pescados elegidos por su tipo.
+Berry); las listas de niveles de las seis herramientas; la habilidad exacta de la regadera (5000 es
+el nivel 3); cada tipo de objeto muestra los suyos, y la búsqueda los encuentra por cualquier parte
+del nombre, también en mayúsculas; sin los montones en 99, 3 Rainbow Trout dieron 3, una Gold Sickle
+llegó sola y 150 Rice Balls pedidas se quedaron en 99; el dinero, la estamina y el cariño de Gill, en
+12345, 50 y 500. Dejar el menú abierto unos minutos hace que el juego diga que se cortó la
+comunicación con el mando de Wii, como una Wii que se deja sola; A vuelve al juego.

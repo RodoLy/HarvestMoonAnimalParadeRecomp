@@ -1,5 +1,5 @@
 diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
-index ce7ee94..413247d 100644
+index ce7ee94..5226efd 100644
 --- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
 +++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
 @@ -36,8 +36,51 @@
@@ -108,7 +108,7 @@ index ce7ee94..413247d 100644
              int chosen = 0;
              for (int i = 0; i < static_cast<int>(std::size(kAffectionTimes)); ++i) {
                  if (kAffectionTimes[i] == cheat.times.load(std::memory_order_relaxed)) {
-@@ -216,11 +276,628 @@ bool Always() { return true; }
+@@ -216,11 +276,640 @@ bool Always() { return true; }
  
  const bool kCheatsMenu = (GameMods::RegisterCheatsPanel({"Cheats", Always, DrawCheatsMenu}), true);
  
@@ -671,6 +671,10 @@ index ce7ee94..413247d 100644
 +    ImGui::InputTextWithHint("##filter", "Search by name (in English)", filter, sizeof(filter));
 +    std::string wanted = filter;
 +    std::transform(wanted.begin(), wanted.end(), wanted.begin(), [](unsigned char c) { return std::tolower(c); });
++    // The item picked stays picked only while the list shows it: changing the kind or the search
++    // must not leave Give handing over something the player can no longer see.
++    bool itemShown = false;
++    int shown = 0;
 +    if (ImGui::BeginListBox("##items", ImVec2(ImGui::GetFontSize() * 16.0f, ImGui::GetFontSize() * 8.0f))) {
 +        for (const Named& named : Items()) {
 +            if (!OfKind(named, kItemKinds[kind])) {
@@ -681,13 +685,21 @@ index ce7ee94..413247d 100644
 +            if (!wanted.empty() && lower.find(wanted) == std::string::npos) {
 +                continue;
 +            }
++            ++shown;
 +            ImGui::PushID(named.id);
 +            if (ImGui::Selectable(named.name.c_str(), named.id == item)) {
 +                item = named.id;
 +            }
++            itemShown = itemShown || named.id == item;
 +            ImGui::PopID();
 +        }
 +        ImGui::EndListBox();
++        if (!itemShown) {
++            item = -1;
++        }
++    }
++    if (shown == 0 && !Items().empty()) {
++        ImGui::TextDisabled("No item of this kind has that name.");
 +    }
 +    const bool stacks = item < 0 || Stacks(item);
 +    ImGui::BeginDisabled(!stacks);
@@ -737,7 +749,7 @@ index ce7ee94..413247d 100644
      if (!InfiniteStamina() && !InfiniteMoney() && !InfiniteLumber() && !InfiniteStone() &&
          !InfiniteFeed()) {
          return;
-@@ -250,6 +927,32 @@ void AnimalParadeCheatsEveryFrame() {
+@@ -250,6 +939,32 @@ void AnimalParadeCheatsEveryFrame() {
      }
  }
  
@@ -770,7 +782,7 @@ index ce7ee94..413247d 100644
  // 0x80107944: two seconds of game time. Left out when the field's update calls it and the clock is
  // stopped.
  extern "C" void AnimalParadeClockTick(CpuContext* ctx) {
-@@ -299,6 +1002,8 @@ constexpr uint32_t kDaysGrown = 64u;
+@@ -299,6 +1014,8 @@ constexpr uint32_t kDaysGrown = 64u;
  constexpr uint32_t kGrownUp = 72u;
  constexpr uint32_t kAge = 80u;
  constexpr uint32_t kDaysToBirth = 108u;
@@ -779,7 +791,7 @@ index ce7ee94..413247d 100644
  constexpr uint32_t kBreedCheckReturn = FOREIGN_GAME_ADDR(801B52FC);  // right after the breeding menu's call to the check
  constexpr int32_t kDaysPregnant = 3;
  constexpr uint32_t kGrowsTomorrow = 29;  // the day's +1 makes 30, as the Gecko code sets
-@@ -348,6 +1053,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
+@@ -348,6 +1065,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
      if (data != 0 && On(kNoAging) && AnimalData(animal) == data && Memory::Read32(data + kAge) != age) {
          Memory::Write32(data + kAge, age);
      }
