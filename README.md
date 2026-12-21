@@ -373,6 +373,27 @@ change made for this game), [docs/FUNCTION_MAP.md](docs/FUNCTION_MAP.md) (the fu
 - **The Animal Parade research repository** (decompilation): the disc layout, the original
   file and class names, and the hidden developers' menu.
 
+## Special thanks
+
+- **[WiiCompiled](https://github.com/patchzyy/wiicompiled)** by [patchzyy](https://github.com/patchzyy), for the runtime
+  the whole port is built on.
+- [Berny23](https://github.com/Berny23) for the European release (pull request [#24](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/24)).
+- [xArtXtrAx](https://github.com/xArtXtrAx) for the faster actions fixes ([#3](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/3)), the faster fishing and talks and the
+  affection multipliers ([#9](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/9)), and the faster area changes and startup (pull request [#10](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/10)).
+- TNTkryzt for the Gecko codes the cheats are based on, and [sandwich11132](https://github.com/sandwich11132) and
+  [akuntm99-stack](https://github.com/akuntm99-stack) for bringing them ([#8](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/8), [#22](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/22)). The shorter pregnancy was
+  sandwich11132's idea.
+- [CzArtz](https://github.com/CzArtz) for the wide screen fixes: the dialogue box ([#2](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/2)), the clock and the money,
+  and the wide map ([#13](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/13)).
+- [FarhanHA442](https://github.com/FarhanHA442) for the quick tool skill and for finding that infinite stamina still let
+  you get fatigued ([#19](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/19)).
+- [AgentDavid001](https://github.com/AgentDavid001) for the set amounts panel ([#25](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/25)).
+- [jayadicki](https://github.com/jayadicki) for the save states ([#11](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/11)), [jpya032](https://github.com/jpya032) for the HD textures ([#5](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/5)) and
+  [junnunkarim](https://github.com/junnunkarim) for the Android and Linux builds ([#1](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/1)).
+- [TheGreek52](https://github.com/TheGreek52) for the menus' icons and portraits in wide screen ([#21](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/21), [#23](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/23)).
+- Everyone who reported a crash or a black screen in the issues: those reports fixed it for
+  everyone else.
+
 ## License
 
 GNU General Public License, version 3 or later (GPL-3.0-or-later), like HMMMGC, ModernGekko

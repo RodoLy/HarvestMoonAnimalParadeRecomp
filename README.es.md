@@ -378,6 +378,28 @@ funciones, 17 142 funciones) y [docs/PLAN.md](docs/PLAN.md).
 - **Repositorio de investigación de Animal Parade** (descompilación): la organización del
   disco, los nombres originales de archivos y clases, y el menú de desarrolladores oculto.
 
+## Agradecimientos
+
+- **[WiiCompiled](https://github.com/patchzyy/wiicompiled)**, de [patchzyy](https://github.com/patchzyy), por el runtime
+  sobre el que está hecho todo el port.
+- [Berny23](https://github.com/Berny23) por la versión europea (pull request [#24](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/24)).
+- [xArtXtrAx](https://github.com/xArtXtrAx) por los arreglos de las acciones más rápidas ([#3](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/3)), la pesca y las pláticas
+  más rápidas y los multiplicadores de cariño ([#9](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/9)), y los cambios de zona y el inicio más
+  rápidos (pull request [#10](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/10)).
+- TNTkryzt por los códigos Gecko en los que se basan los trucos, y [sandwich11132](https://github.com/sandwich11132) y
+  [akuntm99-stack](https://github.com/akuntm99-stack) por traerlos ([#8](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/8), [#22](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/22)). El embarazo más corto fue idea de
+  sandwich11132.
+- [CzArtz](https://github.com/CzArtz) por los arreglos de la pantalla ancha: el cuadro de diálogo ([#2](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/2)), el reloj y
+  el dinero, y el mapa ancho ([#13](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/13)).
+- [FarhanHA442](https://github.com/FarhanHA442) por la habilidad con herramientas más rápida y por encontrar que con la
+  energía infinita igual te podías agotar ([#19](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/19)).
+- [AgentDavid001](https://github.com/AgentDavid001) por el panel para poner cantidades ([#25](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/25)).
+- [jayadicki](https://github.com/jayadicki) por los save states ([#11](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/11)), [jpya032](https://github.com/jpya032) por las texturas HD ([#5](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/5)) y
+  [junnunkarim](https://github.com/junnunkarim) por las versiones para Android y Linux ([#1](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/1)).
+- [TheGreek52](https://github.com/TheGreek52) por los iconos y retratos de los menús en pantalla ancha ([#21](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/21), [#23](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/23)).
+- Todos los que reportaron un cierre o una pantalla negra en los issues: esos reportes lo
+  arreglaron para todos los demás.
+
 ## Licencia
 
 GNU General Public License, versión 3 o posterior (GPL-3.0-or-later), igual que HMMMGC,
