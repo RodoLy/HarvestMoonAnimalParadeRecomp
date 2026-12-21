@@ -1,0 +1,1158 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+index f9c1ee6..6296064 100644
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -91,6 +91,7 @@ if (AURORA_ENABLE_GX)
+             lib/webgpu/gpu_cache.cpp
+             lib/webgpu/gpu_prof.cpp
+             lib/gfx/presentation.cpp
++            lib/gfx/second_screen.cpp
+             lib/dawn/BackendBinding.cpp
+             lib/dawn/TracyPlatform.cpp
+     )
+diff --git a/include/aurora/second_screen.h b/include/aurora/second_screen.h
+new file mode 100644
+index 0000000..00f7b77
+--- /dev/null
++++ b/include/aurora/second_screen.h
+@@ -0,0 +1,60 @@
++#ifndef AURORA_SECOND_SCREEN_H
++#define AURORA_SECOND_SCREEN_H
++
++// A second screen: what the game draws between GXBeginSecondScreen() and GXEndSecondScreen()
++// (dolphin/gx/GXAurora.h), shown on a screen of its own, which can be touched.
++//
++// On Windows, Linux and macOS it is a second window, on the other monitor when there is one
++// (full screen there) and beside the game's window otherwise. It never takes the keyboard from the
++// game's window; a click with the left button touches it, the right button is a touch of its own
++// (AURORA_SECOND_SCREEN_BACK). Closing it turns it off until AuroraSecondScreenEnable(true) again.
++//
++// On Android the app shows it on another display (an android.app.Presentation) and hands its
++// surface and its touches over with AuroraSecondScreenSetNativeWindow and
++// AuroraSecondScreenPushTouch.
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef enum {
++  AURORA_SECOND_SCREEN_DOWN = 0,
++  AURORA_SECOND_SCREEN_MOVE = 1,
++  AURORA_SECOND_SCREEN_UP = 2,
++  // The right mouse button on the window (or the app's own "back" on the display).
++  AURORA_SECOND_SCREEN_BACK = 3,
++} AuroraSecondScreenTouchPhase;
++
++typedef struct {
++  // Where, from 0 to 1 across the picture (0, 0 its top left corner); outside it, below 0 or above 1.
++  float x;
++  float y;
++  AuroraSecondScreenTouchPhase phase;
++} AuroraSecondScreenTouch;
++
++// On the desktop, opens (true) or closes (false) the second window. On Android the app decides
++// whether there is a display for it, and this only says whether the game wants one.
++void AuroraSecondScreenEnable(bool enable);
++bool AuroraSecondScreenEnabled(void);
++// There is a screen showing it right now.
++bool AuroraSecondScreenAvailable(void);
++// While the screen cannot be used (paused: the game has nothing to show on it right now), it keeps
++// its last picture in grey, a little faded, or plain grey when it has none.
++void AuroraSecondScreenSetPaused(bool paused);
++// The touches since the last call, oldest first; how many were written.
++uint32_t AuroraSecondScreenPollTouches(AuroraSecondScreenTouch* touches, uint32_t capacity);
++
++// Android: the surface of the display's view (an ANativeWindow*), its size in pixels; null when the
++// surface goes away.
++void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint32_t height);
++// Android: a touch on that view, in its pixels.
++void AuroraSecondScreenPushTouch(float x, float y, AuroraSecondScreenTouchPhase phase);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+index d97b71a..f666eaf 100644
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -105,6 +105,17 @@ extern "C" {
+ /** Revalidates cached texture and TLUT sources against guest memory on next use. No payload. */
+ #define GX_AURORA_INVALIDATE_TEX_ALL 0x0043
+ 
++/**
++ * Begin drawing to the second screen (GXBeginSecondScreen) / back to the frame (GXEndSecondScreen).
++ */
++#define GX_AURORA_BEGIN_SECOND_SCREEN 0x0044
++#define GX_AURORA_END_SECOND_SCREEN 0x0045
++
++/** The part of the second screen's picture draws go to (GXSetSecondScreenInset). Followed by 4 f32. */
++#define GX_AURORA_SET_SECOND_SCREEN_INSET 0x0046
++/** The part of the second screen's picture draws are kept to (GXSetSecondScreenClip). Followed by 4 f32. */
++#define GX_AURORA_SET_SECOND_SCREEN_CLIP 0x0047
++
+ /**
+  * Asynchronous readback of EFB points.
+  *
+@@ -254,6 +265,30 @@ void GXCreateFrameBuffer(u32 width, u32 height);
+  */
+ void GXRestoreFrameBuffer(void);
+ 
++/**
++ * Draw to the second screen until GXEndSecondScreen(): a picture with the frame's proportions that
++ * aurora shows on a second window or display (aurora/second_screen.h). The viewports and scissors
++ * the game sets map onto it as onto the frame (without the wide picture). The first time in a frame
++ * clears it to black, the next times add to it. Ignored inside GXCreateFrameBuffer().
++ */
++void GXBeginSecondScreen(void);
++void GXEndSecondScreen(void);
++
++/**
++ * On the second screen, until it is set back to (0, 0, 1, 1): the viewports and scissors the game
++ * sets map onto a part of the picture instead of all of it, as a smaller picture inside it. left,
++ * top, width and height are shares of the picture's width and height. GXBeginSecondScreen() sets it
++ * back to the whole picture.
++ */
++void GXSetSecondScreenInset(float left, float top, float width, float height);
++
++/**
++ * On the second screen, until it is set back to (0, 0, 1, 1): draws are kept inside this part of the
++ * picture (shares of its width and height), on top of the game's own scissors. GXBeginSecondScreen()
++ * sets it back to the whole picture.
++ */
++void GXSetSecondScreenClip(float left, float top, float width, float height);
++
+ /*
+  * Asynchronous readback APIs
+  *
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 1684c2d..967d0f6 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -11,6 +11,7 @@
+ #include "gfx/frame.hpp"
+ #include "gfx/depth_peek.hpp"
+ #include "gfx/recording.hpp"
++#include "gfx/second_screen.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "gx/command_processor.hpp"
+ #include "gx/fifo.hpp"
+@@ -489,6 +490,7 @@ void shutdown() noexcept {
+   g_metalfxSupported.store(false);
+   g_metalfxStatus.store(AURORA_METALFX_DISABLED);
+   imgui::shutdown();
++  gfx::second_screen::shutdown();
+   gfx::shutdown();
+   webgpu::shutdown();
+ #endif
+@@ -725,6 +727,8 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+       }
+ 
+       if (finalPresent) {
++        // The second screen shows the frame's picture once, with the frame's last present.
++        gfx::second_screen::draw(encoder);
+         webgpu::gpu_prof::frame_end(encoder);
+       }
+       const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
+@@ -800,6 +804,9 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+           break;
+         }
+       }
++      if (finalPresent) {
++        gfx::second_screen::present_after_submit();
++      }
+     };
+ 
+     // Interpolated slots replay the frame with blended transforms and present between frames:
+diff --git a/lib/dolphin/gx/GXAurora.cpp b/lib/dolphin/gx/GXAurora.cpp
+index 974e729..789d99c 100644
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -138,6 +138,32 @@ void GXRestoreFrameBuffer() {
+   aurora::gx::fifo::publish();
+ }
+ 
++void GXBeginSecondScreen() {
++  GX_WRITE_AURORA(GX_AURORA_BEGIN_SECOND_SCREEN);
++  aurora::gx::fifo::publish();
++}
++
++void GXEndSecondScreen() {
++  GX_WRITE_AURORA(GX_AURORA_END_SECOND_SCREEN);
++  aurora::gx::fifo::publish();
++}
++
++void GXSetSecondScreenInset(float left, float top, float width, float height) {
++  GX_WRITE_AURORA(GX_AURORA_SET_SECOND_SCREEN_INSET);
++  GX_WRITE_F32(left);
++  GX_WRITE_F32(top);
++  GX_WRITE_F32(width);
++  GX_WRITE_F32(height);
++}
++
++void GXSetSecondScreenClip(float left, float top, float width, float height) {
++  GX_WRITE_AURORA(GX_AURORA_SET_SECOND_SCREEN_CLIP);
++  GX_WRITE_F32(left);
++  GX_WRITE_F32(top);
++  GX_WRITE_F32(width);
++  GX_WRITE_F32(height);
++}
++
+ AuroraReadbackStream AuroraReadbackCreateStream() { return aurora::gfx::readback::create_stream(); }
+ 
+ void AuroraReadbackDestroyStream(AuroraReadbackStream stream) { aurora::gfx::readback::destroy_stream(stream); }
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 0fc0753..8fc717e 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -23,6 +23,7 @@
+ 
+ #include <array>
+ #include <cstring>
++#include <mutex>
+ #include <new>
+ #include <optional>
+ #include <ranges>
+@@ -47,6 +48,8 @@ struct FrameRecorder {
+   uint32_t drawCallCount = 0;
+   uint32_t mergedDrawCallCount = 0;
+   bool inOffscreen = false;
++  // Between begin_second_screen and end_second_screen: the draws go to the second screen's picture.
++  bool inSecondScreen = false;
+   std::optional<RenderPass> suspendedEfbPass;
+   Viewport suspendedEfbViewport;
+   ClipRect suspendedEfbScissor;
+@@ -525,11 +528,18 @@ void start_offscreen(uint32_t width, uint32_t height) {
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
+ }
+ 
++void resume_suspended_efb();
++
+ void restore_efb() {
+   AURORA_ASSERT(g_recorder.active(), "restore_efb called outside of an active recording frame");
+   AURORA_ASSERT(g_recorder.inOffscreen, "restore_efb called without a suspended EFB pass");
+ 
+   g_recorder.inOffscreen = false;
++  resume_suspended_efb();
++}
++
++// The EFB pass suspend_efb set aside (or a new one on the same targets) takes the draws again.
++void resume_suspended_efb() {
+   if (g_recorder.suspendedEfbPass) {
+     current_render_passes().emplace_back(std::move(*g_recorder.suspendedEfbPass));
+     g_recorder.suspendedEfbPass.reset();
+@@ -552,6 +562,51 @@ void restore_efb() {
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
+ }
+ 
++// The second screen's picture (second_screen.hpp): kept from frame to frame, cleared by the first
++// segment of each frame that draws to it.
++std::mutex g_secondScreenMutex;
++webgpu::TextureWithSampler g_secondScreenColor;
++uint64_t g_secondScreenClearedFrame = UINT64_MAX;
++
++webgpu::TextureWithSampler& second_screen_color(uint32_t width, uint32_t height) {
++  const auto format = webgpu::g_graphicsConfig.surfaceConfiguration.format;
++  std::lock_guard lock(g_secondScreenMutex);
++  if (!g_secondScreenColor.texture || g_secondScreenColor.size.width != width ||
++      g_secondScreenColor.size.height != height || g_secondScreenColor.format != format) {
++    const wgpu::Extent3D size{width, height, 1};
++    const wgpu::TextureDescriptor desc{
++        .label = "Second Screen Color",
++        .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding |
++                 wgpu::TextureUsage::CopySrc,
++        .dimension = wgpu::TextureDimension::e2D,
++        .size = size,
++        .format = format,
++        .mipLevelCount = 1,
++        .sampleCount = 1,
++    };
++    auto texture = webgpu::g_device.CreateTexture(&desc);
++    auto view = texture.CreateView();
++    const wgpu::SamplerDescriptor samplerDesc{
++        .label = "Second Screen Sampler",
++        .addressModeU = wgpu::AddressMode::ClampToEdge,
++        .addressModeV = wgpu::AddressMode::ClampToEdge,
++        .addressModeW = wgpu::AddressMode::ClampToEdge,
++        .magFilter = wgpu::FilterMode::Linear,
++        .minFilter = wgpu::FilterMode::Linear,
++        .mipmapFilter = wgpu::MipmapFilterMode::Linear,
++    };
++    g_secondScreenColor = webgpu::TextureWithSampler{
++        .texture = std::move(texture),
++        .view = std::move(view),
++        .size = size,
++        .format = format,
++        .sampler = webgpu::g_device.CreateSampler(&samplerDesc),
++    };
++    g_secondScreenClearedFrame = UINT64_MAX;
++  }
++  return g_secondScreenColor;
++}
++
+ void enqueue_op(FramePacket& frame, uint32_t opIndex) {
+   if (opIndex >= frame.ops.size() || g_recorder.suppressRenderWorker) {
+     return;
+@@ -645,6 +700,7 @@ void shutdown_recording() {
+   g_recorder.offscreenDepth = {};
+   g_recorder.suspendedEfbPass.reset();
+   g_recorder.inOffscreen = false;
++  g_recorder.inSecondScreen = false;
+   g_recorder.packet = nullptr;
+   g_recorder.frameSlot = 0;
+   g_recorder.suppressRenderWorker = false;
+@@ -959,6 +1015,63 @@ void queue_palette_conv(tex_palette_conv::ConvRequest req) {
+ 
+ bool is_offscreen() noexcept { return g_recorder.inOffscreen; }
+ 
++bool is_second_screen() noexcept { return g_recorder.inSecondScreen; }
++
++bool begin_second_screen(uint32_t width, uint32_t height) {
++  if (width == 0 || height == 0 || !g_recorder.active() || g_recorder.currentRenderPass == UINT32_MAX ||
++      g_recorder.inOffscreen || g_recorder.inSecondScreen) {
++    return false;
++  }
++  const auto& color = second_screen_color(width, height);
++  const auto depth = get_offscreen_textures(width, height).depth;
++  suspend_efb();
++
++  RenderPass pass{
++      .label = pass_label("Second screen"),
++      .depthStencilView = depth.view,
++      .depthStencilFormat = depth.format,
++      .msaaSamples = 1,
++      .clearDepthValue = gx::UseReversedZ ? 0.f : 1.f,
++      .clearDepth = true,
++      .hasDepth = true,
++      .hasStencil = false,
++  };
++  set_single_color_target(pass, color.format, {width, height}, color.view);
++  auto& target = pass.colorAttachments[SceneColorAttachmentIndex];
++  const uint64_t frameId = current_frame_packet().frameId;
++  const bool first = g_secondScreenClearedFrame != frameId;
++  g_secondScreenClearedFrame = frameId;
++  target.clear = first;
++  target.loadOp = first ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
++  target.clearValue = {0.f, 0.f, 0.f, 1.f};
++  current_render_passes().emplace_back(std::move(pass));
++  ++g_recorder.currentRenderPass;
++  g_recorder.inSecondScreen = true;
++
++  g_recorder.cachedViewport = {0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f};
++  g_recorder.cachedScissor = {0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height)};
++  push_command(CommandType::SetViewport, Command::Data{.setViewport = g_recorder.cachedViewport});
++  push_command(CommandType::SetScissor, Command::Data{.setScissor = g_recorder.cachedScissor});
++  return true;
++}
++
++void end_second_screen() {
++  if (!g_recorder.inSecondScreen) {
++    return;
++  }
++  auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++  // Nothing reads it back within the frame, but the window shows it.
++  pass.discardable = false;
++  enqueue_pass(current_frame_packet(), g_recorder.currentRenderPass);
++  g_recorder.inSecondScreen = false;
++  resume_suspended_efb();
++}
++
++webgpu::TextureWithSampler second_screen_picture() {
++  std::lock_guard lock(g_secondScreenMutex);
++  return g_secondScreenColor;
++}
++
+ bool has_normal_attachment() noexcept {
+   CHECK(g_recorder.currentRenderPass != UINT32_MAX, "has_normal_attachment called outside of a frame");
+   const auto& pass = current_render_passes()[g_recorder.currentRenderPass];
+@@ -1251,6 +1364,9 @@ void finish() {
+   if (!g_recorder.active()) {
+     return;
+   }
++  if (g_recorder.inSecondScreen) {
++    end_second_screen();
++  }
+   AURORA_ASSERT(!g_recorder.inOffscreen, "finish called while offscreen rendering is active");
+   if (g_recorder.currentRenderPass != UINT32_MAX) {
+     auto& frame = current_frame_packet();
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index f02f09f..e03d3d0 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -73,6 +73,13 @@ void end_color_pass();
+ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size);
+ void begin_offscreen(uint32_t width, uint32_t height);
+ void end_offscreen();
++// The second screen (second_screen.hpp): the draws between the two go to its picture, which keeps
++// from frame to frame; the first of a frame clears it. Not inside an offscreen pass.
++bool begin_second_screen(uint32_t width, uint32_t height);
++void end_second_screen();
++bool is_second_screen() noexcept;
++// The picture as it stands (no texture until something was drawn to it).
++webgpu::TextureWithSampler second_screen_picture();
+ bool has_normal_attachment() noexcept;
+ RenderTargetLayout get_render_target_layout() noexcept;
+ namespace tex_palette_conv {
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+new file mode 100644
+index 0000000..c7eec13
+--- /dev/null
++++ b/lib/gfx/second_screen.cpp
+@@ -0,0 +1,395 @@
++#include "second_screen.hpp"
++
++#include "recording.hpp"
++#include "../internal.hpp"
++#include "../webgpu/gpu.hpp"
++#include "../window.hpp"
++
++#include <aurora/second_screen.h>
++#include <aurora/webgpu.hpp>
++
++#include <SDL3/SDL_events.h>
++#include <SDL3/SDL_video.h>
++
++#include <algorithm>
++#include <atomic>
++#include <mutex>
++#include <array>
++#include <vector>
++
++namespace aurora::gfx::second_screen {
++namespace {
++constexpr Module Log{"aurora::second_screen"};
++
++// What the game asked for (AuroraSecondScreenEnable, AuroraSecondScreenSetPaused).
++std::atomic_bool g_wanted{false};
++std::atomic_bool g_paused{false};
++
++// The surface and how it is set up: the render worker draws to it while the event thread (desktop)
++// or the app's UI thread (Android) makes it, resizes it or lets it go.
++std::mutex g_surfaceMutex;
++wgpu::Surface g_surface;
++wgpu::SurfaceConfiguration g_configuration{};
++bool g_configured = false;
++uint32_t g_pendingWidth = 0;
++uint32_t g_pendingHeight = 0;
++// Where the picture went the last time it was drawn, in the surface's pixels, so that a touch can
++// be placed on it.
++webgpu::Viewport g_shownAt{};
++uint32_t g_shownWidth = 0;
++uint32_t g_shownHeight = 0;
++// The texture the render worker got from the surface, to present once the frame is submitted.
++wgpu::Texture g_acquired;
++
++std::mutex g_touchMutex;
++std::vector<AuroraSecondScreenTouch> g_touches;
++
++// The desktop window (only touched on the event thread).
++SDL_Window* g_window = nullptr;
++SDL_WindowID g_windowId = 0;
++bool g_mouseDown = false;
++
++bool available_locked() noexcept { return g_surface && g_configured; }
++
++void push_touch(float pixelX, float pixelY, AuroraSecondScreenTouchPhase phase) noexcept {
++  float x = -1.f;
++  float y = -1.f;
++  {
++    std::lock_guard lock(g_surfaceMutex);
++    if (g_shownAt.width > 0.f && g_shownAt.height > 0.f) {
++      x = (pixelX - g_shownAt.left) / g_shownAt.width;
++      y = (pixelY - g_shownAt.top) / g_shownAt.height;
++    }
++  }
++  std::lock_guard lock(g_touchMutex);
++  // A frame that cannot keep up does not let the queue grow without end: the oldest moves go first.
++  if (g_touches.size() >= 256) {
++    g_touches.erase(g_touches.begin(), g_touches.begin() + 128);
++  }
++  g_touches.push_back({x, y, phase});
++}
++
++// The surface is (re)configured at the next draw, on the render worker, at this size.
++void request_size(uint32_t width, uint32_t height) noexcept {
++  std::lock_guard lock(g_surfaceMutex);
++  g_pendingWidth = width;
++  g_pendingHeight = height;
++  g_configured = false;
++}
++
++void set_surface(wgpu::Surface surface, uint32_t width, uint32_t height) noexcept {
++  std::lock_guard lock(g_surfaceMutex);
++  if (g_surface && g_configured) {
++    g_surface.Unconfigure();
++  }
++  g_acquired = {};
++  g_surface = std::move(surface);
++  g_configured = false;
++  g_pendingWidth = width;
++  g_pendingHeight = height;
++  g_shownAt = {};
++}
++
++#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS)
++void close_window() noexcept {
++  if (g_window == nullptr) {
++    return;
++  }
++  // The render worker may be drawing to the surface: it goes first, under the lock.
++  set_surface({}, 0, 0);
++  SDL_DestroyWindow(g_window);
++  g_window = nullptr;
++  g_windowId = 0;
++  g_mouseDown = false;
++}
++
++void open_window() noexcept {
++  SDL_Window* primary = window::get_sdl_window();
++  if (primary == nullptr || !webgpu::g_instance || !webgpu::g_device) {
++    return;
++  }
++  // On the other monitor when there is one, filling it; beside the game's window otherwise.
++  int displayCount = 0;
++  SDL_DisplayID* displays = SDL_GetDisplays(&displayCount);
++  const SDL_DisplayID primaryDisplay = SDL_GetDisplayForWindow(primary);
++  SDL_DisplayID other = 0;
++  for (int i = 0; displays != nullptr && i < displayCount; ++i) {
++    if (displays[i] != primaryDisplay) {
++      other = displays[i];
++      break;
++    }
++  }
++  SDL_free(displays);
++
++  const auto props = SDL_CreateProperties();
++  SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Second screen");
++  SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
++  SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
++  // A click on it must not take the keyboard away from the game's window.
++  SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
++  if (other != 0) {
++    SDL_Rect bounds{};
++    SDL_GetDisplayBounds(other, &bounds);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, bounds.x);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, bounds.y);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, bounds.w);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, bounds.h);
++    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
++  } else {
++    // One monitor: beside the game's window when there is room on the screen, otherwise in the
++    // screen's lower right corner, over the game and kept above it (a click on it does not take
++    // the focus, so the game's window would cover it again).
++    int x = 0;
++    int y = 0;
++    int width = 0;
++    int height = 0;
++    SDL_GetWindowPosition(primary, &x, &y);
++    SDL_GetWindowSize(primary, &width, &height);
++    SDL_Rect usable{};
++    if (!SDL_GetDisplayUsableBounds(primaryDisplay, &usable) || usable.w <= 0 || usable.h <= 0) {
++      SDL_GetDisplayBounds(primaryDisplay, &usable);
++    }
++    int w = 640;
++    int h = 448;
++    constexpr int kGap = 8;
++    constexpr int kTitleBar = 32;
++    int left = x + width + kGap;
++    int top = y;
++    bool over = false;
++    if (usable.w > 0 && left + w > usable.x + usable.w) {
++      if (x - kGap - w >= usable.x) {
++        left = x - kGap - w;
++      } else {
++        // Over the game: a third of the screen's width at most.
++        w = std::min(w, std::max(320, usable.w / 3));
++        h = w * 448 / 640;
++        left = usable.x + usable.w - w - kGap;
++        top = usable.y + usable.h - h - kGap;
++        over = true;
++      }
++    }
++    if (usable.h > 0) {
++      top = std::clamp(top, usable.y + kTitleBar, std::max(usable.y + kTitleBar, usable.y + usable.h - h));
++    }
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, left);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, top);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w);
++    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h);
++    if (over) {
++      SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_ALWAYS_ON_TOP_BOOLEAN, true);
++    }
++  }
++#if defined(SDL_PLATFORM_MACOS)
++  SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_METAL_BOOLEAN, true);
++#endif
++  g_window = SDL_CreateWindowWithProperties(props);
++  SDL_DestroyProperties(props);
++  if (g_window == nullptr) {
++    Log.warn("Could not open the second window: {}", SDL_GetError());
++    g_wanted.store(false, std::memory_order_relaxed);
++    return;
++  }
++  g_windowId = SDL_GetWindowID(g_window);
++  auto surface = webgpu::create_window_surface(webgpu::g_instance, g_window, "Second screen surface");
++  if (!surface) {
++    Log.warn("Could not make a surface for the second window");
++    SDL_DestroyWindow(g_window);
++    g_window = nullptr;
++    g_windowId = 0;
++    g_wanted.store(false, std::memory_order_relaxed);
++    return;
++  }
++  int pixelWidth = 0;
++  int pixelHeight = 0;
++  SDL_GetWindowSizeInPixels(g_window, &pixelWidth, &pixelHeight);
++  set_surface(std::move(surface), static_cast<uint32_t>(std::max(pixelWidth, 1)),
++              static_cast<uint32_t>(std::max(pixelHeight, 1)));
++  SDL_ShowWindow(g_window);
++  Log.info("Second window open ({}x{}{})", pixelWidth, pixelHeight, other != 0 ? ", on the other monitor" : "");
++}
++#endif
++
++} // namespace
++
++void update_window() noexcept {
++#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS)
++  const bool wanted = g_wanted.load(std::memory_order_relaxed);
++  if (wanted && g_window == nullptr) {
++    open_window();
++  } else if (!wanted && g_window != nullptr) {
++    close_window();
++  }
++#endif
++}
++
++bool handle_event(const SDL_Event& event) noexcept {
++  if (g_window == nullptr || SDL_GetWindowFromEvent(&event) != g_window) {
++    return false;
++  }
++  const float density = std::max(SDL_GetWindowPixelDensity(g_window), 0.01f);
++  switch (event.type) {
++  case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
++    // Closing it turns it off (the game can turn it on again).
++    g_wanted.store(false, std::memory_order_relaxed);
++    break;
++  case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
++    request_size(static_cast<uint32_t>(std::max(event.window.data1, 1)),
++                 static_cast<uint32_t>(std::max(event.window.data2, 1)));
++    break;
++  case SDL_EVENT_MOUSE_BUTTON_DOWN:
++    if (event.button.button == SDL_BUTTON_LEFT) {
++      g_mouseDown = true;
++      push_touch(event.button.x * density, event.button.y * density, AURORA_SECOND_SCREEN_DOWN);
++    } else if (event.button.button == SDL_BUTTON_RIGHT) {
++      push_touch(event.button.x * density, event.button.y * density, AURORA_SECOND_SCREEN_BACK);
++    }
++    break;
++  case SDL_EVENT_MOUSE_MOTION:
++    if (g_mouseDown) {
++      push_touch(event.motion.x * density, event.motion.y * density, AURORA_SECOND_SCREEN_MOVE);
++    }
++    break;
++  case SDL_EVENT_MOUSE_BUTTON_UP:
++    if (event.button.button == SDL_BUTTON_LEFT && g_mouseDown) {
++      g_mouseDown = false;
++      push_touch(event.button.x * density, event.button.y * density, AURORA_SECOND_SCREEN_UP);
++    }
++    break;
++  default:
++    break;
++  }
++  return true;
++}
++
++void draw(const wgpu::CommandEncoder& encoder) noexcept {
++  std::lock_guard lock(g_surfaceMutex);
++  g_acquired = {};
++  if (!g_surface) {
++    return;
++  }
++  if (!g_configured) {
++    if (g_pendingWidth == 0 || g_pendingHeight == 0) {
++      return;
++    }
++    g_configured = webgpu::configure_extra_surface(g_surface, g_pendingWidth, g_pendingHeight, g_configuration);
++    if (!g_configured) {
++      // It would fail the same way every frame.
++      g_surface = {};
++      return;
++    }
++  }
++  const auto picture = second_screen_picture();
++  wgpu::SurfaceTexture surfaceTexture;
++  g_surface.GetCurrentTexture(&surfaceTexture);
++  if (surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
++      surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) {
++    if (surfaceTexture.status == wgpu::SurfaceGetCurrentTextureStatus::Outdated ||
++        surfaceTexture.status == wgpu::SurfaceGetCurrentTextureStatus::Lost) {
++      g_configured = false;
++      g_pendingWidth = g_configuration.width;
++      g_pendingHeight = g_configuration.height;
++    }
++    return;
++  }
++  g_acquired = std::move(surfaceTexture.texture);
++  const auto view = g_acquired.CreateView();
++  // Paused, the picture is drawn in grey on grey: the screen shows it cannot be used right now.
++  const bool paused = g_paused.load(std::memory_order_relaxed);
++  const double background = paused ? 0.2 : 0.0;
++  const std::array attachments{
++      wgpu::RenderPassColorAttachment{
++          .view = view,
++          .loadOp = wgpu::LoadOp::Clear,
++          .storeOp = wgpu::StoreOp::Store,
++          .clearValue = {background, background, background, 1.0},
++      },
++  };
++  const wgpu::RenderPassDescriptor descriptor{
++      .label = "Second screen present",
++      .colorAttachmentCount = attachments.size(),
++      .colorAttachments = attachments.data(),
++  };
++  const auto pass = encoder.BeginRenderPass(&descriptor);
++  if (picture.texture && picture.sampler) {
++    g_shownAt = webgpu::calculate_present_viewport(g_configuration.width, g_configuration.height, picture.size.width,
++                                                   picture.size.height);
++    g_shownWidth = g_configuration.width;
++    g_shownHeight = g_configuration.height;
++    if (g_shownAt.width > 0.f && g_shownAt.height > 0.f) {
++      pass.SetPipeline(paused ? webgpu::g_CopyGreyPipeline : webgpu::g_CopyPipeline);
++      pass.SetBindGroup(0, webgpu::create_copy_bind_group(picture), 0, nullptr);
++      pass.SetViewport(g_shownAt.left, g_shownAt.top, g_shownAt.width, g_shownAt.height, 0.f, 1.f);
++      pass.Draw(3);
++    }
++  }
++  pass.End();
++}
++
++void present_after_submit() noexcept {
++  std::lock_guard lock(g_surfaceMutex);
++  if (g_acquired && g_surface) {
++    if (!g_surface.Present()) {
++      g_configured = false;
++      g_pendingWidth = g_configuration.width;
++      g_pendingHeight = g_configuration.height;
++    }
++  }
++  g_acquired = {};
++}
++
++void shutdown() noexcept {
++#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS)
++  close_window();
++#endif
++  set_surface({}, 0, 0);
++}
++
++} // namespace aurora::gfx::second_screen
++
++using namespace aurora::gfx::second_screen;
++
++extern "C" {
++
++void AuroraSecondScreenEnable(bool enable) { g_wanted.store(enable, std::memory_order_relaxed); }
++
++bool AuroraSecondScreenEnabled(void) { return g_wanted.load(std::memory_order_relaxed); }
++
++void AuroraSecondScreenSetPaused(bool paused) { g_paused.store(paused, std::memory_order_relaxed); }
++
++bool AuroraSecondScreenAvailable(void) {
++  std::lock_guard lock(g_surfaceMutex);
++  return g_surface && (g_configured || (g_pendingWidth != 0 && g_pendingHeight != 0));
++}
++
++uint32_t AuroraSecondScreenPollTouches(AuroraSecondScreenTouch* touches, uint32_t capacity) {
++  std::lock_guard lock(g_touchMutex);
++  const auto count = static_cast<uint32_t>(std::min<size_t>(capacity, g_touches.size()));
++  if (touches != nullptr) {
++    std::copy_n(g_touches.begin(), count, touches);
++  }
++  g_touches.erase(g_touches.begin(), g_touches.begin() + count);
++  return count;
++}
++
++void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint32_t height) {
++  if (nativeWindow == nullptr || !aurora::webgpu::g_instance) {
++    set_surface({}, 0, 0);
++    return;
++  }
++#if defined(SDL_PLATFORM_ANDROID)
++  wgpu::SurfaceSourceAndroidNativeWindow source;
++  source.window = nativeWindow;
++  const wgpu::SurfaceDescriptor descriptor{
++      .nextInChain = &source,
++      .label = "Second screen surface",
++  };
++  set_surface(aurora::webgpu::g_instance.CreateSurface(&descriptor), width, height);
++#else
++  (void)width;
++  (void)height;
++#endif
++}
++
++void AuroraSecondScreenPushTouch(float x, float y, AuroraSecondScreenTouchPhase phase) { push_touch(x, y, phase); }
++
++} // extern "C"
+diff --git a/lib/gfx/second_screen.hpp b/lib/gfx/second_screen.hpp
+new file mode 100644
+index 0000000..2fe0ea0
+--- /dev/null
++++ b/lib/gfx/second_screen.hpp
+@@ -0,0 +1,20 @@
++#pragma once
++
++#include <webgpu/webgpu_cpp.h>
++
++union SDL_Event;
++
++// The second screen (aurora/second_screen.h): its window or display, its surface and its touches.
++namespace aurora::gfx::second_screen {
++
++// The thread that polls SDL's events: opens or closes the desktop window as asked.
++void update_window() noexcept;
++// One of SDL's events, before the primary window handles it: whether it was the second window's.
++bool handle_event(const SDL_Event& event) noexcept;
++// The render worker, after the frame's last present was drawn: draws the second screen's picture to
++// its surface (present_after_submit shows it once the encoder is submitted).
++void draw(const wgpu::CommandEncoder& encoder) noexcept;
++void present_after_submit() noexcept;
++void shutdown() noexcept;
++
++} // namespace aurora::gfx::second_screen
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 48ac63e..57ed621 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1,5 +1,6 @@
+ #include "command_processor.hpp"
+ 
++#include "../dolphin/vi/vi_internal.hpp"
+ #include "../gfx/recording.hpp"
+ #include "../internal.hpp"
+ #include "dolphin/gd/GDGeometry.h"
+@@ -1156,6 +1157,55 @@ void handle_aurora(ByteReader& reader) noexcept {
+     gfx::begin_offscreen(width, height);
+   } else if (subCmd == GX_AURORA_END_OFFSCREEN) {
+     gfx::end_offscreen();
++  } else if (subCmd == GX_AURORA_BEGIN_SECOND_SCREEN || subCmd == GX_AURORA_END_SECOND_SCREEN) {
++    // The second screen's picture has the frame's own proportions, at the frame buffer's height, so the
++    // game's viewports and scissors map onto it as onto the frame, without the wide picture.
++    bool switched = false;
++    if (subCmd == GX_AURORA_BEGIN_SECOND_SCREEN) {
++      g_gxState.secondScreenInset[0] = 0.f;
++      g_gxState.secondScreenInset[1] = 0.f;
++      g_gxState.secondScreenInset[2] = 1.f;
++      g_gxState.secondScreenInset[3] = 1.f;
++      g_gxState.secondScreenClip[0] = 0.f;
++      g_gxState.secondScreenClip[1] = 0.f;
++      g_gxState.secondScreenClip[2] = 1.f;
++      g_gxState.secondScreenClip[3] = 1.f;
++      const auto [logicalWidth, logicalHeight] = vi::visible_fb_size();
++      const auto frameBuffer = webgpu::frame_buffer_size();
++      if (logicalWidth != 0 && logicalHeight != 0 && frameBuffer.height != 0) {
++        // A game drawing for a wider screen than its frame (16:9 on a 4:3 frame) squeezes its 2D
++        // towards the middle: the picture shows that middle part, at the proportions a frame of
++        // the game's own shape is shown at.
++        const float frameAspect = static_cast<float>(logicalWidth) / static_cast<float>(logicalHeight);
++        const float gameAspect = g_gxState.wideGameAspect;
++        g_gxState.secondScreenShare = gameAspect > frameAspect ? std::clamp(frameAspect / gameAspect, 0.5f, 1.f) : 1.f;
++        float shownAspect = frameAspect * vi::present_aspect_correction();
++        if (!(shownAspect > 0.f)) {
++          shownAspect = frameAspect;
++        }
++        const u32 height = std::max<u32>(frameBuffer.height, logicalHeight);
++        const u32 width = static_cast<u32>(std::lround(static_cast<double>(height) * shownAspect));
++        switched = gfx::begin_second_screen(width, height);
++      }
++    } else if (gfx::is_second_screen()) {
++      gfx::end_second_screen();
++      switched = true;
++    }
++    if (switched) {
++      set_logical_viewport(g_gxState.logicalViewport);
++      set_logical_scissor(g_gxState.logicalScissor);
++      g_gxState.dirty |= DirtyPipeline | DirtyUniform;
++    }
++  } else if (subCmd == GX_AURORA_SET_SECOND_SCREEN_INSET || subCmd == GX_AURORA_SET_SECOND_SCREEN_CLIP) {
++    for (float& share : subCmd == GX_AURORA_SET_SECOND_SCREEN_INSET ? g_gxState.secondScreenInset
++                                                                     : g_gxState.secondScreenClip) {
++      share = reader.read<f32>();
++    }
++    if (gfx::is_second_screen()) {
++      set_logical_viewport(g_gxState.logicalViewport);
++      set_logical_scissor(g_gxState.logicalScissor);
++      g_gxState.dirty |= DirtyUniform;
++    }
+   } else if (subCmd == GX_AURORA_DESTROY_TEXOBJ) {
+     evict_texture_object(reader.read<u32>());
+   } else if (subCmd == GX_AURORA_DESTROY_TLUT) {
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index af4c7ed..d21dd43 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -358,7 +358,7 @@ void release_wide_draws() noexcept {
+ 
+ float wide_frame_factor() noexcept {
+   const float gameAspect = g_gxState.wideGameAspect;
+-  if (!(gameAspect > 0.f) || gfx::is_offscreen()) {
++  if (!(gameAspect > 0.f) || gfx::is_offscreen() || gfx::is_second_screen()) {
+     return 1.f;
+   }
+   const auto [fbWidth, fbHeight] = vi::configured_fb_size();
+@@ -399,22 +399,35 @@ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcep
+     return logicalViewport;
+   }
+ 
+-  const auto [logicalFbWidth, logicalFbHeight] = logical_fb_size();
++  // The second screen's picture is the part of the frame the display shows (an EFB of 448 lines in
++  // a 528-line frame buffer fills it).
++  const auto [logicalFbWidth, logicalFbHeight] = gfx::is_second_screen() ? vi::visible_fb_size() : logical_fb_size();
+   const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
+   if (logicalFbWidth == 0 || logicalFbHeight == 0 || targetWidth == 0 || targetHeight == 0) {
+     return logicalViewport;
+   }
+ 
+-  const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
++  const float share = gfx::is_second_screen() ? g_gxState.secondScreenShare : 1.f;
++  const float scaleX = static_cast<float>(targetWidth) / (static_cast<float>(logicalFbWidth) * share);
+   const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
+-  return {
+-      .left = logicalViewport.left * scaleX,
++  const float shiftX = static_cast<float>(logicalFbWidth) * (1.f - share) * 0.5f;
++  gfx::Viewport mapped{
++      .left = (logicalViewport.left - shiftX) * scaleX,
+       .top = logicalViewport.top * scaleY,
+       .width = logicalViewport.width * scaleX,
+       .height = logicalViewport.height * scaleY,
+       .znear = logicalViewport.znear,
+       .zfar = logicalViewport.zfar,
+   };
++  if (gfx::is_second_screen()) {
++    // A smaller picture inside the second screen's (GXSetSecondScreenInset).
++    const float* inset = g_gxState.secondScreenInset;
++    mapped.left = inset[0] * static_cast<float>(targetWidth) + mapped.left * inset[2];
++    mapped.top = inset[1] * static_cast<float>(targetHeight) + mapped.top * inset[3];
++    mapped.width *= inset[2];
++    mapped.height *= inset[3];
++  }
++  return mapped;
+ }
+ 
+ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept {
+@@ -422,19 +435,38 @@ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept
+     return logicalScissor;
+   }
+ 
+-  const auto [logicalFbWidth, logicalFbHeight] = logical_fb_size();
++  // The second screen's picture is the part of the frame the display shows (an EFB of 448 lines in
++  // a 528-line frame buffer fills it).
++  const auto [logicalFbWidth, logicalFbHeight] = gfx::is_second_screen() ? vi::visible_fb_size() : logical_fb_size();
+   const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
+   if (logicalFbWidth == 0 || logicalFbHeight == 0 || targetWidth == 0 || targetHeight == 0) {
+     return logicalScissor;
+   }
+ 
+-  const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
++  const float share = gfx::is_second_screen() ? g_gxState.secondScreenShare : 1.f;
++  const float scaleX = static_cast<float>(targetWidth) / (static_cast<float>(logicalFbWidth) * share);
+   const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
+-
+-  float left = static_cast<float>(logicalScissor.x) * scaleX;
+-  const float top = static_cast<float>(logicalScissor.y) * scaleY;
+-  float right = static_cast<float>(logicalScissor.x + logicalScissor.width) * scaleX;
+-  const float bottom = static_cast<float>(logicalScissor.y + logicalScissor.height) * scaleY;
++  const float shiftX = static_cast<float>(logicalFbWidth) * (1.f - share) * 0.5f;
++
++  float left = (static_cast<float>(logicalScissor.x) - shiftX) * scaleX;
++  float top = static_cast<float>(logicalScissor.y) * scaleY;
++  float right = (static_cast<float>(logicalScissor.x + logicalScissor.width) - shiftX) * scaleX;
++  float bottom = static_cast<float>(logicalScissor.y + logicalScissor.height) * scaleY;
++  if (gfx::is_second_screen()) {
++    // A smaller picture inside the second screen's (GXSetSecondScreenInset), clipped to it.
++    const float* inset = g_gxState.secondScreenInset;
++    const float width = static_cast<float>(targetWidth);
++    const float height = static_cast<float>(targetHeight);
++    left = std::max(inset[0] * width, inset[0] * width + left * inset[2]);
++    right = std::min((inset[0] + inset[2]) * width, inset[0] * width + right * inset[2]);
++    top = std::max(inset[1] * height, inset[1] * height + top * inset[3]);
++    bottom = std::min((inset[1] + inset[3]) * height, inset[1] * height + bottom * inset[3]);
++    const float* clip = g_gxState.secondScreenClip;
++    left = std::max(left, clip[0] * width);
++    right = std::min(right, (clip[0] + clip[2]) * width);
++    top = std::max(top, clip[1] * height);
++    bottom = std::min(bottom, (clip[1] + clip[3]) * height);
++  }
+   // Wide picture keeps the game's own frame in the middle of a wider one, so a scissor that does not
+   // span the frame moves towards the middle together with what it clips.
+   if (const float wide = wide_picture_factor();
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index a3fa620..5f9c3a3 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -453,6 +453,15 @@ struct GXState {
+   AuroraViewportPolicy viewportPolicy = AURORA_VIEWPORT_FIT;
+   // Wide picture (AuroraSetWidePicture): the shape the game draws for, or 0 when it is off.
+   float wideGameAspect = 0.f;
++  // On the second screen (GXBeginSecondScreen): the share of the frame's width its picture shows,
++  // around the middle. A game drawing for a wider screen squeezes its 2D towards the middle, and the
++  // second screen shows that part at the game's own proportions.
++  float secondScreenShare = 1.f;
++  // On the second screen (GXSetSecondScreenInset): the part of its picture the game's viewports and
++  // scissors map onto, as shares of the picture (left, top, width, height).
++  float secondScreenInset[4] = {0.f, 0.f, 1.f, 1.f};
++  // On the second screen (GXSetSecondScreenClip): the part of its picture draws are kept to.
++  float secondScreenClip[4] = {0.f, 0.f, 1.f, 1.f};
+   // Whether the orthographic draw being submitted covers the whole width of the frame.
+   bool orthoDrawFillsWidth = false;
+   // Whether the orthographic draw being submitted lies clear of every place the frame before
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 660b70b..d11e2ac 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -60,6 +60,7 @@ TextureWithSampler g_normalBuffer;
+ static wgpu::BindGroupLayout g_CopyBindGroupLayout;
+ wgpu::RenderPipeline g_CopyPipeline;
+ wgpu::RenderPipeline g_CopyDimmedPipeline;
++wgpu::RenderPipeline g_CopyGreyPipeline;
+ wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
+ wgpu::BindGroup g_CopyBindGroup;
+ static AuroraSampler g_Resampler = SAMPLER_BILINEAR;
+@@ -484,6 +485,14 @@ fn fs_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
+     return vec4(color.rgb, 1.0);
+ }
+ 
++// Mostly grey, a little darker, with some of its colour left: a picture that cannot be used right now.
++@fragment
++fn fs_grey(in: VertexOutput) -> @location(0) vec4<f32> {
++    let color = textureSample(efb_texture, efb_sampler, in.uv);
++    let grey = dot(color.rgb, vec3(0.299, 0.587, 0.114));
++    return vec4(mix(color.rgb, vec3(grey), 0.65) * 0.85, 1.0);
++}
++
+ @fragment
+ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+     return textureSample(efb_texture, efb_sampler, in.uv);
+@@ -572,6 +581,7 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+ 	},
+   };
+   g_CopyDimmedPipeline = make_copy_pipeline("XFB Dimmed Copy Pipeline", "fs_opaque", &dimmingBlend);
++  g_CopyGreyPipeline = make_copy_pipeline("XFB Grey Copy Pipeline", "fs_grey", nullptr);
+ 
+   const wgpu::BlendState premultipliedAlphaBlend{
+       .color =
+@@ -675,6 +685,46 @@ void create_resample_pipeline() {
+   g_ResampleUniformBuffer = g_device.CreateBuffer(&uniformBufferDescriptor);
+ }
+ 
++bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint32_t height,
++                             wgpu::SurfaceConfiguration& configuration) {
++  if (!surface || !g_adapter || !g_device || width == 0 || height == 0) {
++    return false;
++  }
++  wgpu::SurfaceCapabilities capabilities;
++  if (surface.GetCapabilities(g_adapter, &capabilities) != wgpu::Status::Success) {
++    Log.warn("Second screen: no surface capabilities");
++    return false;
++  }
++  const auto format = g_graphicsConfig.surfaceConfiguration.format;
++  bool formatSupported = false;
++  for (size_t i = 0; i < capabilities.formatCount; ++i) {
++    formatSupported = formatSupported || capabilities.formats[i] == format;
++  }
++  if (!formatSupported) {
++    Log.warn("Second screen: the surface cannot take {}", magic_enum::enum_name(format));
++    return false;
++  }
++  // The second screen never holds the frame back: it shows the newest picture when it can.
++  auto presentMode = wgpu::PresentMode::Fifo;
++  for (const auto candidate : {wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate}) {
++    for (size_t i = 0; i < capabilities.presentModeCount && presentMode == wgpu::PresentMode::Fifo; ++i) {
++      if (capabilities.presentModes[i] == candidate) {
++        presentMode = candidate;
++      }
++    }
++  }
++  configuration = wgpu::SurfaceConfiguration{
++      .device = g_device,
++      .format = format,
++      .usage = wgpu::TextureUsage::RenderAttachment,
++      .width = width,
++      .height = height,
++      .presentMode = presentMode,
++  };
++  surface.Configure(&configuration);
++  return true;
++}
++
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source) {
+   const std::array bindGroupEntries{
+       wgpu::BindGroupEntry{
+@@ -1404,6 +1454,7 @@ void shutdown() {
+   g_CopyBindGroupLayout = {};
+   g_CopyPipeline = {};
+   g_CopyDimmedPipeline = {};
++  g_CopyGreyPipeline = {};
+   g_CopyPremultipliedAlphaPipeline = {};
+   g_CopyBindGroup = {};
+   g_ResampleBindGroupLayout = {};
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 8a1e6e2..b0f3694 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -61,6 +61,8 @@ extern TextureWithSampler g_depthBuffer;
+ extern TextureWithSampler g_normalBuffer;
+ extern wgpu::RenderPipeline g_CopyPipeline;
+ extern wgpu::RenderPipeline g_CopyDimmedPipeline;
++// The copy in grey (the second screen while it cannot be used, gfx/second_screen.cpp).
++extern wgpu::RenderPipeline g_CopyGreyPipeline;
+ extern wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
+ extern wgpu::BindGroup g_CopyBindGroup;
+ extern wgpu::Instance g_instance;
+@@ -105,6 +107,11 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
+ bool enable_normal_buffer();
+ const TextureWithSampler& present_source() noexcept;
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
++// Sets up a surface other than the window's (the second screen, gfx/second_screen.cpp) at a size, in
++// the window's surface format, presenting without waiting when it can. False when the surface
++// cannot take that format (g_CopyPipeline draws in it).
++bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint32_t height,
++                             wgpu::SurfaceConfiguration& configuration);
+ void set_resampler(AuroraSampler sampler) noexcept;
+ AuroraSampler get_resampler() noexcept;
+ Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_height, uint32_t content_width,
+diff --git a/lib/window.cpp b/lib/window.cpp
+index 5b29016..857956b 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -4,6 +4,7 @@
+ #ifdef AURORA_ENABLE_GX
+ #include "imgui.hpp"
+ #include "webgpu/gpu.hpp"
++#include "gfx/second_screen.hpp"
+ #endif
+ #include "gamepad.hpp"
+ #include "input/router.hpp"
+@@ -372,6 +373,10 @@ bool is_alt_enter_event(const SDL_Event& event) noexcept {
+ }
+ 
+ void process_event(SDL_Event& event) {
++  // The second screen's window (gfx/second_screen.cpp) keeps its events to itself.
++  if (gfx::second_screen::handle_event(event)) {
++    return;
++  }
+   const bool primaryWindow = targets_primary_window(&event);
+   switch (event.type) {
+   case SDL_EVENT_KEY_DOWN:
+@@ -537,6 +542,7 @@ const AuroraEvent* poll_events() {
+   g_events.clear();
+   g_eventStrings.clear();
+ 
++  gfx::second_screen::update_window();
+   SDL_Event event;
+   // Clear out the previous scroll values to prevent ghost input
+   gamepad::set_mouse_scroll(0, 0);

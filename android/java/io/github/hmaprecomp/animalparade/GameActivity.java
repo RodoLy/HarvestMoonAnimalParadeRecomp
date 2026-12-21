@@ -1,15 +1,17 @@
-// The game: SDL's activity, with two changes.
+// The game: SDL's activity, with three changes.
 //
 // - SDL is compiled into the game (libmain.so), so that is the one library to load.
 // - The drawing surface is aurora's, which tells the renderer when the surface can be drawn on
 //   (the game waits while the app is in the background).
+// - The mod second_screen_menu can show the game's menu on another display (SecondScreen.java).
 //
 // Before SDL starts the game it is told where the game's files are (SetupActivity unpacked them):
 // WIICOMPILED_GAME_DIR, which the runtime uses as the folder its program is in. portable.txt
 // beside that folder keeps the settings, saves and logs in UserData there.
 //
 // El juego: la actividad de SDL. SDL va dentro de libmain.so, la superficie de dibujo es la de
-// aurora, y antes de empezar se le dice al runtime dónde están los archivos del juego.
+// aurora, el mod second_screen_menu puede mostrar el menú en otra pantalla, y antes de empezar se
+// le dice al runtime dónde están los archivos del juego.
 
 package io.github.hmaprecomp.animalparade;
 
@@ -41,6 +43,26 @@ public class GameActivity extends SDLActivity {
             }
         }
         super.onCreate(savedInstanceState);
+    }
+
+    // The game's menu on another display, when the mod asks for it (SecondScreen.java).
+    private SecondScreen secondScreen;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (secondScreen == null) {
+            secondScreen = new SecondScreen(this);
+        }
+        secondScreen.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (secondScreen != null) {
+            secondScreen.pause();
+        }
+        super.onPause();
     }
 
     @Override

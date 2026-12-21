@@ -610,7 +610,7 @@ void ResetControls() {
 const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
                               "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
-                              "save_state_buttons",
+                              "second_screen_menu",   "save_state_buttons",
                               "cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
                               "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
                               "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",

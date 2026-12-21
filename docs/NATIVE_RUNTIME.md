@@ -422,6 +422,17 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-android-opengles.patch` acepta
   `graphics_api = "opengles"` en Android y lo pone en F10 > Gráficos junto a
   Automática y Vulkan; el launcher lo ofrece también.
+- `patches/wiicompiled/aurora-second-screen.patch` y
+  `patches/wiicompiled/runtime-second-screen.patch` son el mod
+  `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
+  pantalla. aurora gana una segunda superficie de dibujo (una segunda ventana
+  de SDL en Windows, Linux y macOS; en Android, la superficie que le da
+  `SecondScreen.java` desde una `Presentation` en otra pantalla), sus toques, y
+  `GXBeginSecondScreen`/`GXEndSecondScreen`, que mandan allí lo que se dibuja
+  entre las dos llamadas, con la imagen de 640 x 448 del juego entera y sin
+  apretar. El runtime crea y mueve el menú de la mochila él mismo cada cuadro
+  mientras el jugador está libre (el juego no se pausa) y manda allí sus capas,
+  sus palabras y sus modelos; F10 > Mods lo enciende y lo apaga en vivo.
 - `patches/wiicompiled/foreign-game-translator.patch` hace que el traductor
   compile para `ForeignGame` (`MKW_TRANSLATED_GUEST_REGION 3`) todo juego que
   no sea *Mario Kart Wii*. Sin él, un ID desconocido como `RBIEE9` caía en PAL
@@ -601,6 +612,7 @@ git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/auro
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-interpolation-shared-camera.patch
 git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-unplaced-controllers.patch
+git -C aurora-main apply /ruta/a/harvest-moon-ap-recomp/patches/wiicompiled/aurora-second-screen.patch
 
 # Desde harvest-moon-ap-recomp: el mapa de funciones y la capa.
 python3 tools/export_wiicompiled_map.py          # pone al día wiicompiled/RBIEE9-MAP.txt
@@ -1268,6 +1280,17 @@ instead of stretches:
 - `patches/wiicompiled/runtime-android-opengles.patch` takes
   `graphics_api = "opengles"` on Android and puts it in F10 > Graphics next
   to Automatic and Vulkan; the launcher offers it too.
+- `patches/wiicompiled/aurora-second-screen.patch` and
+  `patches/wiicompiled/runtime-second-screen.patch` are the mod
+  `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
+  aurora gets a second drawing surface (a second SDL window on Windows, Linux
+  and macOS; on Android, the surface `SecondScreen.java` hands it from a
+  `Presentation` on another display), its touches, and
+  `GXBeginSecondScreen`/`GXEndSecondScreen`, which send there what is drawn
+  between the two calls, with the game's whole 640 x 448 picture, unsqueezed.
+  The runtime makes and runs the rucksack menu itself each frame while the
+  player is free (the game does not pause) and sends its layers, words and
+  models there; F10 > Mods turns it on and off live.
 - `patches/wiicompiled/foreign-game-translator.patch` makes the translator
   build every game that is not *Mario Kart Wii* for `ForeignGame`
   (`MKW_TRANSLATED_GUEST_REGION 3`). Without it, an unknown ID such as
@@ -1328,6 +1351,7 @@ git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aur
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-fifo-batches.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-interpolation-shared-camera.patch
 git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-unplaced-controllers.patch
+git -C aurora-main apply /path/to/harvest-moon-ap-recomp/patches/wiicompiled/aurora-second-screen.patch
 
 # From harvest-moon-ap-recomp: the function map and the layer.
 python3 tools/export_wiicompiled_map.py          # brings wiicompiled/RBIEE9-MAP.txt up to date

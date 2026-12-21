@@ -773,6 +773,29 @@
       }
     },
     {
+      "id": "second_screen_menu",
+      "label": "Menu on a second screen",
+      "help": "The rucksack menu and the map stay open on a second window (on Android, a second display such as the AYN Thor's lower screen) while you keep playing: tap or click to use it, and drag an item onto the hand's cell (or tap it twice) to hold it. Nothing changes without a second screen. For now only with the US disc. Also in the game's F10 menu.",
+      "group": "Mods",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/second_screen_menu": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mods/second_screen_menu": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/second_screen_menu": "false"
+      }
+    },
+    {
       "id": "save_state_buttons",
       "label": "Save states on the controller",
       "help": "Hold Back / Select / Create / - and press RB / R1 / R to save a state, LB / L1 / L to load it or the D-pad's right to change the slot (F5, F7 and F6 on the keyboard always work). States last until the game closes; loading one counts as a cheat. The buttons are changed in the game's launcher or F10 > Save states.",
