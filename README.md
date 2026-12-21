@@ -2,8 +2,6 @@
 
 [Español](README.es.md)
 
-> **Community prototype / technical proposal:** [Seamless World (optional host-RAM preload, near-instant area transitions, and faster static startup logos)](docs/SEAMLESS_WORLD_PROTOTYPE.md). This fork branch documents local Windows tests; the generated-shard patches still need a maintainable upstream port.
-
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 A native PC port of *Harvest Moon: Animal Parade* (Wii) by static recompilation: the game's
@@ -382,7 +380,9 @@ change made for this game), [docs/FUNCTION_MAP.md](docs/FUNCTION_MAP.md) (the fu
 - [Berny23](https://github.com/Berny23) for the European release (pull request [#24](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/24)).
 - [xArtXtrAx](https://github.com/xArtXtrAx) for the code, addresses and tests behind the faster actions ([#3](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/3)), the
   faster fishing and talks and the affection multipliers ([#9](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/9)), and the faster area changes
-  and startup (pull request [#10](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/10)).
+  and startup (pull request [#10](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/10)): their
+  [Seamless World proposal](docs/SEAMLESS_WORLD_PROTOTYPE.md) became *Faster area changes*' **Ultra-fast**
+  setting; its preload of the disc into memory was left out, as it did not make the changes faster.
 - TNTkryzt for the Gecko codes the cheats are based on, and [sandwich11132](https://github.com/sandwich11132) and
   [akuntm99-stack](https://github.com/akuntm99-stack) for bringing them ([#8](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/8), [#22](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/22)).
 - Everyone who suggested an idea or reported a problem in the issues: much of this port came

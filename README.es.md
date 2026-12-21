@@ -1,7 +1,5 @@
 # Harvest Moon: Animal Parade – port nativo para PC
 
-> **Prototipo comunitario:** [Seamless World (precarga en RAM, transiciones casi instantáneas y logos de arranque acelerados)](docs/SEAMLESS_WORLD_PROTOTYPE.md). Documento técnico de pruebas locales en Windows; falta portar los cambios generados a una implementación mantenible.
-
 [English](README.md)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
@@ -387,7 +385,9 @@ funciones, 17 142 funciones) y [docs/PLAN.md](docs/PLAN.md).
 - [Berny23](https://github.com/Berny23) por la versión europea (pull request [#24](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/24)).
 - [xArtXtrAx](https://github.com/xArtXtrAx) por el código, las direcciones y las pruebas de las acciones más rápidas
   ([#3](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/3)), la pesca y las pláticas más rápidas y los multiplicadores de cariño ([#9](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/9)), y los
-  cambios de zona y el inicio más rápidos (pull request [#10](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/10)).
+  cambios de zona y el inicio más rápidos (pull request [#10](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/pull/10)): su
+  [propuesta Seamless World](docs/SEAMLESS_WORLD_PROTOTYPE.md) se volvió la opción **Ultrarrápidas** de los
+  cambios de zona más rápidos; su precarga del disco en memoria se quedó fuera, porque no los hacía más rápidos.
 - TNTkryzt por los códigos Gecko en los que se basan los trucos, y [sandwich11132](https://github.com/sandwich11132) y
   [akuntm99-stack](https://github.com/akuntm99-stack) por traerlos ([#8](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/8), [#22](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/issues/22)).
 - Todos los que propusieron una idea o reportaron un problema en los issues: mucho de este port
