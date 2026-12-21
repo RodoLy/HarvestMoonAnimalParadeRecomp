@@ -48,6 +48,7 @@
 0x803972A0  0x80396F50  function of the same shape
 0x8040DDD8  0x80408B78  used at the same place by the same code
 0x804D71DC  0x804D1F5C  used at the same place by the same code
+0x80500E80  0x804FBC00  same shift as 0x804D71DC and 0x80501D58 (by hand, not yet checked with port_release.py)
 0x80501D58  0x804FCAD8  used at the same place by the same code
 0x80501E78  0x804FCBF8  between 0x80501E40 and 0x80502070, same shift
 0x80502148  0x804FCEC8  used at the same place by the same code

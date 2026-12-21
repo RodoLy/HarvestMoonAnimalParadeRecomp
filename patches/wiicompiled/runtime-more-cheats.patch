@@ -1,5 +1,5 @@
 diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
-index ce7ee94..032e256 100644
+index ce7ee94..413247d 100644
 --- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
 +++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
 @@ -36,8 +36,51 @@
@@ -54,7 +54,7 @@ index ce7ee94..032e256 100644
  
  #include "game_mods.h"
  #include "guest_abi/cpu_context.h"
-@@ -51,11 +94,16 @@
+@@ -51,11 +94,18 @@
  #include <imgui.h>
  
  #include <algorithm>
@@ -62,7 +62,9 @@ index ce7ee94..032e256 100644
  #include <atomic>
 +#include <cctype>
  #include <cstdint>
++#include <cstdio>
 +#include <filesystem>
++#include <initializer_list>
  #include <iostream>
  #include <iterator>
 +#include <mutex>
@@ -71,7 +73,7 @@ index ce7ee94..032e256 100644
  
  // Its own namespace: the runtime is built in unity batches, where another mod's names can share this
  // file's translation unit.
-@@ -101,13 +149,23 @@ Cheat g_cheats[] = {
+@@ -101,13 +151,23 @@ Cheat g_cheats[] = {
      {"cheat_no_aging", "Animals do not age", "Farm animals keep their age."},
      {"cheat_grow_overnight", "Animals grow up overnight", "A young farm animal is grown up the next day."},
      {"cheat_short_pregnancy", "Shorter pregnancy", "A pregnant farm animal gives birth within 3 days."},
@@ -97,7 +99,7 @@ index ce7ee94..032e256 100644
  constexpr int kAffectionTimes[] = {2, 3, 4, 8, 16, 64};
  constexpr const char* kAffectionTimesNames[] = {"x2", "x3", "x4", "x8", "x16", "x64"};
  constexpr int32_t kMostRaised = 100000;
-@@ -190,7 +248,7 @@ void DrawCheatsMenu() {
+@@ -190,7 +250,7 @@ void DrawCheatsMenu() {
          }
          ImGui::Indent();
          ImGui::TextDisabled("%s", cheat.description);
@@ -106,7 +108,7 @@ index ce7ee94..032e256 100644
              int chosen = 0;
              for (int i = 0; i < static_cast<int>(std::size(kAffectionTimes)); ++i) {
                  if (kAffectionTimes[i] == cheat.times.load(std::memory_order_relaxed)) {
-@@ -216,11 +274,507 @@ bool Always() { return true; }
+@@ -216,11 +276,628 @@ bool Always() { return true; }
  
  const bool kCheatsMenu = (GameMods::RegisterCheatsPanel({"Cheats", Always, DrawCheatsMenu}), true);
  
@@ -411,13 +413,54 @@ index ce7ee94..032e256 100644
 +struct Named {
 +    int id;
 +    std::string name;
++    int kind = 0;  // for an item, the game's kind of item (see kItemKinds)
 +};
 +
-+// item.dat: three numbers, then a record of 0x50 bytes for each item, with its name at +4 and, at
-+// +0x4A, flags whose lowest bit says whether it stacks (tools, cameras, keys and maps do not).
++// item.dat: three numbers, then a record of 0x50 bytes for each item, with its name at +4, its kind
++// at +0x44 (a 16-bit number: 8 seeds, 16 fish, 22 ores and gems...) and, at +0x4A, flags whose
++// lowest bit says whether it stacks (tools, cameras, keys and maps do not).
 +constexpr size_t kItemRecords = 12;
 +constexpr size_t kItemRecord = 0x50;
++constexpr size_t kItemKind = 0x44;
 +constexpr size_t kItemFlags = 0x4A;
++
++// The kinds the panel lists, with the game's numbers for each (read from item.dat: every item with
++// an English name has one of these).
++struct ItemKind {
++    const char* name;
++    std::initializer_list<int> kinds;
++};
++const ItemKind kItemKinds[] = {
++    {"All", {}},
++    {"Tools", {0, 1, 2, 3, 4, 5}},
++    {"Other tools (brush, milker, cameras...)", {7}},
++    {"Seeds", {8}},
++    {"Seedlings", {9}},
++    {"Fertilizer", {10}},
++    {"Crops and fruit", {11}},
++    {"Flowers", {12}},
++    {"Fodder and feed", {13}},
++    {"Eggs, milk, wool and honey", {15}},
++    {"Made goods (mayonnaise, cheese, yarn...)", {21}},
++    {"Fish", {16}},
++    {"Gathered (herbs, berries, shellfish...)", {23}},
++    {"Dishes", {17}},
++    {"Soups and cocktails", {18}},
++    {"Drinks", {19}},
++    {"Ores and gems", {22}},
++    {"Rings, brooches and pendants", {26, 27, 28}},
++    {"Perfumes", {20}},
++    {"Animal medicine", {-1}},
++    {"Special items", {32}},
++    {"Key items", {33}},
++};
++
++bool OfKind(const Named& item, const ItemKind& kind) {
++    if (kind.kinds.size() == 0) {
++        return true;
++    }
++    return std::find(kind.kinds.begin(), kind.kinds.end(), item.kind) != kind.kinds.end();
++}
 +
 +const std::string& ItemFile() {
 +    static const std::string data = NamesFile("item", "item.dat");
@@ -443,9 +486,12 @@ index ce7ee94..032e256 100644
 +    static const std::vector<Named> items = [] {
 +        std::vector<Named> list;
 +        for (size_t item = 0; item < ItemCount(); ++item) {
-+            std::string name = NameAt(ItemFile(), kItemRecords + kItemRecord * item + 4, 32);
++            const size_t record = kItemRecords + kItemRecord * item;
++            std::string name = NameAt(ItemFile(), record + 4, 32);
 +            if (!name.empty()) {
-+                list.push_back({static_cast<int>(item), std::move(name)});
++                const std::string& data = ItemFile();
++                const int kind = int16_t((uint8_t(data[record + kItemKind]) << 8) | uint8_t(data[record + kItemKind + 1]));
++                list.push_back({static_cast<int>(item), std::move(name), kind});
 +            }
 +        }
 +        return list;
@@ -474,6 +520,38 @@ index ce7ee94..032e256 100644
 +// The tools, in the order of their skill variables. It isn't the items' order: tried in the game,
 +// using each tool and reading which skill it raised.
 +constexpr const char* kToolNames[kToolCount] = {"Hoe", "Sickle", "Axe", "Hammer", "Watering can", "Fishing rod"};
++
++// A tool's skill gives it a level from 1 to 5, where each tool's own numbers say (the hoe's 0, 150,
++// 2400, 21600 and 43200; the fishing rod's 0, 1050, 9000, 48000 and 99000). The game loads where each level starts from its data,
++// 0x24 bytes a tool, into the table at *(0x80500E80 + 0xC): 0x80089110 gives the level (0 to 4)
++// against the numbers at +8, +0xC, +0x10 and +0x14, where levels 2 to 5 start.
++constexpr uint32_t kToolLevels = FOREIGN_GAME_ADDR(80500E80);
++constexpr int kToolLevelCount = 5;
++
++// Where each of the tool's levels starts; false when no game has loaded the table yet.
++bool ToolLevelStarts(int tool, int32_t (&starts)[kToolLevelCount]) {
++    const uint32_t table = Memory::Read32(kToolLevels + 0xC);
++    const uint32_t at = table + 0x24u * static_cast<uint32_t>(tool) + 8;
++    if (table == 0 || !Memory::Contains(at, 16)) {
++        return false;
++    }
++    starts[0] = 0;
++    for (int level = 1; level < kToolLevelCount; ++level) {
++        starts[level] = static_cast<int32_t>(Memory::Read32(at + 4u * static_cast<uint32_t>(level - 1)));
++        if (starts[level] <= starts[level - 1]) {
++            return false;
++        }
++    }
++    return true;
++}
++
++int ToolLevel(int32_t skill, const int32_t (&starts)[kToolLevelCount]) {
++    int level = 1;
++    while (level < kToolLevelCount && skill >= starts[level]) {
++        ++level;
++    }
++    return level;
++}
 +
 +// A number and a button that asks for it.
 +void SetRow(const char* label, int& value, int least, int most, Ask what, int which) {
@@ -532,27 +610,72 @@ index ce7ee94..032e256 100644
 +    SetRow("Set affection", affection, 0, kMostAffection, Ask::kAffection, character);
 +
 +    static int tool = 0;
++    static int level = kToolLevelCount;
 +    static int skill = 0;
-+    ImGui::TextUnformatted("Tool skill");
++    int32_t starts[kToolLevelCount];
++    const bool levels = ToolLevelStarts(tool, starts);
++    ImGui::TextUnformatted("Tool level (1 to 5)");
 +    if (const uint32_t at = Variable(kFirstToolSkill + static_cast<uint32_t>(tool)); at != 0) {
++        const int32_t now = static_cast<int32_t>(Memory::Read32(at));
 +        ImGui::SameLine();
-+        ImGui::TextDisabled("now %d", static_cast<int32_t>(Memory::Read32(at)));
++        if (levels) {
++            ImGui::TextDisabled("now level %d (skill %d)", ToolLevel(now, starts), now);
++        } else {
++            ImGui::TextDisabled("now skill %d", now);
++        }
 +    }
 +    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
 +    ImGui::Combo("##tool", &tool, kToolNames, kToolCount);
++    if (levels) {
++        ImGui::SameLine();
++        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
++        char shown[32];
++        std::snprintf(shown, sizeof(shown), "Level %d", level);
++        if (ImGui::BeginCombo("##level", shown)) {
++            for (int choice = 1; choice <= kToolLevelCount; ++choice) {
++                char line[48];
++                // Level 5 is the most: reaching it, the game says the tool is maxed and gives a
++                // Power Berry (tried in the game).
++                std::snprintf(line, sizeof(line), choice == kToolLevelCount ? "Level %d (skill %d, maxed)" : "Level %d (skill %d)",
++                              choice, starts[choice - 1]);
++                if (ImGui::Selectable(line, choice == level)) {
++                    level = choice;
++                }
++            }
++            ImGui::EndCombo();
++        }
++        ImGui::SameLine();
++        if (ImGui::Button("Set level")) {
++            AskFor(Ask::kToolSkill, tool, starts[level - 1]);
++        }
++    }
++    ImGui::TextDisabled("Or the exact skill:");
 +    ImGui::SameLine();
 +    SetRow("Set skill", skill, 0, 1000000, Ask::kToolSkill, tool);
 +
 +    static char filter[64] = "";
++    static int kind = 0;
 +    static int item = -1;
 +    static int count = 1;
 +    ImGui::TextUnformatted("Give an item");
-+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
-+    ImGui::InputTextWithHint("##filter", "Search", filter, sizeof(filter));
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
++    if (ImGui::BeginCombo("##kind", kItemKinds[kind].name)) {
++        for (int choice = 0; choice < static_cast<int>(std::size(kItemKinds)); ++choice) {
++            if (ImGui::Selectable(kItemKinds[choice].name, choice == kind)) {
++                kind = choice;
++            }
++        }
++        ImGui::EndCombo();
++    }
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
++    ImGui::InputTextWithHint("##filter", "Search by name (in English)", filter, sizeof(filter));
 +    std::string wanted = filter;
 +    std::transform(wanted.begin(), wanted.end(), wanted.begin(), [](unsigned char c) { return std::tolower(c); });
 +    if (ImGui::BeginListBox("##items", ImVec2(ImGui::GetFontSize() * 16.0f, ImGui::GetFontSize() * 8.0f))) {
 +        for (const Named& named : Items()) {
++            if (!OfKind(named, kItemKinds[kind])) {
++                continue;
++            }
 +            std::string lower = named.name;
 +            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
 +            if (!wanted.empty() && lower.find(wanted) == std::string::npos) {
@@ -614,7 +737,7 @@ index ce7ee94..032e256 100644
      if (!InfiniteStamina() && !InfiniteMoney() && !InfiniteLumber() && !InfiniteStone() &&
          !InfiniteFeed()) {
          return;
-@@ -250,6 +804,32 @@ void AnimalParadeCheatsEveryFrame() {
+@@ -250,6 +927,32 @@ void AnimalParadeCheatsEveryFrame() {
      }
  }
  
@@ -647,7 +770,7 @@ index ce7ee94..032e256 100644
  // 0x80107944: two seconds of game time. Left out when the field's update calls it and the clock is
  // stopped.
  extern "C" void AnimalParadeClockTick(CpuContext* ctx) {
-@@ -299,6 +879,8 @@ constexpr uint32_t kDaysGrown = 64u;
+@@ -299,6 +1002,8 @@ constexpr uint32_t kDaysGrown = 64u;
  constexpr uint32_t kGrownUp = 72u;
  constexpr uint32_t kAge = 80u;
  constexpr uint32_t kDaysToBirth = 108u;
@@ -656,7 +779,7 @@ index ce7ee94..032e256 100644
  constexpr uint32_t kBreedCheckReturn = FOREIGN_GAME_ADDR(801B52FC);  // right after the breeding menu's call to the check
  constexpr int32_t kDaysPregnant = 3;
  constexpr uint32_t kGrowsTomorrow = 29;  // the day's +1 makes 30, as the Gecko code sets
-@@ -348,6 +930,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
+@@ -348,6 +1053,11 @@ extern "C" void AnimalParadeAnimalNewDay(CpuContext* ctx) {
      if (data != 0 && On(kNoAging) && AnimalData(animal) == data && Memory::Read32(data + kAge) != age) {
          Memory::Write32(data + kAge, age);
      }

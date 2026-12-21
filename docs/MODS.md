@@ -475,9 +475,12 @@ cameras, keys and maps). The farm animals', the weeds' and the crops' ones are *
 
 **Set amounts and give items** (issue #25) is a part of the F10 menu's Cheats only, at its bottom:
 it sets the money, the stamina, the affection of one villager (0 to 1000, 100 a heart; their names
-come from the disc), or a tool's skill, and gives any item of the game by its name, 1 to 99 at a
+come from the disc), or a tool's level (1 to 5, or its exact skill), and gives any item of the game,
+chosen by its kind (tools, seeds, crops, fish, dishes, ores and gems...) and its name, 1 to 99 at a
 time (one at a time for what does not stack). Each shows what the game has now next to it; the
-game does it in its next frame while you are playing, and saving in the game keeps it.
+game does it in its next frame while you are playing, and saving in the game keeps it. The
+launcher's Cheats tab says where it is, under every cheat: it changes the game you are playing,
+so it is only in the game.
 
 Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
@@ -526,7 +529,13 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
   numbers of 4 bytes (the game reads the same bit at 0x80156B74).
 - Set amounts writes the money and the stamina where the other cheats look; a villager's affection
   at `*(0x806B3B80) + (n - 1) * 0x400 + 0x1B98` plus its place in the table `0x8050AA24`; a tool's
-  skill in its variable, between that variable's limits. An item goes in the game's queue of items
+  skill in its variable, between that variable's limits. A tool's level is where the game says it
+  starts: it loads the table from its data into `*(0x80500E80 + 0xC)` (0x24 bytes a tool; levels 2
+  to 5 start at +8, +0xC, +0x10 and +0x14, which 0x80089110 compares the skill with), and each tool
+  has its own: the hoe 0, 150, 2400, 21600 and 43200, the fishing rod 0, 1050, 9000, 48000 and
+  99000. An item's kind is the 16-bit number at +0x44 of its record
+  in `item.dat` (0 to 5 the six tools, 8 seeds, 11 crops, 16 fish, 17 dishes, 22 ores and gems,
+  33 key items...). An item goes in the game's queue of items
   to give (`0x80502180 + 0x9C`, 30 pairs of a 16-bit item and count, -1 an empty one), which
   0x80122D90 empties into the rucksack (0x8010DC5C, 0x80107E88), asking what to do when it is full.
   The villagers' names come from `param_la/eng/male/init/valPeopleDataBase.dat` (63 records of
@@ -547,7 +556,8 @@ Tried: the money, the stamina, the lumber, the stone and the feed in the cloud. 
 Faster animal affection: petting a wild chipmunk at ×64 (+10 raised to +640). Faster villager
 affection still has to be tried.
 Quick tool skill: watering at ×4 (+1 raised to +4). Set amounts: the money; giving a tool (it comes
-alone) and turnip seeds (they stack, and stacks stay at 99 took them to 99).
+alone) and turnip seeds (they stack, and stacks stay at 99 took them to 99); the hoe at level 4,
+then 5 (the game said the hoe was maxed and gave a Power Berry); fish chosen by their kind.
 
 ---
 
@@ -1036,9 +1046,12 @@ animales, las malas hierbas y las cosechas están **en pruebas**.
 
 **Set amounts and give items** (issue #25) está solo en el menú F10, abajo de Cheats: pone el
 dinero, la estamina, el cariño de un aldeano (0 a 1000, 100 por corazón; los nombres salen del
-disco) o la habilidad de una herramienta, y da cualquier objeto del juego por su nombre, de 1 a 99
-a la vez (de uno en uno lo que no se amontona). Junto a cada uno se ve lo que tiene el juego ahora;
-el juego lo hace en su siguiente cuadro mientras juegas, y guardar en el juego lo conserva.
+disco) o el nivel de una herramienta (1 a 5, o su habilidad exacta), y da cualquier objeto del
+juego, elegido por su tipo (herramientas, semillas, cosechas, pescados, platos, minerales y
+gemas...) y su nombre, de 1 a 99 a la vez (de uno en uno lo que no se amontona). Junto a cada uno
+se ve lo que tiene el juego ahora; el juego lo hace en su siguiente cuadro mientras juegas, y
+guardar en el juego lo conserva. La pestaña Trucos del launcher dice dónde está, debajo de cada
+truco: cambia la partida que estás jugando, así que solo está en el juego.
 
 Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
@@ -1091,7 +1104,13 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
   el mismo bit en 0x80156B74).
 - Set amounts escribe el dinero y la estamina donde los miran los otros trucos; el cariño de un
   aldeano en `*(0x806B3B80) + (n - 1) * 0x400 + 0x1B98` más su lugar en la tabla `0x8050AA24`; la
-  habilidad de una herramienta en su variable, entre los límites de esa variable. Un objeto va a la
+  habilidad de una herramienta en su variable, entre los límites de esa variable. El nivel de una
+  herramienta es donde el juego dice que empieza: carga la tabla de sus datos en
+  `*(0x80500E80 + 0xC)` (0x24 bytes por herramienta; los niveles 2 a 5 empiezan en +8, +0xC,
+  +0x10 y +0x14, con los que 0x80089110 compara la habilidad), y cada herramienta tiene
+  los suyos: la azada 0, 150, 2400, 21600 y 43200, la caña 0, 1050, 9000, 48000 y 99000. El tipo de un objeto es el número de 16 bits en +0x44 de su registro en `item.dat` (0 a 5
+  las seis herramientas, 8 semillas, 11 cosechas, 16 pescados, 17 platos, 22 minerales y gemas, 33
+  objetos clave...). Un objeto va a la
   cola de objetos por dar del juego (`0x80502180 + 0x9C`, 30 pares de un objeto y una cantidad de
   16 bits, -1 uno vacío), que 0x80122D90 vacía en la mochila (0x8010DC5C, 0x80107E88), y pregunta
   qué hacer si está llena. Los nombres de los aldeanos salen de
@@ -1113,4 +1132,6 @@ Probado: el dinero, la estamina, la madera, la piedra y el alimento en la nube. 
 Cariño de los animales más rápido: acariciar a una ardilla salvaje a ×64 (+10 se volvió +640). Cariño
 de los aldeanos más rápido falta probarlo.
 Habilidad con herramientas más rápida: regar a ×4 (+1 se volvió +4). Set amounts: el dinero; dar una
-herramienta (llega sola) y semillas de nabo (se amontonan, y los montones en 99 las subieron a 99).
+herramienta (llega sola) y semillas de nabo (se amontonan, y los montones en 99 las subieron a 99);
+la azada al nivel 4 y luego al 5 (el juego dijo que la azada llegó al máximo y dio una Power
+Berry); pescados elegidos por su tipo.

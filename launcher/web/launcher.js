@@ -62,7 +62,7 @@ const T = {
     packNoTool: 'Para descomprimir hace falta bsdtar, unzip (.zip) o 7z (.7z).',
     openHdTextures: 'Abrir la carpeta de las texturas HD', openHdTexturesHint: 'UserData\\texture_replacements: pon aquí el pack de texturas tal como viene (puede tener carpetas dentro) y enciende Texturas HD.',
     openSavedTextures: 'Abrir las texturas guardadas', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: las texturas que el juego guardó con Guardar las texturas del juego.',
-    noMods: 'No hay mods.', modNext: 'Se aplica la próxima vez que abras el juego.', modNoSettings: 'Este mod no tiene ajustes.', cheatNoSettings: 'Este truco no tiene ajustes.', noCheats: 'No hay trucos.', modKeys: (setting) => !setting ? 'Enter o ◀ ▶ lo activan o desactivan.' : setting.yesNo ? 'Enter lo activa o desactiva; ◀ ▶ cambian su ajuste.' : setting.choices ? 'Enter lo activa o desactiva; ◀ ▶ cambian cuántas veces.' : 'Enter lo activa o desactiva; ◀ ▶ cambian la velocidad.', yes: 'Sí', no: 'No', noManifest: 'sin manifiesto',
+    noMods: 'No hay mods.', modNext: 'Se aplica la próxima vez que abras el juego.', modNoSettings: 'Este mod no tiene ajustes.', cheatNoSettings: 'Este truco no tiene ajustes.', noCheats: 'No hay trucos.', setAmountsNote: 'Para poner dinero, aguante, cariño o el nivel de una herramienta, o darte objetos: dentro del juego, F10 > Cheats > Set amounts.', modKeys: (setting) => !setting ? 'Enter o ◀ ▶ lo activan o desactivan.' : setting.yesNo ? 'Enter lo activa o desactiva; ◀ ▶ cambian su ajuste.' : setting.choices ? 'Enter lo activa o desactiva; ◀ ▶ cambian cuántas veces.' : 'Enter lo activa o desactiva; ◀ ▶ cambian la velocidad.', yes: 'Sí', no: 'No', noManifest: 'sin manifiesto',
     noDescription: 'Este mod no trae descripción.', noManifestHint: 'Un mod sin mod.json: se carga, pero no dice qué hace.',
     keyboard: 'Teclado', keyboardHint: 'Con Sí, el teclado maneja el Wii Remote y el Nunchuk con las teclas de abajo, y el mouse es el puntero. Con No, se juega solo con un control o un Wii Remote real.',
     controller: 'Control', controllerHint: 'Conecta un control (Xbox, PlayStation, Switch y otros) y presiona un botón: el juego lo toma como el Wii Remote y el Nunchuk. Sus botones son la columna Control.',
@@ -148,7 +148,7 @@ const T = {
     packNoTool: 'Unpacking needs bsdtar, unzip (.zip) or 7z (.7z).',
     openHdTextures: 'Open the HD textures folder', openHdTexturesHint: 'UserData\\texture_replacements: put the texture pack here as it comes (it can have folders inside) and turn on HD textures.',
     openSavedTextures: 'Open the saved textures', openSavedTexturesHint: 'UserData\\Cache\\texture_dumps: the textures the game saved with Save the game\'s textures.',
-    noMods: 'There are no mods.', modNext: 'It applies the next time the game starts.', modNoSettings: 'This mod has no settings.', cheatNoSettings: 'This cheat has no settings.', noCheats: 'There are no cheats.', modKeys: (setting) => !setting ? 'Enter or ◀ ▶ turn it on or off.' : setting.yesNo ? 'Enter turns it on or off; ◀ ▶ change its setting.' : setting.choices ? 'Enter turns it on or off; ◀ ▶ change how many times.' : 'Enter turns it on or off; ◀ ▶ change the speed.', yes: 'Yes', no: 'No', noManifest: 'no manifest',
+    noMods: 'There are no mods.', modNext: 'It applies the next time the game starts.', modNoSettings: 'This mod has no settings.', cheatNoSettings: 'This cheat has no settings.', noCheats: 'There are no cheats.', setAmountsNote: 'To set your money, stamina, affection or a tool\'s level, or to give yourself items: in the game, F10 > Cheats > Set amounts.', modKeys: (setting) => !setting ? 'Enter or ◀ ▶ turn it on or off.' : setting.yesNo ? 'Enter turns it on or off; ◀ ▶ change its setting.' : setting.choices ? 'Enter turns it on or off; ◀ ▶ change how many times.' : 'Enter turns it on or off; ◀ ▶ change the speed.', yes: 'Yes', no: 'No', noManifest: 'no manifest',
     noDescription: 'This mod has no description.', noManifestHint: 'A mod without mod.json: it loads, but does not say what it does.',
     keyboard: 'Keyboard', keyboardHint: 'With Yes, the keyboard plays the Wii Remote and Nunchuk with the keys below, and the mouse is the pointer. With No, the game is played only with a controller or a real Wii Remote.',
     controller: 'Controller', controllerHint: 'Connect a controller (Xbox, PlayStation, Switch and others) and press a button: the game takes it as the Wii Remote and Nunchuk. Its buttons are the Controller column.',
@@ -1015,7 +1015,11 @@ function modDetails(r, i) {
     '<div style="display:flex;align-items:center;gap:12px">' +
       '<span style="flex:1;min-width:0;font-size:27px;letter-spacing:.04em;color:#4a2c12;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(m[state.lang]) + '</span>' + chip + '</div>' +
     '<div style="flex:1;overflow:hidden;font:600 19px/1.4 Dosis,sans-serif;letter-spacing:.03em;color:#5e3712;text-wrap:pretty">' + esc(m.hint[state.lang]) + '</div>' +
-    setting + '</div>';
+    setting +
+    // On every cheat, where the panel for amounts and items is (it changes the game you are
+    // playing, so it is only in the game's F10 menu).
+    (m.group === 'cheats' ? '<div style="flex:none;padding-top:8px;border-top:2px dashed #e6d79a;font:700 15px/1.3 Dosis,sans-serif;letter-spacing:.03em;color:#3f7d14">' + esc(w.setAmountsNote) + '</div>' : '') +
+    '</div>';
 }
 
 function renderMods(list, sel) {
