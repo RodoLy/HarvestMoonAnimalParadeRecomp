@@ -244,6 +244,18 @@ y en el teléfono se ve más grande y también se maneja con el control. **Contr
 Opciones del launcher: Automático (se esconden mientras usas un control y vuelven al tocar),
 Siempre o Nunca.
 
+**Usar el menú F10 (estados guardados, trucos, mods):**
+
+- **Tocando:** ya abierto, toca lo que quieras, como si le dieras clic en la computadora. Toca
+  **Save states** y cada ranura tiene sus botones **Save**, **Load** y **Delete**; **Cheats** y
+  **Mods** están en la misma barra y se prenden con un toque. Para volver al juego, toca ≡ otra vez,
+  presiona Atrás o toca **Hide**.
+- **Con un control:** la cruceta o el stick izquierdo mueven, A abre y presiona, B regresa; B en la
+  barra misma vuelve al juego. El mod *Save states on the controller* (launcher > Mods > Calidad de
+  vida, o *F10 > Save states*) además deja mantener Back/Select (−) y presionar RB para guardar, LB
+  para cargar y la derecha de la cruceta para la siguiente ranura. Ese atajo necesita un control de
+  verdad: los botones de la pantalla no lo hacen.
+
 ![El control Classic en pantalla](docs/images/android-touch-controls.jpg)
 
 Cómo se hace el APK a partir de un disco está en

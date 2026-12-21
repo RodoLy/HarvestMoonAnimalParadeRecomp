@@ -239,6 +239,18 @@ controller's Guide button or both sticks pressed in, and is bigger on a phone an
 controller too. **Touch controls** in the launcher's Options: Automatic (hidden while a controller
 is in use, back with a touch), Always or Never.
 
+**Using the F10 menu (save states, cheats, mods):**
+
+- **By touch:** once it is open, tap what you want, as you would click it on a computer. Tap
+  **Save states** and each slot has its own **Save**, **Load** and **Delete** buttons; **Cheats**
+  and **Mods** are on the same bar and turn on with a tap. To go back to the game, tap ≡ again,
+  press Back or tap **Hide**.
+- **With a controller:** the D-pad or the left stick moves, A opens and presses, B goes back; B on
+  the bar itself returns to the game. The *Save states on the controller* mod (launcher > Mods >
+  Quality of life, or *F10 > Save states*) also lets you hold Back/Select (−) and press RB to save,
+  LB to load and the D-pad's right for the next slot. That shortcut needs a real controller: the
+  on-screen buttons do not do it.
+
 ![The on-screen Classic Controller](docs/images/android-touch-controls.jpg)
 
 How the APK is made from a disc is in
