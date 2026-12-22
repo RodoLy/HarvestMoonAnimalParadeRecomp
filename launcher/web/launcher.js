@@ -1445,6 +1445,8 @@ function receive(message) {
   const w = t();
   if (message.type === 'state') {
     for (const key of ['status', 'hasDisc', 'discId', 'error', 'controllers', 'version', 'controls', 'recompLauncher', 'whatsNewFor', 'saveStates']) if (key in message) state[key] = message[key];
+    // A handheld's own controller is there from the start: its buttons show before the first press.
+    if (ANDROID && message.controllers > 0) state.input = 'pad';
     // The program older than its page: an update put the new version in place but the program
     // (another program still had it open; update.ps1 of v0.3.0 and before gave up after 5 seconds).
     // It says its own version since v0.3.1. The Game tab's update row downloads this version again.
