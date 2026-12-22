@@ -100,6 +100,11 @@ const T = {
     capturePad: (name) => 'Presiona en tu control el botón para ' + name + '. Esc cancela.',
     // Android.
     android: {
+      bindHint: (name) => 'Toca la fila (o presiona A) y luego presiona el botón del control para ' + name + '.',
+      capturePad: (name) => 'Presiona en tu control el botón para ' + name + '. Toca la pantalla para cancelar.',
+      setupStep: (name, n, total) => 'Presiona en tu control el botón para ' + name + ' (' + n + ' de ' + total + '). Toca la pantalla para terminar; si no presionas nada en 10 segundos, pasa al siguiente.',
+      setupPadHint: 'Tu control ya funciona con los botones de abajo. Para cambiarlos, esto te pide uno por uno los botones del Wii Remote y del Nunchuk. También puedes cambiar uno solo: toca su fila, o elígela y presiona A.',
+      resetHint: 'Regresa todos los botones del control a como venían.',
       subtitle: 'versión nativa para Android', noDisc: 'Sin disco', chooseDisc: 'Elegir el disco',
       playHint: 'Abre el juego. Dentro del juego, Atrás (o el botón ≡ de la pantalla, o el botón Guía del control) abre el menú de opciones.',
       noDiscHint: 'El juego necesita tu disco: Harvest Moon: Animal Parade, de EE. UU. (RBIEE9) o de Europa (RBIP99), como .iso, .rvz, .wbfs, .wia o .ciso. Se desempaca una vez en la app (unos 5 GB, unos minutos).',
@@ -186,6 +191,11 @@ const T = {
     capturePad: (name) => 'Press on your controller the button for ' + name + '. Esc cancels.',
     // Android.
     android: {
+      bindHint: (name) => 'Tap the row (or press A), then press the controller button for ' + name + '.',
+      capturePad: (name) => 'Press on your controller the button for ' + name + '. Tap the screen to cancel.',
+      setupStep: (name, n, total) => 'Press on your controller the button for ' + name + ' (' + n + ' of ' + total + '). Tap the screen to stop; with nothing pressed for 10 seconds, it goes to the next one.',
+      setupPadHint: 'Your controller already works with the buttons below. To change them, this asks one by one for the Wii Remote\'s and the Nunchuk\'s buttons. You can also change a single one: tap its row, or choose it and press A.',
+      resetHint: 'Puts every controller button back as it came.',
       subtitle: 'native Android port', noDisc: 'No disc', chooseDisc: 'Choose the disc',
       playHint: 'Opens the game. Inside the game, Back (or the ≡ button on the screen, or the controller\'s Guide button) opens the options menu.',
       noDiscHint: 'The game needs your disc: Harvest Moon: Animal Parade, the USA (RBIEE9) or European (RBIP99) release, as .iso, .rvz, .wbfs, .wia or .ciso. It is unpacked once into the app (about 5 GB, a few minutes).',
@@ -516,9 +526,7 @@ const MODS = [
 // mods too (lines of [mods] in Config.toml), shown apart so that playing with mods is not playing
 // with cheats.
 const TAB = { game: 0, options: 1, mods: 2, cheats: 3, controls: 4 };
-// The Android app has no keyboard or mouse to set: no Controls tab there (the game's own menu has the
-// controller's buttons).
-const TAB_COUNT = ANDROID ? 4 : 5;
+const TAB_COUNT = 5;
 const isModList = (tab) => tab === TAB.mods || tab === TAB.cheats;
 // The mods each of those two tabs lists: the cheats group on Cheats, every other group on Mods
 // (those marked notOnAndroid only on a PC).
@@ -720,19 +728,21 @@ function rows() {
     // In sections: General, then the Wii Remote's and the Nunchuk's buttons (each with its key and
     // its controller button, in two columns), the extras, the free camera's while its mod is on, and
     // the real Wii Remotes' settings.
-    const c = state.controls;
+    // The Android app shows the controller's column alone: no keyboard, fast-forward or real Wii Remotes.
+    const c = state.controls, text = ANDROID ? { ...w, ...w.android } : w;
     const toggleKeyboard = () => { c.keyboard = !c.keyboard; send({ cmd: 'setKeyboard', value: c.keyboard }); };
     const list = [{ section: w.sections.general },
-      { label: w.useKeyboard, value: c.keyboard ? w.yes : w.no, tone: c.keyboard ? 'on' : 'off', arrows: true, hint: w.keyboardHint,
-        change: toggleKeyboard, activate: toggleKeyboard },
+      ...(ANDROID ? [] : [{ label: w.useKeyboard, value: c.keyboard ? w.yes : w.no, tone: c.keyboard ? 'on' : 'off', arrows: true, hint: w.keyboardHint,
+        change: toggleKeyboard, activate: toggleKeyboard }]),
       // Only while a controller is connected: it already plays with the default buttons, and this
       // changes them one after the other.
-      ...(controllerNames().length ? [{ label: w.setupPad, value: w.setupPadStart, tone: 'key', hint: w.setupPadHint, activate: startPadSetup }] : []),
-      { label: w.reset, value: 'Enter', tone: 'key', hint: w.resetHint, activate: () => { send({ cmd: 'resetControls' }); state.toast = w.resetDone; } }];
+      ...(controllerNames().length ? [{ label: w.setupPad, value: w.setupPadStart, tone: 'key', hint: text.setupPadHint, activate: startPadSetup }] : []),
+      { label: w.reset, value: ANDROID ? 'OK' : 'Enter', tone: 'key', hint: text.resetHint, activate: () => { send({ cmd: 'resetControls' }); state.toast = w.resetDone; } }];
     let section = '';
     for (const a of ACTIONS) {
       if (a.mod && !state.modsOn[a.mod]) continue;
       if (a.saveState && !state.saveStates) continue;
+      if (ANDROID && (a.keyOnly || a.id === 'fastForward')) continue;
       if (a.section !== section) { section = a.section; list.push({ section: w.sections[section], columns: true }); }
       const name = actionName(a), waiting = state.capture && state.capture.action === a;
       const own = c.modControls || { keys: {}, pad: {} }, kept = a.mod || a.saveState;
@@ -740,18 +750,19 @@ function rows() {
       const padOff = a.saveState && !state.modsOn.save_state_buttons;
       const key = kept ? own.keys[a.id] : a.id === 'fastForward' ? c.fastForwardKey : c.keys[a.id];
       const pad = a.keyOnly || padOff ? null : kept ? own.pad[a.id] : a.id === 'fastForward' ? c.fastForwardButton : c.pad[a.id];
-      let hint = a.id === 'fastForward' ? w.fastForwardHint + ' ' + w.bindHint(name) : w.bindHint(name);
+      let hint = a.id === 'fastForward' ? w.fastForwardHint + ' ' + w.bindHint(name) : text.bindHint(name);
       if (a.keyOnly) hint += ' ' + w.bindKeyOnly;
       if (a.home) hint += ' ' + w.homeNote;
       if (a.mod) hint += ' ' + (a.mod === 'free_camera' ? w.cameraNote : w.walkToggleNote);
-      if (a.saveState) hint = (a.padOnly ? w.saveStateHoldNote : w.bindHint(name) + ' ' + w.saveStateNote) + (padOff ? ' ' + w.saveStatePadOffHint : '');
+      if (a.saveState) hint = (a.padOnly ? w.saveStateHoldNote : text.bindHint(name) + ' ' + w.saveStateNote) + (padOff ? ' ' + w.saveStatePadOffHint : '');
       const off = () => { state.toast = w.saveStatePadOffHint; render(); };
       list.push({ label: a[state.lang], hint, binding: true, waiting, action: a,
         keyText: a.padOnly ? null : keyLabel(key),
         padText: a.keyOnly || padOff ? null : pad === 'disabled' || pad == null ? w.none : padLabel(pad),
         padMuted: padOff ? w.saveStatePadOff : null,
-        activate: () => (a.padOnly && padOff ? off() : startCapture(a, padOff ? 'keys' : a.padOnly ? 'pad' : undefined)) });
+        activate: () => ((a.padOnly || ANDROID) && padOff ? off() : startCapture(a, padOff ? 'keys' : a.padOnly || ANDROID ? 'pad' : undefined)) });
     }
+    if (ANDROID) return list;
     list.push({ section: w.sections.real, note: w.realNote });
     for (const o of OPTS.filter((o) => o.controls)) list.push(optionRow(o, ''));
     return list;
@@ -900,16 +911,16 @@ function deviceBar() {
         '</span></div>';
   const real = state.options.wiiRemotes;
   return '<div class="abs" style="left:62px;top:122px;width:1124px;display:flex;gap:10px">' +
-    card(w.colPad, names.length ? names.join(', ') : w.padNone, names.length ? '#5cc93a' : '#f59a1c', true) +
+    card(w.colPad, names.length ? names.join(', ') : w.padNone, names.length ? '#5cc93a' : '#f59a1c', true) + (ANDROID ? '' :
     card(w.colKeys, c.keyboard ? w.keyboardOn : w.keyboardOff, c.keyboard ? '#5cc93a' : '#bba870') +
     card(w.mouse, w.mouseValue, '#5cc93a') +
-    card(w.realRemote, real ? w.realOn : w.realOff, real ? '#5cc93a' : '#bba870') + '</div>';
+    card(w.realRemote, real ? w.realOn : w.realOff, real ? '#5cc93a' : '#bba870')) + '</div>';
 }
 
 function controlsRow(r, i, chosen) {
   const w = t();
   if (r.section) {
-    const columns = r.columns ? '<span style="width:' + CELL + 'px;text-align:center">' + w.colKeys + '</span><span style="width:' + CELL + 'px;text-align:center">' + w.colPad + '</span>' : '';
+    const columns = r.columns ? (ANDROID ? '' : '<span style="width:' + CELL + 'px;text-align:center">' + w.colKeys + '</span>') + '<span style="width:' + CELL + 'px;text-align:center">' + w.colPad + '</span>' : '';
     return '<div style="flex:none;height:30px;margin-top:' + (i ? 8 : 0) + 'px;display:flex;align-items:flex-end;gap:16px;padding:0 20px 3px 14px;border-bottom:3px solid #e2c65a;font-size:19px;letter-spacing:.08em;color:#7a5418">' +
       '<span style="flex:1">' + esc(r.section) + '</span>' +
       (r.note ? '<span style="font:700 15px Dosis,sans-serif;letter-spacing:.02em;color:#a07a3a">' + esc(r.note) + '</span>' : '') + columns + '</div>';
@@ -922,13 +933,13 @@ function controlsRow(r, i, chosen) {
       ? '<span style="font:800 18px \'Baloo 2\',sans-serif;color:#d2401a">' + w.pressNow + '</span>'
       : muted ? '<span style="font-size:18px;letter-spacing:.04em;color:#a08a4a">' + esc(text) + '</span>'
       : '<span style="min-width:140px;max-width:' + (CELL - 10) + 'px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;padding:1px 12px;border-radius:9px;background:#fff;border:2px solid #5e3712;box-shadow:0 2px 0 #5e3712;font:800 18px/1.4 \'Baloo 2\',sans-serif;color:#5e3712">' + esc(text) + '</span>') + '</span>';
-    right = '<div style="position:relative;flex:none;display:flex;gap:16px;margin-right:20px">' + cell(r.keyText == null ? '—' : r.keyText, r.keyText == null, 'keys') + cell(r.padText == null ? r.padMuted || w.leftStick : r.padText, r.padText == null, 'pad') + '</div>';
+    right = '<div style="position:relative;flex:none;display:flex;gap:16px;margin-right:20px">' + (ANDROID ? '' : cell(r.keyText == null ? '—' : r.keyText, r.keyText == null, 'keys')) + cell(r.padText == null ? r.padMuted || w.leftStick : r.padText, r.padText == null, 'pad') + '</div>';
   } else {
     const value = r.tone === 'key'
       ? '<span style="min-width:58px;box-sizing:border-box;text-align:center;padding:2px 12px;border-radius:8px;background:#5e3712;color:#fff3d0;font:700 19px/1.3 Dosis,sans-serif;letter-spacing:.05em">' + esc(r.value) + '</span>'
       : '<span style="font:700 24px/1.2 Dosis,sans-serif;letter-spacing:.05em;white-space:nowrap;color:' + (TONES[r.tone] || '#4a2c12') + '">' + esc(r.value) + '</span>';
     const arrow = (dir, sign) => '<span data-step="' + sign + '" style="width:18px;text-align:center;cursor:pointer">' + (r.arrows ? dir : '') + '</span>';
-    right = '<div style="position:relative;flex:none;width:' + (2 * CELL + 16) + 'px;margin-right:20px;display:flex;align-items:center;justify-content:center;gap:12px;font:800 18px/1 \'Baloo 2\',sans-serif;color:' + (chosen ? '#f08a2c' : '#d8b860') + '">' +
+    right = '<div style="position:relative;flex:none;width:' + (ANDROID ? CELL : 2 * CELL + 16) + 'px;margin-right:20px;display:flex;align-items:center;justify-content:center;gap:12px;font:800 18px/1 \'Baloo 2\',sans-serif;color:' + (chosen ? '#f08a2c' : '#d8b860') + '">' +
       arrow('◀', -1) + value + arrow('▶', 1) + '</div>';
   }
   return '<div data-row="' + i + '" style="position:relative;flex:none;height:48px;border-radius:6px;background:#f1d250;display:flex;align-items:center;cursor:pointer">' + glow(chosen) + label + right + '</div>';
@@ -1108,7 +1119,7 @@ function render() {
   // The message box: what just happened, or what the chosen row does.
   let message = state.toast;
   if (state.capture) {
-    const c = state.capture, name = actionName(c.action);
+    const c = state.capture, name = actionName(c.action), w = ANDROID ? { ...t(), ...t().android } : t();
     message = c.setup ? w.setupStep(name, c.setup.at + 1, c.setup.list.length)
       : c.only === 'pad' || c.action.padOnly ? w.capturePad(name) : c.only === 'keys' || c.action.keyOnly ? w.captureKeys(name) : w.capture(name);
   }
@@ -1598,7 +1609,19 @@ if (ANDROID) {
   send = (m) => window.AndroidHost.postMessage(JSON.stringify(m));
   document.body.classList.add('android');
   // A controller's button, from the app: the page's own move.
-  window.hostPress = (what) => { usedInput('pad'); press(what); };
+  // "button" is which one it was, by the game's name, only when it is newly pressed: a control waiting
+  // for its button takes it. The same button held on after that moves nothing until another press.
+  let taken = false;
+  window.hostPress = (what, button) => {
+    if (state.capture) {
+      if (button) { taken = true; bindPad(state.capture.action, button); }
+      return;
+    }
+    if (button) taken = false;
+    if (taken || !what) return;
+    usedInput('pad');
+    press(what);
+  };
   // The phone's back button: closes the notes, ends a wait for a button or goes back to the Game
   // tab; false when there is nowhere to go back to, and the app closes.
   window.androidBack = () => {

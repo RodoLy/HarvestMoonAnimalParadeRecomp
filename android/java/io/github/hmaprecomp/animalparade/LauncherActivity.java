@@ -49,7 +49,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -245,11 +247,44 @@ public class LauncherActivity extends Activity {
 
     // ------------------------------------------------------------------ a controller
 
-    // A move the page knows ('up', 'down', 'left', 'right', 'ok', 'back', 'prev', 'next'), as the
-    // controller pressed it.
-    private void press(String what) {
+    // The controller's buttons held now, by the game's names ([controller] in Config.toml), as keys
+    // and as axes: a trigger or a D-pad can come as both, and counts once.
+    private final Set<String> mHeldKeys = new HashSet<String>();
+    private Set<String> mHeldAxes = new HashSet<String>();
+
+    // A move the page knows ('up', 'down', 'left', 'right', 'ok', 'back', 'prev', 'next', or null
+    // for a button that moves nothing), and the button it was when it is newly pressed (null while
+    // it repeats): the Controls tab takes it when it waits for one.
+    private void press(String what, String button) {
         if (mPage != null && mPageReady) {
-            mPage.evaluateJavascript("hostPress('" + what + "')", null);
+            mPage.evaluateJavascript("hostPress(" + quoted(what) + "," + quoted(button) + ")", null);
+        }
+    }
+
+    private static String quoted(String word) {
+        return word == null ? "null" : "'" + word + "'";
+    }
+
+    private static String buttonName(int keyCode) {
+        switch (keyCode) {
+        case KeyEvent.KEYCODE_DPAD_UP: return "dpad_up";
+        case KeyEvent.KEYCODE_DPAD_DOWN: return "dpad_down";
+        case KeyEvent.KEYCODE_DPAD_LEFT: return "dpad_left";
+        case KeyEvent.KEYCODE_DPAD_RIGHT: return "dpad_right";
+        case KeyEvent.KEYCODE_BUTTON_A: return "south";
+        case KeyEvent.KEYCODE_BUTTON_B: return "east";
+        case KeyEvent.KEYCODE_BUTTON_X: return "west";
+        case KeyEvent.KEYCODE_BUTTON_Y: return "north";
+        case KeyEvent.KEYCODE_BUTTON_L1: return "left_shoulder";
+        case KeyEvent.KEYCODE_BUTTON_R1: return "right_shoulder";
+        case KeyEvent.KEYCODE_BUTTON_L2: return "left_trigger";
+        case KeyEvent.KEYCODE_BUTTON_R2: return "right_trigger";
+        case KeyEvent.KEYCODE_BUTTON_THUMBL: return "left_stick";
+        case KeyEvent.KEYCODE_BUTTON_THUMBR: return "right_stick";
+        case KeyEvent.KEYCODE_BUTTON_START: return "start";
+        case KeyEvent.KEYCODE_BUTTON_SELECT: return "back";
+        case KeyEvent.KEYCODE_BUTTON_MODE: return "guide";
+        default: return null;
         }
     }
 
@@ -283,18 +318,28 @@ public class LauncherActivity extends Activity {
             // back button leaves the launcher once there is nowhere to go back to.
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 if (fromController(event)) {
-                    press("back");
+                    press("back", "back");
                 } else {
                     goBackOrLeave();
                 }
             }
             return true;
         default:
-            return super.dispatchKeyEvent(event);
+            if (buttonName(event.getKeyCode()) == null) {
+                return super.dispatchKeyEvent(event);
+            }
+            break;  // a button that moves nothing on the page, but can be chosen for a control
         }
-        // Held, a direction repeats as Android repeats the key.
-        if (event.getAction() == KeyEvent.ACTION_DOWN && (event.getRepeatCount() == 0 || isDirection(what))) {
-            press(what);
+        String button = fromController(event) ? buttonName(event.getKeyCode()) : null;
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            mHeldKeys.remove(button);
+        } else if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            boolean fresh = button != null && event.getRepeatCount() == 0 && mHeldKeys.add(button)
+                    && !mHeldAxes.contains(button);
+            // Held, a direction repeats as Android repeats the key.
+            if (fresh || (what != null && (event.getRepeatCount() == 0 || isDirection(what)))) {
+                press(what, fresh ? button : null);
+            }
         }
         return true;
     }
@@ -325,7 +370,7 @@ public class LauncherActivity extends Activity {
         @Override
         public void run() {
             if (mHeld != null) {
-                press(mHeld);
+                press(mHeld, null);
                 mHandler.postDelayed(this, 110);
             }
         }
@@ -337,6 +382,26 @@ public class LauncherActivity extends Activity {
                 || event.getAction() != MotionEvent.ACTION_MOVE) {
             return super.onGenericMotionEvent(event);
         }
+        // Newly past half way: which ones, for the Controls tab.
+        Set<String> held = new HashSet<String>();
+        addAxis(held, event, MotionEvent.AXIS_HAT_X, "dpad_left", "dpad_right");
+        addAxis(held, event, MotionEvent.AXIS_HAT_Y, "dpad_up", "dpad_down");
+        addAxis(held, event, MotionEvent.AXIS_X, "left_stick_left", "left_stick_right");
+        addAxis(held, event, MotionEvent.AXIS_Y, "left_stick_up", "left_stick_down");
+        addAxis(held, event, MotionEvent.AXIS_Z, "right_stick_left", "right_stick_right");
+        addAxis(held, event, MotionEvent.AXIS_RZ, "right_stick_up", "right_stick_down");
+        addAxis(held, event, MotionEvent.AXIS_LTRIGGER, null, "left_trigger");
+        addAxis(held, event, MotionEvent.AXIS_BRAKE, null, "left_trigger");
+        addAxis(held, event, MotionEvent.AXIS_RTRIGGER, null, "right_trigger");
+        addAxis(held, event, MotionEvent.AXIS_GAS, null, "right_trigger");
+        String button = null;
+        for (String name : held) {
+            if (!mHeldAxes.contains(name) && !mHeldKeys.contains(name)) {
+                button = name;
+            }
+        }
+        mHeldAxes = held;
+
         float x = event.getAxisValue(MotionEvent.AXIS_HAT_X);
         float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         if (Math.abs(x) < 0.5f && Math.abs(y) < 0.5f) {
@@ -355,11 +420,21 @@ public class LauncherActivity extends Activity {
             mHandler.removeCallbacks(mRepeat);
             mHeld = now;
             if (now != null) {
-                press(now);
+                press(now, button);
+                button = null;
                 mHandler.postDelayed(mRepeat, 380);
             }
         }
+        if (button != null) {
+            press(null, button);
+        }
         return true;
+    }
+
+    private static void addAxis(Set<String> held, MotionEvent event, int axis, String low, String high) {
+        float value = event.getAxisValue(axis);
+        if (value <= -0.5f && low != null) held.add(low);
+        else if (value >= 0.5f) held.add(high);
     }
 
     // ------------------------------------------------------------------ texture packs

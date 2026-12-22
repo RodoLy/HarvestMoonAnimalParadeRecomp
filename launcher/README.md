@@ -76,6 +76,11 @@ where the sensor bar is; other controllers, wireless ones too, need none of them
 `wii_remotes`, `wii_auto_pair` and `wii_sensor_bar` in `[controller]`, the lines the game's F10
 menu writes; pairing itself happens with the game open (the red SYNC button, or 1 and 2).
 
+**Controls on Android.** The tab shows the controller's column alone (no keyboard, fast-forward or real
+Wii Remotes). The buttons come from Java (`LauncherActivity.java`, `hostPress(what, button)`), since the
+page there does not read the controller itself; a tap on the screen cancels a wait. / En Android la
+pestaña muestra solo la columna del control; los botones llegan desde Java y tocar la pantalla cancela.
+
 **Setting up a controller.** A connected controller already plays with the default buttons. While
 one is connected, General shows *Set up the controller, button by button*, which asks for each Wii
 Remote and Nunchuk button in turn (only the controller's buttons; ten seconds without a press goes
