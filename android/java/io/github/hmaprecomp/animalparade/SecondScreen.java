@@ -162,7 +162,10 @@ final class SecondScreen {
         @Override
         protected void onCreate(Bundle savedInstanceState) {
             super.onCreate(savedInstanceState);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            // Not focusable: Android sends a controller's buttons to the window with the focus, and
+            // touching this one would take them from the game. Touches still come here.
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
             SurfaceView view = new SurfaceView(getContext());
             view.getHolder().addCallback(new SurfaceHolder.Callback() {
                 @Override
