@@ -241,8 +241,9 @@ Sin control, la pantalla muestra un control Classic de Wii: los sticks a los lad
 A B X Y, L y R, y − HOME +. Un dedo en cualquier otro lugar es el puntero del Wii Remote. El menú F10 se
 abre con ≡, con Atrás de Android, con el botón Guía de un control o con los dos sticks presionados,
 y en el teléfono se ve más grande y también se maneja con el control. **Controles táctiles** en
-Opciones del launcher: Automático (se esconden mientras usas un control y vuelven al tocar),
-Siempre o Nunca.
+Opciones del launcher: Automático (escondidos desde el inicio si hay un control conectado; al tocar
+vuelven hasta que uses el control), Siempre o Nunca. Los botones del control se cambian en la pestaña
+Controles del launcher.
 
 **Usar el menú F10 (estados guardados, trucos, mods):**
 

@@ -422,6 +422,8 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-android-opengles.patch` acepta
   `graphics_api = "opengles"` en Android y lo pone en F10 > Gráficos junto a
   Automática y Vulkan; el launcher lo ofrece también.
+- `patches/wiicompiled/runtime-touch-controls-hide.patch` esconde el control en
+  pantalla desde el inicio si hay un control conectado, hasta que se toca.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1280,6 +1282,8 @@ instead of stretches:
 - `patches/wiicompiled/runtime-android-opengles.patch` takes
   `graphics_api = "opengles"` on Android and puts it in F10 > Graphics next
   to Automatic and Vulkan; the launcher offers it too.
+- `patches/wiicompiled/runtime-touch-controls-hide.patch` hides the on-screen
+  controller from the start while a controller is connected, until a touch.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

@@ -236,8 +236,9 @@ desktop mode). macOS needs Apple's command line tools (`xcode-select --install`)
 Without a controller the screen shows a Wii Classic Controller: the sticks at the sides, the
 D-pad, A B X Y, L and R, and − HOME +. A finger anywhere else is the Wii Remote pointer. The F10 menu opens with ≡, Android's Back, a
 controller's Guide button or both sticks pressed in, and is bigger on a phone and works with a
-controller too. **Touch controls** in the launcher's Options: Automatic (hidden while a controller
-is in use, back with a touch), Always or Never.
+controller too. **Touch controls** in the launcher's Options: Automatic (hidden from the
+start when a controller is connected; a touch brings them back until the controller is used), Always
+or Never. The launcher's Controls tab changes the controller's buttons.
 
 **Using the F10 menu (save states, cheats, mods):**
 

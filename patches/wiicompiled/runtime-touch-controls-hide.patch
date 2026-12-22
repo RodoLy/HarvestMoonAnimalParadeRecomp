@@ -1,0 +1,66 @@
+diff --git a/runtime/src/hle/input/touch_controls.cpp b/runtime/src/hle/input/touch_controls.cpp
+index 34f0428..c3eb160 100644
+--- a/runtime/src/hle/input/touch_controls.cpp
++++ b/runtime/src/hle/input/touch_controls.cpp
+@@ -54,9 +54,11 @@ constexpr uint64_t kPointerPressDelayMs = 50;
+ constexpr uint64_t kPointerShortestPressMs = 80;
+ // The pointer stays where the finger left it this long (as a remote held still), then goes away.
+ constexpr uint64_t kPointerLingerMs = 1500;
+-// With a controller connected, the drawing hides when the screen has not been touched this long
+-// (unless touch_controls = true: then it always shows).
++// With a controller connected the drawing is hidden (unless touch_controls = true: then it always
++// shows). A touch brings it back until the controller is used, or for this long after the last one.
+ constexpr uint64_t kHideWithControllerMs = 10000;
++// How far a stick or a trigger has to go to count as the controller being used (of 32767).
++constexpr int kAxisInUse = 12000;
+ 
+ enum class Kind { Stick, DPad, Button, Pointer, Menu };
+ 
+@@ -110,6 +112,8 @@ Screen g_screen;
+ bool g_menuRequest = false;
+ bool g_menuOpen = false;
+ uint64_t g_lastTouchMs = 0;
++// The screen was touched after the controller was last used.
++bool g_touchInUse = false;
+ // touch_controls = true: drawn even while a controller is in use (with "auto" it hides then).
+ bool g_alwaysShown = false;
+ // The pointer once its finger is gone: where it was, and how long A is still held / it stays.
+@@ -315,10 +319,12 @@ void HandleSdlEvent(const SDL_Event& event) {
+     switch (event.type) {
+     case SDL_EVENT_FINGER_DOWN:
+         g_lastTouchMs = NowMs();
++        g_touchInUse = true;
+         Press(event.tfinger.fingerID, event.tfinger.x * g_screen.width, event.tfinger.y * g_screen.height);
+         break;
+     case SDL_EVENT_FINGER_MOTION: {
+         g_lastTouchMs = NowMs();
++        g_touchInUse = true;
+         auto it = g_fingers.find(event.tfinger.fingerID);
+         if (it != g_fingers.end()) {
+             it->second.x = event.tfinger.x * g_screen.width;
+@@ -334,6 +340,14 @@ void HandleSdlEvent(const SDL_Event& event) {
+     case SDL_EVENT_FINGER_CANCELED:
+         Lift(event.tfinger.fingerID);
+         break;
++    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
++        g_touchInUse = false;
++        break;
++    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
++        if (event.gaxis.value > kAxisInUse || event.gaxis.value < -kAxisInUse) {
++            g_touchInUse = false;
++        }
++        break;
+     // Android's back button (or gesture) opens and closes the settings in settings_overlay.cpp,
+     // with the touch controls on or off.
+     case SDL_EVENT_WINDOW_FOCUS_LOST:
+@@ -363,7 +377,9 @@ void Draw(bool menuOpen) {
+         return;
+     }
+     const uint64_t now = NowMs();
+-    if (!g_alwaysShown && SDL_HasGamepad() && now - g_lastTouchMs > kHideWithControllerMs && !menuOpen) {
++    // A finger still on the screen keeps it, so nothing disappears from under a thumb.
++    const bool touching = !g_fingers.empty() || (g_touchInUse && now - g_lastTouchMs <= kHideWithControllerMs);
++    if (!g_alwaysShown && SDL_HasGamepad() && !touching && !menuOpen) {
+         return;
+     }
+ 
