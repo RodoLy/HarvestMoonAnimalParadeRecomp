@@ -1,0 +1,97 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 314f496..6497200 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -57,6 +57,10 @@
+ 
+ #include <dolphin/pad.h>
+ 
++#if defined(__ANDROID__)
++#include <sys/system_properties.h>
++#endif
++
+ extern "C" void PAD_HLE_SetRumbleEnabled(bool enabled);
+ #include <dolphin/vi.h>
+ #include <aurora/aurora.h>
+@@ -1099,20 +1103,36 @@ void DrawGamepadMapping(uint32_t port) {
+     }
+ }
+ 
++// AYN's handhelds all call their own controller "Odin", after the first one: on another model (a Thor)
++// it goes by the name of the device.
+ std::string ControllerLabel(uint32_t index) {
+     const char* name = PADGetNameForControllerIndex(index);
+-    return name != nullptr ? name : "Unknown controller";
++    const std::string label = name != nullptr ? name : "Unknown controller";
++#if defined(__ANDROID__)
++    static const std::string model = [] {
++        char value[PROP_VALUE_MAX] = {};
++        return __system_property_get("ro.product.model", value) > 0 ? std::string(value) : std::string();
++    }();
++    if (!model.empty() && label.find("Odin") != std::string::npos && model.find("Odin") == std::string::npos) {
++        return model + " controller";
++    }
++#endif
++    return label;
+ }
+ 
+ // One row per player: the device combo replaces separate assign/unassign/keyboard controls.
+ void DrawPlayerRow(uint32_t port) {
+     const bool keyboard = KeyboardActive(port);
+     const int32_t assigned = PADGetIndexForPort(port);
++    // Both can be on, and then both play: the controller is the one named first.
+     std::string preview = "None";
+-    if (keyboard) {
+-        preview = "Keyboard and mouse";
+-    } else if (assigned >= 0) {
++    if (assigned >= 0) {
+         preview = ControllerLabel(static_cast<uint32_t>(assigned));
++        if (keyboard) {
++            preview += " + keyboard";
++        }
++    } else if (keyboard) {
++        preview = "Keyboard and mouse";
+     } else if (const Wiimote::SlotInfo remote = Wiimote::Slot(port); remote.attached) {
+         preview = WiiRemoteLabel(remote);
+     }
+@@ -1142,7 +1162,7 @@ void DrawPlayerRow(uint32_t port) {
+                 }
+             }
+             ImGui::PushID(static_cast<int>(index));
+-            if (ImGui::Selectable(item.c_str(), !keyboard && assigned == static_cast<int32_t>(index))) {
++            if (ImGui::Selectable(item.c_str(), assigned == static_cast<int32_t>(index))) {
+                 SetKeyboardActive(port, false);
+                 PADSetPortForIndex(index, port);
+                 g_configuredControllerIndices.fill(std::numeric_limits<int32_t>::min());
+@@ -1180,13 +1200,11 @@ void DrawControllerSettings() {
+             ImGui::Spacing();
+         }
+     }
+-    if (KeyboardActive(port)) {
+-        DrawKeyboardSettings(port);
+-    } else if (PADGetIndexForPort(port) < 0) {
+-        if (!remote.attached) {
+-            ImGui::TextDisabled("No device. Pick one in the list above.");
+-        }
+-    } else {
++    const bool controller = PADGetIndexForPort(port) >= 0;
++    if (!controller && !KeyboardActive(port) && !remote.attached) {
++        ImGui::TextDisabled("No device. Pick one in the list above.");
++    }
++    if (controller) {
+         ImGui::TextUnformatted("Ready to play.");
+         DrawMotionTrickSettings(port);
+         if (ImGui::CollapsingHeader("Customize buttons")) {
+@@ -1199,6 +1217,12 @@ void DrawControllerSettings() {
+             ImGui::Unindent();
+         }
+     }
++    if (KeyboardActive(port)) {
++        if (controller) {
++            ImGui::Spacing();
++        }
++        DrawKeyboardSettings(port);
++    }
+ 
+     ImGui::Spacing();
+     controller_mapping_wizard::DrawSetupList();

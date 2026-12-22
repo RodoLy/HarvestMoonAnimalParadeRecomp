@@ -426,6 +426,10 @@ explícita en lugar de tramos:
   pantalla desde el inicio si hay un control conectado, hasta que se toca.
 - `patches/wiicompiled/runtime-touch-menu.patch` deja manejar el menú F10 con el
   dedo: aurora separa el toque del mouse, y a ImGui solo le llegaba el mouse.
+- `patches/wiicompiled/aurora-keyboard-with-controller.patch` y
+  `patches/wiicompiled/runtime-controller-names.patch`: un jugador con el teclado
+  prendido conserva también su control, y F10 lo muestra primero; una consola de
+  AYN que no es una Odin sale con su propio nombre.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1288,6 +1292,10 @@ instead of stretches:
   controller from the start while a controller is connected, until a touch.
 - `patches/wiicompiled/runtime-touch-menu.patch` lets a finger work the F10
   menu: aurora keeps touch and mouse apart, and ImGui was only given the mouse.
+- `patches/wiicompiled/aurora-keyboard-with-controller.patch` and
+  `patches/wiicompiled/runtime-controller-names.patch`: a player with the
+  keyboard on keeps the controller too, and F10 names it first; an AYN handheld
+  that is not an Odin shows its own name.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

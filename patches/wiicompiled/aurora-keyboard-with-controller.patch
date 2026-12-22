@@ -1,0 +1,16 @@
+diff --git a/lib/dolphin/pad/adapter.cpp b/lib/dolphin/pad/adapter.cpp
+index 87a48c4..b65c3c5 100644
+--- a/lib/dolphin/pad/adapter.cpp
++++ b/lib/dolphin/pad/adapter.cpp
+@@ -174,8 +174,9 @@ struct PortInputs {
+     PortInputs inputs{.actionGeneration = actionGeneration};
+     const auto& keyboard = detail::keyboard_state(port);
+     inputs.keyboardActive = keyboard.m_mappingsSet;
+-    // A port in keyboard mode ignores its controller.
+-    auto* controller = inputs.keyboardActive ? nullptr : gamepad::get_controller_for_player(port);
++    // The keyboard and the port's controller work together: the keyboard starts out on, and a port that
++    // ignored its controller for it left a handheld's own buttons dead until it was turned off.
++    auto* controller = gamepad::get_controller_for_player(port);
+     if (controller != nullptr) {
+       detail::ensure_mapping_loaded(controller);
+       inputs.controller = input::source_for_gamepad(gamepad::get_instance_for_player(port));
