@@ -434,6 +434,8 @@ explícita en lugar de tramos:
   interpolación por sus FPS (50, 100 y 150 a 50 Hz).
 - `patches/wiicompiled/runtime-menu-stick.patch` mueve el menú F10 con la palanca
   izquierda, como la cruceta; ImGui solo desplazaba la lista con ella.
+- `patches/wiicompiled/aurora-second-screen-fill.patch` estira la imagen de la
+  segunda pantalla a todo el alto, hasta un 30 % más.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1304,6 +1306,8 @@ instead of stretches:
   interpolation choices by their FPS (50, 100 and 150 at 50 Hz).
 - `patches/wiicompiled/runtime-menu-stick.patch` moves around the F10 menu with
   the left stick, as the D-pad does; ImGui only scrolled with it.
+- `patches/wiicompiled/aurora-second-screen-fill.patch` stretches the second
+  screen's picture to the full height, up to 30% more.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

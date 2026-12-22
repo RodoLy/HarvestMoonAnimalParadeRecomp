@@ -1,0 +1,36 @@
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+index c7eec13..413e975 100644
+--- a/lib/gfx/second_screen.cpp
++++ b/lib/gfx/second_screen.cpp
+@@ -209,6 +209,19 @@ void open_window() noexcept {
+ }
+ #endif
+ 
++// A screen a little taller than the picture (an AYN Thor's lower one is 1240 x 1080) is filled to its
++// full height by stretching the picture this much at most; past that it keeps its shape, with bars.
++constexpr float kMaxStretch = 1.3f;
++
++webgpu::Viewport fill_height(webgpu::Viewport shown, uint32_t surfaceHeight) noexcept {
++  const auto full = static_cast<float>(surfaceHeight);
++  if (shown.height > 0.f && shown.height < full && full <= shown.height * kMaxStretch) {
++    shown.top = 0.f;
++    shown.height = full;
++  }
++  return shown;
++}
++
+ } // namespace
+ 
+ void update_window() noexcept {
+@@ -311,8 +324,9 @@ void draw(const wgpu::CommandEncoder& encoder) noexcept {
+   };
+   const auto pass = encoder.BeginRenderPass(&descriptor);
+   if (picture.texture && picture.sampler) {
+-    g_shownAt = webgpu::calculate_present_viewport(g_configuration.width, g_configuration.height, picture.size.width,
+-                                                   picture.size.height);
++    g_shownAt = fill_height(webgpu::calculate_present_viewport(g_configuration.width, g_configuration.height,
++                                                               picture.size.width, picture.size.height),
++                            g_configuration.height);
+     g_shownWidth = g_configuration.width;
+     g_shownHeight = g_configuration.height;
+     if (g_shownAt.width > 0.f && g_shownAt.height > 0.f) {
