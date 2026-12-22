@@ -173,8 +173,11 @@ public class LauncherActivity extends Activity {
             return;
         }
         String cmd;
+        String name;
         try {
-            cmd = new JSONObject(json).optString("cmd");
+            JSONObject message = new JSONObject(json);
+            cmd = message.optString("cmd");
+            name = message.optString("name");
         } catch (JSONException e) {
             return;
         }
@@ -193,6 +196,9 @@ public class LauncherActivity extends Activity {
         case "installPack":
             choosePack();
             break;
+        case "openPage":
+            openPage(name);
+            break;
         case "exit":
             finish();
             break;
@@ -202,6 +208,20 @@ public class LauncherActivity extends Activity {
                 sendState();
             }
             break;
+        }
+    }
+
+    // A web page in the phone's browser, by name: the same ones as KnownPage in
+    // launcher/host/launcher_core.cpp, and no other address.
+    private void openPage(String name) {
+        String page = name.equals("pack4k") ? "https://gamebanana.com/mods/760608" : null;
+        if (page == null) {
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page)));
+        } catch (android.content.ActivityNotFoundException e) {
+            // No browser on the device: nothing to open it with.
         }
     }
 

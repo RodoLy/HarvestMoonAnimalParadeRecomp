@@ -810,6 +810,12 @@ fs::path TextureFolder(const std::string& which) {
     return error ? fs::path() : folder;
 }
 
+std::string KnownPage(const std::string& name) {
+    // A full texture pack for the game, made by its author for Dolphin and this port.
+    if (name == "pack4k") return "https://gamebanana.com/mods/760608";
+    return {};
+}
+
 // ---------------------------------------------------------------------------------------------
 // HD texture packs: each one a folder in texture_replacements (on) or in texture_packs_off (off,
 // where the game does not look).

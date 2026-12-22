@@ -81,6 +81,9 @@ fs::path NewestLog();
 // comes) or of the game's saved textures ("saved": UserData/Cache/texture_dumps), made if it is
 // not there yet. Empty for another name, or if it could not be made.
 fs::path TextureFolder(const std::string& which);
+// The web page a name stands for, for the page's openPage ("pack4k": Berny23's Faithful 4K Texture
+// Pack). Empty for another name: the page can only open the addresses listed here.
+std::string KnownPage(const std::string& name);
 
 // HD texture packs: each one a folder in UserData/texture_replacements (on) or in
 // UserData/texture_packs_off (off: the game does not look there). Their names (UTF-8), sorted.
