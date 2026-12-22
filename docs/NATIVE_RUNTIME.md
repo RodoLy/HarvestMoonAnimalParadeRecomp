@@ -424,6 +424,8 @@ explícita en lugar de tramos:
   Automática y Vulkan; el launcher lo ofrece también.
 - `patches/wiicompiled/runtime-touch-controls-hide.patch` esconde el control en
   pantalla desde el inicio si hay un control conectado, hasta que se toca.
+- `patches/wiicompiled/runtime-touch-menu.patch` deja manejar el menú F10 con el
+  dedo: aurora separa el toque del mouse, y a ImGui solo le llegaba el mouse.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1284,6 +1286,8 @@ instead of stretches:
   to Automatic and Vulkan; the launcher offers it too.
 - `patches/wiicompiled/runtime-touch-controls-hide.patch` hides the on-screen
   controller from the start while a controller is connected, until a touch.
+- `patches/wiicompiled/runtime-touch-menu.patch` lets a finger work the F10
+  menu: aurora keeps touch and mouse apart, and ImGui was only given the mouse.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

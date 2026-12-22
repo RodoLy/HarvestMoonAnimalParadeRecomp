@@ -1,0 +1,145 @@
+diff --git a/runtime/src/hle/input/touch_controls.cpp b/runtime/src/hle/input/touch_controls.cpp
+index c3eb160..f434ec0 100644
+--- a/runtime/src/hle/input/touch_controls.cpp
++++ b/runtime/src/hle/input/touch_controls.cpp
+@@ -111,6 +111,8 @@ std::map<SDL_FingerID, Finger> g_fingers;
+ Screen g_screen;
+ bool g_menuRequest = false;
+ bool g_menuOpen = false;
++// One of the settings' menus is unfolded: it can reach under the settings button, which then goes away.
++bool g_menuUnfolded = false;
+ uint64_t g_lastTouchMs = 0;
+ // The screen was touched after the controller was last used.
+ bool g_touchInUse = false;
+@@ -198,7 +200,7 @@ void Press(SDL_FingerID id, float x, float y) {
+     f.startX = f.x = x;
+     f.startY = f.y = y;
+     f.downMs = NowMs();
+-    if (g_menuOpen && (f.control == kPointer || kControls[f.control].kind != Kind::Menu)) {
++    if (g_menuOpen && (g_menuUnfolded || f.control == kPointer || kControls[f.control].kind != Kind::Menu)) {
+         // With the settings open only the settings button is the controller's; the rest is the
+         // menu's (SDL turns the finger into the mouse for it).
+         return;
+@@ -359,6 +361,43 @@ void HandleSdlEvent(const SDL_Event& event) {
+     }
+ }
+ 
++void WorkMenu(const SDL_Event& event, bool shown) {
++    static bool s_down = false;
++    static SDL_FingerID s_finger = 0;
++    const bool down = event.type == SDL_EVENT_FINGER_DOWN;
++    const bool lifted = event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED;
++    if (!down && !lifted && event.type != SDL_EVENT_FINGER_MOTION) {
++        return;
++    }
++    ImGuiIO& io = ImGui::GetIO();
++    const float x = event.tfinger.x * io.DisplaySize.x;
++    const float y = event.tfinger.y * io.DisplaySize.y;
++    if (down) {
++        if (!shown || s_down) {
++            return;  // one finger at a time
++        }
++        if (Enabled()) {
++            std::lock_guard lock(g_mutex);
++            const int control = g_screen.unit > 0 ? ControlAt(x, y, g_screen) : kPointer;
++            if (!g_menuUnfolded && control != kPointer && kControls[control].kind == Kind::Menu) {
++                return;
++            }
++        }
++        s_down = true;
++        s_finger = event.tfinger.fingerID;
++    } else if (!s_down || event.tfinger.fingerID != s_finger) {
++        return;
++    }
++    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
++    io.AddMousePosEvent(x, y);
++    if (down) {
++        io.AddMouseButtonEvent(0, true);
++    } else if (lifted) {
++        io.AddMouseButtonEvent(0, false);
++        s_down = false;
++    }
++}
++
+ void Draw(bool menuOpen) {
+     if (!Enabled()) {
+         return;
+@@ -373,6 +412,7 @@ void Draw(bool menuOpen) {
+         ReleaseAll();
+     }
+     g_menuOpen = menuOpen;
++    g_menuUnfolded = menuOpen && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+     if (g_screen.unit <= 0) {
+         return;
+     }
+@@ -412,7 +452,7 @@ void Draw(bool menuOpen) {
+ 
+     for (int i = 0; i < kControlCount; ++i) {
+         const Control& c = kControls[i];
+-        if (menuOpen && c.kind != Kind::Menu) {
++        if (menuOpen && (g_menuUnfolded || c.kind != Kind::Menu)) {
+             continue;
+         }
+         const ImVec2 middle(CenterX(c, s), CenterY(c, s));
+diff --git a/runtime/src/hle/input/touch_controls.h b/runtime/src/hle/input/touch_controls.h
+index 3840c1e..85bf503 100644
+--- a/runtime/src/hle/input/touch_controls.h
++++ b/runtime/src/hle/input/touch_controls.h
+@@ -41,6 +41,11 @@ State Read();
+ // The fingers, from SDL's events (on the thread that runs the window).
+ void HandleSdlEvent(const SDL_Event& event);
+ 
++// A finger as the mouse of what is drawn over the game (the settings, the questions), which only
++// knows a mouse: aurora keeps touch and mouse apart. `shown` says whether any of it is showing; a
++// finger that landed before it came up, or on the settings button, is left alone.
++void WorkMenu(const SDL_Event& event, bool shown);
++
+ // Draws the controller over the picture (ImGui, on the thread that runs the window). `menuOpen`
+ // says whether the settings are showing: then only the settings button is drawn and fingers work
+ // the menu instead.
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 0c88ee8..314f496 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -292,6 +292,7 @@ void SetTopBarVisible(bool visible) {
+         return;
+     }
+     g_topBarVisible = visible;
++    RT_LOG(RT_TAG_RUNTIME) << "settings " << (visible ? "open" : "closed") << std::endl;
+ }
+ 
+ void ApplyConfiguredMappings() {
+@@ -2645,14 +2646,14 @@ void ApplyInputBlockState() {
+ 
+ // On Android the settings, and the rest of what is drawn over the game, come out as big as the
+ // screen's density asks, so they can be read and touched on a phone, but no bigger than lets the
+-// menu bar fit the screen's width (about 700 pixels at 1x). The font is built at a whole multiple
++// menu bar fit the screen's width (about 840 pixels at 1x). The font is built at a whole multiple
+ // of its 13 pixels, so its letters stay sharp, and drawn at the scale from there. It runs before the
+ // first frame, which builds the font.
+ void ScaleForTouchScreen() {
+     if (!kAndroid) {
+         return;
+     }
+-    constexpr float kMenuBarWidth = 700.0f;
++    constexpr float kMenuBarWidth = 840.0f;
+     const SDL_DisplayID display = SDL_GetPrimaryDisplay();
+     float density = SDL_GetDisplayContentScale(display);
+     if (!(density > 0.0f)) {
+@@ -2727,6 +2728,8 @@ void HandleEvents(const AuroraEvent* events) noexcept {
+         }
+         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+         // The on-screen controller's fingers (a touch screen; hle/input/touch_controls.h).
++        TouchControls::WorkMenu(ev->sdl, g_topBarVisible || g_exitPromptOpen || g_restartPromptOpen ||
++                                             controller_mapping_wizard::IsActive());
+         TouchControls::HandleSdlEvent(ev->sdl);
+         if (g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_BACKSPACE) ||
+                                 IsToggleKey(ev->sdl, SDL_SCANCODE_DELETE))) {
+@@ -2822,6 +2825,7 @@ void Draw() noexcept {
+         TouchControls::Draw(g_topBarVisible);
+     }
+     if (TouchControls::TakeMenuRequest()) {
++        RT_LOG(RT_TAG_RUNTIME) << "touch: the settings button" << std::endl;
+         SetTopBarVisible(!g_topBarVisible);
+     }
+     SaveStates::PollController();
