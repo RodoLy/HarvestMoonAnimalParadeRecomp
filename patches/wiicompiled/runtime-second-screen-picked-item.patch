@@ -1,0 +1,120 @@
+diff --git a/runtime/include/hud_at_edges.h b/runtime/include/hud_at_edges.h
+index f73dd7e..7d49444 100644
+--- a/runtime/include/hud_at_edges.h
++++ b/runtime/include/hud_at_edges.h
+@@ -17,6 +17,12 @@ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX);
+ void BeginModelList(uint32_t list);
+ void EndModelList();
+ 
++// The field's corner list holds two things at once while the rucksack menu is on the second screen: the
++// face in the compass, which is the main screen's, and the item taken up in the menu, which is not. It
++// is drawn once on each screen, showing only the one or the other.
++enum class CornerModels { All, OnlyCompass, AllButCompass };
++void ShowCornerModels(CornerModels which);
++
+ // At the copy to the display: the frame is drawn, and no layout of the field is being drawn.
+ void EndFrame();
+ 
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+index fe458cf..4824530 100644
+--- a/runtime/src/hle/game_mods/hud_at_edges.cpp
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -103,6 +103,15 @@ bool g_fieldLastFrame = false;
+ // tools stay between -0.25 and 0.25 and above 120.
+ constexpr float kCompassCornerX = -0.3f;
+ constexpr float kCompassCornerY = 240.0f;
++// Around the face itself, closer: the rucksack's lowest row of slots reaches the corner (down to 279).
++constexpr float kCompassFaceLeft = -0.9f;
++constexpr float kCompassFaceRight = -0.4f;
++constexpr float kCompassFaceTop = 320.0f;
++constexpr float kCompassFaceBottom = 420.0f;
++// Far enough off either screen for a model not to be seen.
++constexpr float kOffScreen = 10000.0f;
++// Which of the corner list's models are being shown (ShowCornerModels).
++CornerModels g_cornerModels = CornerModels::All;
+ 
+ // How many times wider than 4:3 the picture is (1 when the wide picture is off).
+ float WideFactor() {
+@@ -213,6 +222,18 @@ bool IsFieldLayout(uint32_t layout) {
+ } // namespace
+ 
+ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
++    if (g_cornerModels != CornerModels::All && scaleX != 0.0f) {
++        const float x = mtx[3] * scaleX + offsetX;
++        const bool face = x > kCompassFaceLeft && x < kCompassFaceRight && mtx[7] > kCompassFaceTop &&
++                          mtx[7] < kCompassFaceBottom;
++        if (face != (g_cornerModels == CornerModels::OnlyCompass)) {
++            mtx[3] += kOffScreen;
++            return;
++        }
++        if (!face) {
++            return;  // on the second screen it stays where the menu put it
++        }
++    }
+     if ((!g_fieldLayout && !g_fieldModels && g_mapScale == 1.0f) || scaleX == 0.0f) {
+         return;
+     }
+@@ -257,6 +278,10 @@ void EndModelList() {
+     g_fieldModels = false;
+ }
+ 
++void ShowCornerModels(CornerModels which) {
++    g_cornerModels = which;
++}
++
+ void EndFrame() {
+     g_fieldModels = false;
+     g_mapScale = 1.0f;
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+index 0056a12..13ef168 100644
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -49,6 +49,7 @@
+ #include "guest_function_imports.h"
+ #include "gx_worker.h"
+ #include "hle_stubs.h"
++#include "hud_at_edges.h"
+ #include "memory.h"
+ #include "mods_menu.h"
+ #include "runtime_config.h"
+@@ -120,6 +121,7 @@ constexpr uint32_t kMenuModelListFirst = 0x2C / 4;
+ constexpr uint32_t kMenuModelListLast = 0x40 / 4;
+ // Except +0x30: the field's own corner models (the face of the person being tracked, in the compass),
+ // which stays on the main screen. Its models stay in it from frame to frame, so the counts cannot tell.
++// The item taken up in the rucksack is in it too, and goes to the second screen (DrawCornerModels).
+ constexpr uint32_t kFieldModelList = 0x30 / 4;
+ constexpr uint32_t kListCapacity = 0x100u;
+ constexpr uint32_t kWords = 0x805EC688u;
+@@ -2638,10 +2640,32 @@ void DrawLayoutList(CpuContext* ctx) {
+     Memory::Write16(list + kListCount, count);
+ }
+ 
++// The field's corner list while the rucksack menu is up: the compass's face on the main screen, and the
++// item taken up in the menu on the second one. Drawing the list empties it, so it is put back between.
++void DrawCornerModels(CpuContext* ctx, uint32_t list) {
++    const CpuContext saved = *ctx;
++    const uint32_t contents = Memory::Read32(list + kModelListContents);
++    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::OnlyCompass);
++    GuestFunctions::BaseTranslation(kDrawModelList)(ctx);
++    if (g_drawn.valid && contents != 0) {
++        *ctx = saved;
++        Memory::Write32(list + kModelListContents, contents);
++        HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
++        OnSecondScreen(ctx, kDrawModelList);
++    }
++    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::All);
++}
++
+ // 0x80064520 (r3 a model list): the 2D pass draws the models of a list, the menu's item models among
+ // them.
+ void DrawModelList(CpuContext* ctx) {
+     const uint32_t list = ctx->gpr[3];
++    uint32_t corners = 0;
++    if (g_menu != 0 && g_page == Page::Menu && list != 0 && Read32(kModelLists + 4 * kFieldModelList, corners) &&
++        corners == list && !ModeRunning()) {
++        DrawCornerModels(ctx, list);
++        return;
++    }
+     if (g_drawn.valid && std::find(g_drawn.modelLists.begin(), g_drawn.modelLists.end(), list) != g_drawn.modelLists.end()) {
+         // On the map's page every model is the map's (its places, the guide's buttons).
+         // Drawing a list empties it (+4, what it draws, back to 0): the copies put it back first.
