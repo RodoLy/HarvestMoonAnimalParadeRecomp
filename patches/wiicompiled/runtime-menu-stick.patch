@@ -1,0 +1,74 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 1c6c952..235545e 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2591,6 +2591,61 @@ bool IsAndroidMenuButton(const SDL_Event& event) {
+ // menu bar has no items but its menus, so the bar gets it: left and right go through the menus, A
+ // (or down) opens one, B closes it, and B on the bar itself returns to the game. Off while a button
+ // is being bound, so pressing it there does not also press something in the menu.
++// The left stick of any controller as one direction, ImGuiKey_None while it rests. A direction taken is
++// kept until the stick comes back past a lower mark, so it does not flicker on the edge.
++ImGuiKey StickDirection() {
++    static ImGuiKey s_direction = ImGuiKey_None;
++    float x = 0.0f;
++    float y = 0.0f;
++    int count = 0;
++    SDL_JoystickID* ids = SDL_GetGamepads(&count);
++    for (int i = 0; ids != nullptr && i < count; ++i) {
++        SDL_Gamepad* gamepad = SDL_GetGamepadFromID(ids[i]);
++        if (gamepad == nullptr) {
++            continue;
++        }
++        const float newX = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
++        const float newY = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
++        if (newX * newX + newY * newY > x * x + y * y) {
++            x = newX;
++            y = newY;
++        }
++    }
++    SDL_free(ids);
++    const float mark = s_direction == ImGuiKey_None ? 0.5f : 0.35f;
++    if (std::max(std::fabs(x), std::fabs(y)) < mark) {
++        s_direction = ImGuiKey_None;
++    } else if (std::fabs(x) > std::fabs(y)) {
++        s_direction = x < 0.0f ? ImGuiKey_LeftArrow : ImGuiKey_RightArrow;
++    } else {
++        s_direction = y < 0.0f ? ImGuiKey_UpArrow : ImGuiKey_DownArrow;
++    }
++    return s_direction;
++}
++
++// ImGui moves with the D-pad and only scrolls with the stick. While the stick is held it is the arrow
++// keys instead, with ImGui's keyboard navigation on and its controller's off, so it does not scroll too.
++void NavigateWithStick(bool navigate) {
++    static ImGuiKey s_held = ImGuiKey_None;
++    ImGuiIO& io = ImGui::GetIO();
++    const ImGuiKey direction = navigate ? StickDirection() : ImGuiKey_None;
++    if (direction != s_held) {
++        if (s_held != ImGuiKey_None) {
++            io.AddKeyEvent(s_held, false);
++        }
++        if (direction != ImGuiKey_None) {
++            io.AddKeyEvent(direction, true);
++        }
++        s_held = direction;
++    }
++    if (direction != ImGuiKey_None) {
++        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
++        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
++    } else {
++        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
++    }
++}
++
+ void UpdateControllerNavigation() {
+     ImGuiIO& io = ImGui::GetIO();
+     ImGuiContext& g = *ImGui::GetCurrentContext();
+@@ -2601,6 +2656,7 @@ void UpdateControllerNavigation() {
+     } else {
+         io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+     }
++    NavigateWithStick(navigate);
+     ImGuiWindow* bar = navigate ? ImGui::FindWindowByName("##MainMenuBar") : nullptr;
+     if (bar == nullptr || !bar->Active || (io.BackendFlags & ImGuiBackendFlags_HasGamepad) == 0) {
+         s_onBar = false;
