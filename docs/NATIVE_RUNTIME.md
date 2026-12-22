@@ -430,6 +430,8 @@ explícita en lugar de tramos:
   `patches/wiicompiled/runtime-controller-names.patch`: un jugador con el teclado
   prendido conserva también su control, y F10 lo muestra primero; una consola de
   AYN que no es una Odin sale con su propio nombre.
+- `patches/wiicompiled/runtime-interpolation-fps.patch` nombra las opciones de
+  interpolación por sus FPS (50, 100 y 150 a 50 Hz).
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1296,6 +1298,8 @@ instead of stretches:
   `patches/wiicompiled/runtime-controller-names.patch`: a player with the
   keyboard on keeps the controller too, and F10 names it first; an AYN handheld
   that is not an Odin shows its own name.
+- `patches/wiicompiled/runtime-interpolation-fps.patch` names the frame
+  interpolation choices by their FPS (50, 100 and 150 at 50 Hz).
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

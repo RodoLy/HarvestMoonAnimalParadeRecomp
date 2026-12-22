@@ -194,7 +194,7 @@
     {
       "id": "interpolation",
       "label": "Frame interpolation",
-      "help": "The game runs at 30 FPS (25 with the European disc at 50 Hz); ×2 shows twice as many frames, without changing its speed.",
+      "help": "The game runs at 30 FPS; this shows more frames, without changing its speed. With the European disc at 50 Hz it is 25, and here 50, 100 and 150.",
       "group": "Video",
       "choices": [
         {
@@ -204,19 +204,19 @@
           }
         },
         {
-          "label": "×2",
+          "label": "60 FPS",
           "set": {
             "video/frame_interpolation_fps": "60"
           }
         },
         {
-          "label": "×4",
+          "label": "120 FPS",
           "set": {
             "video/frame_interpolation_fps": "120"
           }
         },
         {
-          "label": "×6",
+          "label": "180 FPS",
           "set": {
             "video/frame_interpolation_fps": "180"
           }
