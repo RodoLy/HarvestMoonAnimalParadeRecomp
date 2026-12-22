@@ -1,0 +1,47 @@
+diff --git a/include/aurora/second_screen.h b/include/aurora/second_screen.h
+index 00f7b77..39d42c1 100644
+--- a/include/aurora/second_screen.h
++++ b/include/aurora/second_screen.h
+@@ -44,6 +44,8 @@ bool AuroraSecondScreenAvailable(void);
+ // While the screen cannot be used (paused: the game has nothing to show on it right now), it keeps
+ // its last picture in grey, a little faded, or plain grey when it has none.
+ void AuroraSecondScreenSetPaused(bool paused);
++// Whether the mouse is over its window. Its clicks are touches there, not the game's buttons.
++bool AuroraSecondScreenHasMouse(void);
+ // The touches since the last call, oldest first; how many were written.
+ uint32_t AuroraSecondScreenPollTouches(AuroraSecondScreenTouch* touches, uint32_t capacity);
+ 
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+index c7eec13..2167de4 100644
+--- a/lib/gfx/second_screen.cpp
++++ b/lib/gfx/second_screen.cpp
+@@ -9,6 +9,7 @@
+ #include <aurora/webgpu.hpp>
+ 
+ #include <SDL3/SDL_events.h>
++#include <SDL3/SDL_mouse.h>
+ #include <SDL3/SDL_video.h>
+ 
+ #include <algorithm>
+@@ -46,7 +47,7 @@ std::vector<AuroraSecondScreenTouch> g_touches;
+ 
+ // The desktop window (only touched on the event thread).
+ SDL_Window* g_window = nullptr;
+-SDL_WindowID g_windowId = 0;
++std::atomic<SDL_WindowID> g_windowId = 0;
+ bool g_mouseDown = false;
+ 
+ bool available_locked() noexcept { return g_surface && g_configured; }
+@@ -361,6 +362,12 @@ bool AuroraSecondScreenAvailable(void) {
+   return g_surface && (g_configured || (g_pendingWidth != 0 && g_pendingHeight != 0));
+ }
+ 
++bool AuroraSecondScreenHasMouse(void) {
++  const SDL_WindowID id = g_windowId.load(std::memory_order_relaxed);
++  SDL_Window* focus = id != 0 ? SDL_GetMouseFocus() : nullptr;
++  return focus != nullptr && SDL_GetWindowID(focus) == id;
++}
++
+ uint32_t AuroraSecondScreenPollTouches(AuroraSecondScreenTouch* touches, uint32_t capacity) {
+   std::lock_guard lock(g_touchMutex);
+   const auto count = static_cast<uint32_t>(std::min<size_t>(capacity, g_touches.size()));
