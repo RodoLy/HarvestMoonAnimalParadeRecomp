@@ -146,6 +146,9 @@ Wii europea, y el port le da ese modo de video. La interpolación de cuadros mue
 Los packs de texturas hechos para Dolphin para este juego (archivos `tex1_…`, `.png` o `.dds`)
 toman el lugar de las texturas del juego. Se ven la próxima vez que abras el juego.
 
+Uno que cambia todas las texturas del juego: [Faithful 4K Texture Pack](https://gamebanana.com/mods/760608),
+de Berny23.
+
 **Con el launcher (lo fácil).** Opciones > Texturas HD > **Instalar un pack de texturas…**, y eliges
 el `.zip` o `.7z` del pack tal como lo bajaste. El launcher lo descomprime en
 `UserData/texture_replacements/<nombre del pack>` y enciende las **Texturas HD**. Cada pack
