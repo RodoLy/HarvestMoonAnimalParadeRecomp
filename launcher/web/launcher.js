@@ -1426,13 +1426,17 @@ function bindPad(action, name) {
 }
 
 // The page is drawn at 1280 x 752 and scaled to fill the window, in its middle when the window has
-// another shape (a phone's screen is wider).
+// another shape (a phone's screen is wider). The window's size is read from the document and not from
+// innerWidth: on Android that one grows to hold whatever is drawn, so on a screen narrower than 1280
+// it says 1280 and the page came out too big and cut off (an AYN Thor's upper screen).
 function fit() {
-  const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 752);
-  const left = Math.max(0, (window.innerWidth - 1280 * scale) / 2), top = Math.max(0, (window.innerHeight - 752 * scale) / 2);
+  const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
+  if (!width || !height) return;  // not on screen yet: the observer below calls again
+  const scale = Math.min(width / 1280, height / 752);
+  const left = Math.max(0, (width - 1280 * scale) / 2), top = Math.max(0, (height - 752 * scale) / 2);
   $('stage').style.transform = 'translate(' + left + 'px,' + top + 'px) scale(' + scale + ')';
 }
-window.addEventListener('resize', fit);
+new ResizeObserver(fit).observe(document.documentElement);
 
 // ---------------------------------------------------------------------------------------------
 // Messages from the program.
