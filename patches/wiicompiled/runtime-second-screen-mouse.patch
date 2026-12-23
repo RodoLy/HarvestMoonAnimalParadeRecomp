@@ -1,0 +1,24 @@
+diff --git a/runtime/src/hle/bluetooth/emulated_remote_host.cpp b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
+index accb891..71e163c 100644
+--- a/runtime/src/hle/bluetooth/emulated_remote_host.cpp
++++ b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include <SDL3/SDL_mouse.h>
+ #include <SDL3/SDL_video.h>
++#include <aurora/second_screen.h>
+ #include <dolphin/pad.h>
+ 
+ #include <algorithm>
+@@ -99,6 +100,11 @@ EmulatedInput ReadControls() {
+         return input;
+     }
+ 
++    // Over the second screen's window the mouse is a finger there: no pointer, and no A of its own.
++    if (AuroraSecondScreenHasMouse()) {
++        return input;
++    }
++
+     float x = 0.0f;
+     float y = 0.0f;
+     const SDL_MouseButtonFlags mouse = SDL_GetMouseState(&x, &y);

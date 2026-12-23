@@ -455,17 +455,7 @@ off (see "Releases" below). It is used by touch:
 | On the map: drag | Moves the cursor, as the stick would |
 | On the map: the − and + buttons of its guide | Zoom out and in, a step per tap. Each is a button of its own (a small green window of the game's, the two in a column of one width), and the one touched lights up for a moment with the menu's orange selection frame. The guide shows only those two: moving, information and Back are the finger's |
 
-The toolbox, the refrigerator and the game's other boxes open on the second screen too, with A in front
-of them as always. They are the game's own menus and the game does pause in them; the finger and the
-controller both work:
-
-| In a box | Does |
-|---|---|
-| Tap an item | Takes it. From the rucksack it goes into the box by itself; from the box, tap then the slot of the rucksack where it goes |
-| Drag an item to the other side | Moves it in one go (a stack, whole) |
-| Tap a stack | Asks how many: the arrows at the sides of the number change it, and tapping a slot takes them there |
-| Tap above or below a box | Moves it along a row, when there is more |
-| Press and hold | Back, and closes the box |
+The toolbox, the refrigerator and the game's other boxes stay on the main screen, as in the original.
 
 While the second screen shows the menu, the field's buttons for the rucksack menu and the map open
 nothing on the main screen (the second screen has them), and the map there is moved only by touch:
@@ -1139,17 +1129,8 @@ usa con el dedo:
 | En el mapa: arrastrar | Mueve el cursor, como la palanca |
 | En el mapa: los botones − y + de su guía | Alejar y acercar, un paso por toque. Cada uno es un botón propio (una ventanita verde del juego, los dos en columna y del mismo ancho), y el que tocas se ilumina un momento con el marco naranja de selección del menú. La guía solo muestra esos dos: moverse, la información y Regresar son del dedo |
 
-La caja de herramientas, el refrigerador y las demás cajas del juego también se abren en la segunda
-pantalla, con A frente a ellas como siempre. Son los menús del propio juego y en ellos sí se pausa;
-funcionan tanto el dedo como el control:
-
-| En una caja | Hace |
-|---|---|
-| Tocar un objeto | Lo toma. De la mochila se guarda solo en la caja; de la caja, toca después la casilla de la mochila donde va |
-| Arrastrar un objeto al otro lado | Lo pasa de una vez (una pila, completa) |
-| Tocar una pila | Pregunta cuántos: las flechas a los lados del número lo cambian, y al tocar una casilla se van ahí |
-| Tocar arriba o abajo de una caja | La recorre una fila, cuando hay más |
-| Mantener presionado | Regresar, y cierra la caja |
+La caja de herramientas, el refrigerador y las demás cajas del juego se quedan en la pantalla
+principal, como en el original.
 
 Mientras la segunda pantalla muestra el menú, los botones del campo para el menú de la mochila y el
 mapa no abren nada en la pantalla principal (los tiene la segunda pantalla), y el mapa de allá solo

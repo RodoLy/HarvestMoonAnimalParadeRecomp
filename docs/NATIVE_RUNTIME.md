@@ -439,10 +439,9 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-second-screen-picked-item.patch` dibuja en la
   segunda pantalla el objeto levantado en la mochila: comparte lista de modelos
   con la cara de la brújula, y salía en la principal.
-- `patches/wiicompiled/runtime-second-screen-storage.patch` muestra en la segunda
-  pantalla la caja de herramientas, el refrigerador y las demás cajas del juego,
-  por toque; con `patches/wiicompiled/aurora-second-screen-mouse.patch` el ratón
-  sobre la segunda ventana es solo un dedo, y ya no también el botón A.
+- `patches/wiicompiled/aurora-second-screen-mouse.patch` y
+  `patches/wiicompiled/runtime-second-screen-mouse.patch`: el ratón sobre la
+  segunda ventana es solo un dedo, y ya no también el botón A.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1318,9 +1317,8 @@ instead of stretches:
 - `patches/wiicompiled/runtime-second-screen-picked-item.patch` draws the item
   taken up in the rucksack on the second screen: it shares a model list with the
   compass's face, so it showed on the main one.
-- `patches/wiicompiled/runtime-second-screen-storage.patch` shows the toolbox,
-  the refrigerator and the game's other boxes on the second screen, by touch;
-  with `patches/wiicompiled/aurora-second-screen-mouse.patch` the mouse over the
+- `patches/wiicompiled/aurora-second-screen-mouse.patch` and
+  `patches/wiicompiled/runtime-second-screen-mouse.patch`: the mouse over the
   second window is a finger only, and no longer the A button too.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
