@@ -471,6 +471,16 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-second-screen-field-buttons.patch` devuelve a la
   pantalla principal los botones que el juego pinta junto a lo que hacen (1,
   A...): iban en la misma lista de modelos que los objetos de la mochila.
+- `patches/wiicompiled/runtime-second-screen-no-blinks.patch` quita los
+  parpadeos de la segunda pantalla: la página vuelve de gris a color ya
+  completa, y al cambiar entre el mapa y el menú el anillo, el nombre y el
+  fondo se quedan firmes. Espera además a que esté dibujada la última imagen de
+  la página antes de soltar su memoria: si no, a veces quedaba en gris con
+  texturas de otra cosa mientras hablabas.
+- `patches/wiicompiled/aurora-second-screen-one-pass.patch` dibuja todo lo de la
+  segunda pantalla en una sola pasada por cuadro del juego, y no lo repite en
+  los cuadros que inserta la interpolación, donde no se muestra. El gris pasa a
+  ser un comando del cuadro (`GXSetSecondScreenPaused`).
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1377,6 +1387,16 @@ instead of stretches:
 - `patches/wiicompiled/runtime-second-screen-field-buttons.patch` gives the main
   screen back the buttons the game shows beside what they do (1, A...): they went
   in the same model list as the rucksack's items.
+- `patches/wiicompiled/runtime-second-screen-no-blinks.patch` takes the blinks
+  off the second screen: a page comes back from grey to colour with all it
+  has, and between the map and the menu the ring, the name and the background
+  stay solid. It also waits for the page's last picture to be drawn before
+  letting go of its memory: without that, it sometimes stayed in grey with
+  something else's textures while you talked.
+- `patches/wiicompiled/aurora-second-screen-one-pass.patch` draws all of the
+  second screen in a single pass per frame of the game, and leaves it out of the
+  frames interpolation inserts, where it is not shown. The grey becomes a command
+  of the frame (`GXSetSecondScreenPaused`).
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
