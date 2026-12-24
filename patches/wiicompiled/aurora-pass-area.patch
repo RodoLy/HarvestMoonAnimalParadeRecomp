@@ -1,0 +1,450 @@
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index a915c72..ecb5129 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
+@@ -41,18 +41,72 @@ void apply_viewport(const wgpu::RenderPassEncoder& pass, const Viewport& vp) {
+   pass.SetViewport(vp.left, vp.top, vp.width, vp.height, std::clamp(minDepth, 0.f, 1.f), std::clamp(maxDepth, 0.f, 1.f));
+ }
+ 
+-void apply_scissor(const wgpu::RenderPassEncoder& pass, const ClipRect& sc, const wgpu::Extent3D& size) {
++// `area` is the part of the picture that the pass draws (see drawn_area): no scissor may leave it.
++void apply_scissor(const wgpu::RenderPassEncoder& pass, const ClipRect& sc, const ClipRect& area) {
+   // Clamp in signed space: a negative origin must shrink the rectangle, not wrap around.
+-  const int64_t width = size.width;
+-  const int64_t height = size.height;
+-  const int64_t left = std::clamp<int64_t>(sc.x, 0, width);
+-  const int64_t top = std::clamp<int64_t>(sc.y, 0, height);
+-  const int64_t right = std::clamp<int64_t>(static_cast<int64_t>(sc.x) + sc.width, left, width);
+-  const int64_t bottom = std::clamp<int64_t>(static_cast<int64_t>(sc.y) + sc.height, top, height);
++  const int64_t areaRight = static_cast<int64_t>(area.x) + area.width;
++  const int64_t areaBottom = static_cast<int64_t>(area.y) + area.height;
++  const int64_t left = std::clamp<int64_t>(sc.x, area.x, areaRight);
++  const int64_t top = std::clamp<int64_t>(sc.y, area.y, areaBottom);
++  const int64_t right = std::clamp<int64_t>(static_cast<int64_t>(sc.x) + sc.width, left, areaRight);
++  const int64_t bottom = std::clamp<int64_t>(static_cast<int64_t>(sc.y) + sc.height, top, areaBottom);
+   pass.SetScissorRect(static_cast<uint32_t>(left), static_cast<uint32_t>(top), static_cast<uint32_t>(right - left),
+                       static_cast<uint32_t>(bottom - top));
+ }
+ 
++// Whether the pass goes on with the picture as it was, colour and depth: nothing is cleared at its
++// start, and all of it is kept at its end.
++bool goes_on_with_the_picture(const RenderPass& passInfo) {
++  const auto kept = [](wgpu::LoadOp loadOp, bool clear, wgpu::StoreOp storeOp) {
++    const bool loaded = loadOp == wgpu::LoadOp::Undefined ? !clear : loadOp == wgpu::LoadOp::Load;
++    return loaded && storeOp == wgpu::StoreOp::Store;
++  };
++  for (uint32_t i = 0; i < passInfo.colorAttachmentCount; ++i) {
++    const auto& color = passInfo.colorAttachments[i];
++    if (!kept(color.loadOp, color.clear, color.storeOp)) {
++      return false;
++    }
++  }
++  if (passInfo.depthStencilView) {
++    if (passInfo.hasDepth && !kept(passInfo.depthLoadOp, passInfo.clearDepth, passInfo.depthStoreOp)) {
++      return false;
++    }
++    if (passInfo.hasStencil && !kept(passInfo.stencilLoadOp, true, passInfo.stencilStoreOp)) {
++      return false;
++    }
++  }
++  // With MSAA the end of a pass also makes the single-sample picture, which has to stay whole.
++  return passInfo.msaaSamples == 1;
++}
++
++// The part of the picture that the pass has to have, in pixels; nothing when it draws nothing.
++//
++// A phone's graphics card draws in a small memory of its own, and each pass brings the picture there
++// and takes it back, colour and depth, however little it draws. This game copies the screen some
++// twenty times in a frame, for the glow of the lights above all, whose passes draw a corner of the
++// screen: at 3x, each of them moved the whole picture twice for a twentieth of it.
++ClipRect drawn_area(const RenderPass& passInfo) {
++  const auto& size = passInfo.colorAttachments[SceneColorAttachmentIndex].size;
++  const ClipRect whole{0, 0, static_cast<int32_t>(size.width), static_cast<int32_t>(size.height)};
++  if (!goes_on_with_the_picture(passInfo)) {
++    return whole;
++  }
++  if (!passInfo.hasDraws || passInfo.reach.width == 0) {
++    return {};
++  }
++  if (!webgpu::g_renderAreaSupported) {
++    return whole;
++  }
++  // Whole tiles of that memory: a part of one costs more to bring and to take back.
++  constexpr int32_t kTile = 64;
++  const auto& reach = passInfo.reach;
++  const int32_t left = reach.x / kTile * kTile;
++  const int32_t top = reach.y / kTile * kTile;
++  const int32_t right = std::min((reach.x + reach.width + kTile - 1) / kTile * kTile, whole.width);
++  const int32_t bottom = std::min((reach.y + reach.height + kTile - 1) / kTile * kTile, whole.height);
++  return {left, top, right - left, bottom - top};
++}
++
+ DrawContext make_draw_context(const RenderPass& passInfo) {
+   auto& res = resources();
+   return {
+@@ -110,7 +164,7 @@ void execute_encoder_task(wgpu::CommandEncoder& cmd, FramePacket& frame, const E
+   }
+ }
+ 
+-void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, RenderPass& passInfo) {
++void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, RenderPass& passInfo, const ClipRect& area) {
+   ZoneScoped;
+   g_currentPipeline = nullptr;
+   gx::reset_encode_state();
+@@ -157,7 +211,7 @@ void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, Render
+     } break;
+     case CommandType::SetScissor: {
+       const auto& sc = cmd.data.setScissor;
+-      apply_scissor(pass, sc, passInfo.colorAttachments[SceneColorAttachmentIndex].size);
++      apply_scissor(pass, sc, area);
+       currentScissor = sc;
+       hasScissor = true;
+     } break;
+@@ -182,7 +236,7 @@ void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, Render
+         apply_viewport(pass, currentViewport);
+       }
+       if (hasScissor) {
+-        apply_scissor(pass, currentScissor, passInfo.colorAttachments[SceneColorAttachmentIndex].size);
++        apply_scissor(pass, currentScissor, area);
+       }
+     } break;
+     case CommandType::DebugMarker: {
+@@ -202,21 +256,7 @@ void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, Render
+   gx::reset_encode_state();
+ }
+ 
+-void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo, uint32_t passIndex) {
+-  ZoneScoped;
+-  if (!passInfo.sealed) {
+-    return;
+-  }
+-
+-  for (const auto& conv : passInfo.paletteConvs) {
+-    tex_palette_conv::run(cmd, conv);
+-  }
+-  if (passInfo.discardable) {
+-    // This pass has no effect and can be safely discarded (e.g. an empty EFB segment between two back-to-back pass
+-    // breaks, or an unresolved offscreen pass).
+-    return;
+-  }
+-
++void draw(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo, uint32_t passIndex, const ClipRect& area) {
+   std::array<wgpu::RenderPassColorAttachment, MaxColorAttachments> attachments{};
+   for (uint32_t i = 0; i < passInfo.colorAttachmentCount; ++i) {
+     const auto& source = passInfo.colorAttachments[i];
+@@ -254,7 +294,7 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+   }
+   const auto label = passInfo.label.empty() ? fmt::format("Render pass {}", passIndex)
+                                             : fmt::format("{} {}", passInfo.label, passIndex);
+-  const wgpu::RenderPassDescriptor renderPassDescriptor{
++  wgpu::RenderPassDescriptor renderPassDescriptor{
+       .label = label.c_str(),
+       .colorAttachmentCount = passInfo.colorAttachmentCount,
+       .colorAttachments = attachments.data(),
+@@ -262,9 +302,38 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+       .timestampWrites = webgpu::gpu_prof::pass_writes(label),
+   };
+ 
++  const auto& size = passInfo.colorAttachments[SceneColorAttachmentIndex].size;
++  wgpu::RenderPassRenderAreaRect areaRect{};
++  if (static_cast<uint32_t>(area.width) != size.width || static_cast<uint32_t>(area.height) != size.height) {
++    areaRect.origin = {static_cast<uint32_t>(area.x), static_cast<uint32_t>(area.y)};
++    areaRect.size = {static_cast<uint32_t>(area.width), static_cast<uint32_t>(area.height)};
++    renderPassDescriptor.nextInChain = &areaRect;
++  }
++
+   auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
+-  render_pass(pass, frame, passInfo);
++  render_pass(pass, frame, passInfo, area);
+   pass.End();
++}
++
++void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo, uint32_t passIndex) {
++  ZoneScoped;
++  if (!passInfo.sealed) {
++    return;
++  }
++
++  for (const auto& conv : passInfo.paletteConvs) {
++    tex_palette_conv::run(cmd, conv);
++  }
++  if (passInfo.discardable) {
++    // This pass has no effect and can be safely discarded (e.g. an empty EFB segment between two back-to-back pass
++    // breaks, or an unresolved offscreen pass).
++    return;
++  }
++
++  // A pass can have nothing to draw between two copies of the screen: only its copy is made.
++  if (const ClipRect area = drawn_area(passInfo); area.width > 0) {
++    draw(cmd, frame, passInfo, passIndex, area);
++  }
+ 
+   if (passInfo.captureDepthSnapshot) {
+     depth_peek::encode_frame_snapshot(cmd, passInfo.copySourceDepthView,
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index 350cc06..ccc54f3 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -118,6 +118,8 @@ struct RenderPass {
+   // It draws the second screen's picture, which is shown with the native frame only: the inserted
+   // frames leave it out.
+   bool secondScreen = false;
++  // The part of the picture that its draws can reach, in pixels; nothing until it has one.
++  ClipRect reach{};
+   std::vector<tex_palette_conv::ConvRequest> paletteConvs;
+ 
+   RenderTargetLayout target_layout() const noexcept;
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index bf19562..990cb40 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -385,6 +385,30 @@ DrawCommand make_draw_command(const T& data) {
+   return command;
+ }
+ 
++// Widens the part of the picture that the current pass touches (see RenderPass::reach).
++void widen_reach(int32_t left, int32_t top, int32_t right, int32_t bottom) noexcept {
++  if (g_recorder.currentRenderPass == UINT32_MAX) {
++    return;
++  }
++  auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++  const auto& size = pass.colorAttachments[SceneColorAttachmentIndex].size;
++  left = std::max(left, 0);
++  top = std::max(top, 0);
++  right = std::min(right, static_cast<int32_t>(size.width));
++  bottom = std::min(bottom, static_cast<int32_t>(size.height));
++  if (right <= left || bottom <= top) {
++    return;
++  }
++  auto& reach = pass.reach;
++  if (reach.width != 0) {
++    left = std::min(left, reach.x);
++    top = std::min(top, reach.y);
++    right = std::max(right, reach.x + reach.width);
++    bottom = std::max(bottom, reach.y + reach.height);
++  }
++  reach = {left, top, right - left, bottom - top};
++}
++
+ void push_draw_command(DrawCommand data) {
+   push_command(CommandType::Draw, Command::Data{.draw = data});
+   ++g_recorder.drawCallCount;
+@@ -919,8 +943,22 @@ void set_scissor(const ClipRect& cmd) noexcept {
+   }
+ }
+ 
++void note_draw_reach(float left, float right, float bottom, float top) noexcept {
++  const auto& viewport = g_recorder.cachedViewport;
++  const auto& scissor = g_recorder.cachedScissor;
++  const auto pixel = [](float value) { return static_cast<int32_t>(std::clamp(value, -65536.f, 65536.f)); };
++  // A pixel more on each side, for a corner that lands between two.
++  const int32_t x0 = pixel(std::floor(viewport.left + (left + 1.f) * 0.5f * viewport.width)) - 1;
++  const int32_t x1 = pixel(std::ceil(viewport.left + (right + 1.f) * 0.5f * viewport.width)) + 1;
++  const int32_t y0 = pixel(std::floor(viewport.top + (1.f - top) * 0.5f * viewport.height)) - 1;
++  const int32_t y1 = pixel(std::ceil(viewport.top + (1.f - bottom) * 0.5f * viewport.height)) + 1;
++  widen_reach(std::max(x0, scissor.x), std::max(y0, scissor.y), std::min(x1, scissor.x + scissor.width),
++              std::min(y1, scissor.y + scissor.height));
++}
++
+ template <>
+ void push_draw_command(clear::DrawData data) {
++  widen_reach(data.rect.x, data.rect.y, data.rect.x + data.rect.width, data.rect.y + data.rect.height);
+   push_draw_command(make_draw_command<clear::render>(data));
+ }
+ 
+@@ -1180,6 +1218,7 @@ bool push_custom_draw(DrawTypeId type, const void* payload, size_t payloadSize)
+   if (payloadSize > 0) {
+     std::memcpy(draw.payload.data(), payload, payloadSize);
+   }
++  widen_reach(0, 0, INT32_MAX, INT32_MAX);  // it sets its own limits
+   push_command(CommandType::CustomDraw, Command::Data{.customDraw = draw});
+   ++g_recorder.drawCallCount;
+   return true;
+@@ -1401,6 +1440,7 @@ void push_draw_command(gx::DrawData data) {
+ #ifdef AURORA_ENABLE_RMLUI
+ template <>
+ void push_draw_command(rmlui::DrawData data) {
++  note_draw_reach(-1.f, 1.f, -1.f, 1.f);
+   push_draw_command(make_draw_command<rmlui::render>(data));
+ }
+ #endif
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index a0b5861..d1466f7 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -126,6 +126,10 @@ Range push_texture_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rows
+ 
+ template <typename DrawData>
+ void push_draw_command(DrawData data);
++// Tells the current pass how far its next draw reaches, in the viewport from -1 (its left, its bottom)
++// to 1 (its right, its top): the pass has only that part of the picture (see RenderPass::reach). Every
++// draw of the game says it, those that join the one before too.
++void note_draw_reach(float left, float right, float bottom, float top) noexcept;
+ template <typename DrawData>
+ DrawData* get_last_draw_command();
+ template <typename PipelineConfig>
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index f720268..9995b46 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -499,7 +499,8 @@ struct OrthoDrawExtent {
+   float top = 0.f;
+ };
+ 
+-static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32 vtxStride, GXVtxFmt fmt) noexcept {
++static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32 vtxStride, GXVtxFmt fmt,
++                                          bool report = true) noexcept {
+   const auto& state = g_gxState;
+   const GXAttrType positionSource = state.vtxDesc[GX_VA_POS];
+   if (positionSource == GX_NONE || vtxCount == 0 || vtxStride == 0) {
+@@ -557,7 +558,7 @@ static OrthoDrawExtent measure_ortho_draw(const u8* vertices, u16 vtxCount, u32
+     // guess here would stretch a letter of text out to the side; so the draw keeps the safe answer.
+     if (!(frameX >= -1.1f && frameX <= 1.1f)) {
+       static int s_reported = 0;
+-      if (s_reported < 30) {
++      if (report && s_reported < 30) {
+         ++s_reported;
+         Log.info("wide picture: flat draw of {} vertices read outside the frame (x={}, source={}, type={}, "
+                  "count={}, matrix={}); kept in the middle",
+@@ -643,6 +644,27 @@ static void classify_ortho_draw(const u8* vertices, u16 vtxCount, u32 vtxStride,
+   }
+ }
+ 
++// Tells the pass how far this draw reaches: all of its viewport, except for a small flat draw, which
++// reaches as far as its corners. The glow of the lights is made of those, a dozen to a frame, each in
++// a corner of the frame under a viewport as large as all of it.
++static void note_reach(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxStride, GXVtxFmt fmt) noexcept {
++  constexpr u16 kFewVertices = 8;
++  const bool hasWidth = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS;
++  if (g_gxState.projType == GX_ORTHOGRAPHIC && vtxCount <= kFewVertices && !hasWidth) {
++    auto extent = measure_ortho_draw(vertices, vtxCount, vtxStride, fmt, false);
++    if (extent.known && extent.bottom <= extent.top) {
++      // In a wide picture it lands nearer the middle, now or at the end of the frame (hold_wide_draw).
++      if (const float wide = wide_frame_factor(); wide > 1.f && !g_gxState.orthoDrawFillsWidth) {
++        extent.left = std::min(extent.left, extent.left / wide);
++        extent.right = std::max(extent.right, extent.right / wide);
++      }
++      gfx::note_draw_reach(extent.left, extent.right, extent.bottom, extent.top);
++      return;
++    }
++  }
++  gfx::note_draw_reach(-1.f, 1.f, -1.f, 1.f);
++}
++
+ static u16 usable_vertex_count(GXPrimitive prim, u16 vtxCount) noexcept {
+   switch (prim) {
+   case GX_QUADS:
+@@ -916,6 +938,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+   // With wide picture, a flat draw that covers the whole frame is projected differently from one
+   // that does not, so a change from one kind to the other needs a new uniform block (and no merge).
+   classify_ortho_draw(vertexData.data(), vtxCount, vtxSize, fmt);
++  note_reach(prim, vertexData.data(), vtxCount, vtxSize, fmt);
+ 
+   const bool cleanState = g_gxState.dirty == 0 && fmt == sDrawCache.lastDrawFmt && sDrawCache.lineMode == 0 &&
+                           prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS;
+@@ -1259,6 +1282,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+     if (indexCount != 0) {
+       // Display lists arrive here already merged; their flat draws need the same check as any other.
+       classify_ortho_draw(vertexData.data(), vtxCount, vtxSize, fmt);
++      note_reach(prim, vertexData.data(), vtxCount, vtxSize, fmt);
+       push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vertRange, idxRange, indexCount);
+     }
+   } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index a19f1e5..9acfe9e 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -77,6 +77,7 @@ uint64_t g_cardMemory = 0;
+ static wgpu::SurfaceCapabilities g_surfaceCapabilities;
+ bool g_hasCoreFeatures = false;
+ bool g_dualSourceBlendingSupported = false;
++bool g_renderAreaSupported = false;
+ bool g_bcTexturesSupported = false;
+ bool g_astcTexturesSupported = false;
+ bool g_textureComponentSwizzleSupported = false;
+@@ -1340,13 +1341,15 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     g_astcTexturesSupported = false;
+     g_textureComponentSwizzleSupported = false;
+     g_dualSourceBlendingSupported = false;
++    g_renderAreaSupported = false;
+     wgpu::SupportedFeatures supportedFeatures;
+     g_adapter.GetFeatures(&supportedFeatures);
+     for (size_t i = 0; i < supportedFeatures.featureCount; ++i) {
+       const auto feature = supportedFeatures.features[i];
+       if (feature == wgpu::FeatureName::CoreFeaturesAndLimits || feature == wgpu::FeatureName::TextureCompressionBC ||
+           feature == wgpu::FeatureName::TextureCompressionASTC ||
+-          feature == wgpu::FeatureName::TextureComponentSwizzle || feature == wgpu::FeatureName::DualSourceBlending) {
++          feature == wgpu::FeatureName::TextureComponentSwizzle || feature == wgpu::FeatureName::DualSourceBlending ||
++          feature == wgpu::FeatureName::RenderPassRenderArea) {
+         if (feature == wgpu::FeatureName::CoreFeaturesAndLimits) {
+           g_hasCoreFeatures = true;
+         } else if (feature == wgpu::FeatureName::TextureCompressionBC) {
+@@ -1357,6 +1360,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+           g_textureComponentSwizzleSupported = true;
+         } else if (feature == wgpu::FeatureName::DualSourceBlending) {
+           g_dualSourceBlendingSupported = true;
++        } else if (feature == wgpu::FeatureName::RenderPassRenderArea) {
++          g_renderAreaSupported = true;
+         }
+         requiredFeatures.push_back(feature);
+       }
+@@ -1369,7 +1374,9 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     std::string featureList;
+     for (auto featureName : requiredFeatures) {
+       featureList += "\n  ";
+-      featureList += magic_enum::enum_name(featureName);
++      // Its number is past the ones magic_enum looks at.
++      featureList += featureName == wgpu::FeatureName::RenderPassRenderArea ? "RenderPassRenderArea"
++                                                                            : magic_enum::enum_name(featureName);
+     }
+     Log.info("Enabling features: {}", featureList);
+ #ifdef WEBGPU_DAWN
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index c272706..004271c 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -74,6 +74,8 @@ extern bool g_bcTexturesSupported;
+ extern bool g_astcTexturesSupported;
+ extern bool g_textureComponentSwizzleSupported;
+ extern bool g_dualSourceBlendingSupported;
++// A pass can be told which part of the picture it draws (Vulkan).
++extern bool g_renderAreaSupported;
+ 
+ // automatic: the backend is one the automatic choice is trying, which skips Vulkan on an Adreno 7xx
+ // or a PowerVR on Android (g_skippedVulkan says it did).
+diff --git a/tests/gfx_recording_test.cpp b/tests/gfx_recording_test.cpp
+index 0c6da90..a5a25f7 100644
+--- a/tests/gfx_recording_test.cpp
++++ b/tests/gfx_recording_test.cpp
+@@ -182,6 +182,31 @@ TEST_F(GfxRecordingTest, FinalizedPassesAreSealedOrDeliberatelyDiscarded) {
+   recordingActive = false;
+ }
+ 
++TEST_F(GfxRecordingTest, PassReachesAsFarAsItsDraws) {
++  const auto reach = [this] { return frame.renderPasses.back().reach; };
++  set_viewport({0.f, 0.f, 640.f, 480.f, 0.f, 1.f});
++  set_scissor({0, 0, 640, 480});
++  EXPECT_EQ(reach(), (ClipRect{}));
++
++  // The bottom left quarter, and a pixel around it.
++  note_draw_reach(-1.f, 0.f, -1.f, 0.f);
++  EXPECT_EQ(reach(), (ClipRect{0, 239, 321, 241}));
++
++  // One that its scissor cuts, together with the one before.
++  set_scissor({400, 0, 100, 40});
++  note_draw_reach(-1.f, 1.f, -1.f, 1.f);
++  EXPECT_EQ(reach(), (ClipRect{0, 0, 500, 480}));
++
++  // The pass after a copy starts with none.
++  seed(320, 180);
++  begin_offscreen(320, 180);
++  EXPECT_EQ(reach(), (ClipRect{}));
++  note_draw_reach(0.5f, 0.75f, 0.5f, 0.75f);
++  EXPECT_EQ(reach(), (ClipRect{239, 21, 42, 25}));
++  copy_current_offscreen();
++  EXPECT_EQ(reach(), (ClipRect{}));
++}
++
+ std::shared_ptr<readback::Job> make_readback_job(readback::StreamHandle stream) {
+   return readback::create_job(stream, readback::next_sequence(stream), readback::JobKind::Efb,
+                               {{.key = 0, .payloadSize = 4}}, 4);

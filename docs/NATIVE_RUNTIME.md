@@ -487,6 +487,15 @@ explícita en lugar de tramos:
   juego se quedan en los núcleos rápidos del procesador (los que llegan al menos
   a la mitad del más rápido, si son tres o más). Android los pasaba a los
   chicos en cuanto descansaban entre cuadros, y el siguiente llegaba tarde.
+- `patches/wiicompiled/aurora-pass-area.patch`: cada pasada de dibujo trae y
+  devuelve solo la parte de la imagen que toca (`RenderPassRenderArea` de Dawn,
+  en Vulkan), y la que no dibuja nada no se hace. La tarjeta de un teléfono
+  dibuja en una memoria propia y pequeña, y cada pasada copia ahí la imagen y la
+  regresa. Este juego hace unas 24 por cuadro, y 13 (el brillo de las luces)
+  dibujan solo una esquina: a 3x movían la imagen entera para usar una vigésima
+  parte. Lo que alcanza cada dibujo sale de su viewport y su scissor, y en los
+  planos de pocos vértices, de dónde caen sus esquinas
+  (`measure_ortho_draw`).
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1409,6 +1418,15 @@ instead of stretches:
   threads keep to the processor's fast cores (the ones with at least half the
   speed of the fastest, when there are three or more). Android moved them to the
   small ones as soon as they rested between frames, and the next one came late.
+- `patches/wiicompiled/aurora-pass-area.patch`: each render pass brings and takes
+  back only the part of the picture it touches (Dawn's `RenderPassRenderArea`,
+  on Vulkan), and one that draws nothing is not made. A phone's graphics card
+  draws in a small memory of its own, and every pass copies the picture there
+  and back. This game makes some 24 a frame, and 13 of them (the glow of the
+  lights) draw a corner only: at 3x they moved the whole picture to use a
+  twentieth of it. How far a draw reaches comes from its viewport and scissor,
+  and for flat ones of a few vertices, from where their corners land
+  (`measure_ortho_draw`).
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
