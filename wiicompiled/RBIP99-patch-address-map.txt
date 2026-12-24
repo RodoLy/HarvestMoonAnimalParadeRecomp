@@ -50,6 +50,7 @@
 0x801BD438  0x801BD52C  function of the same size in the same order (symbols.txt)
 0x801BD580  0x801BD674  function of the same size in the same order (symbols.txt)
 0x801CAFE4  0x801CB0D8  function of the same size in the same order (symbols.txt)
+0x801CC9C8  0x801CCABC  function of the same size in the same order (symbols.txt)
 0x801DA2EC  0x801DA3E0  function of the same shape
 0x801DA5BC  0x801DA6B0  function of the same shape
 0x801DC000  0x801DC0F4  function of the same shape

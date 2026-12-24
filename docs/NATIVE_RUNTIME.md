@@ -460,6 +460,9 @@ explícita en lugar de tramos:
   el menú sale ahí, con Sí y No para tocar; los objetos van con el dedo y las
   pilas se parten; el mapa también va con el dedo; y usar una herramienta ya no
   la pone en gris.
+- `patches/wiicompiled/runtime-second-screen-field-buttons.patch` devuelve a la
+  pantalla principal los botones que el juego pinta junto a lo que hacen (1,
+  A...): iban en la misma lista de modelos que los objetos de la mochila.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1356,6 +1359,9 @@ instead of stretches:
   there, with Yes and No to touch; the items go with the finger and stacks are
   split; the map goes with the finger too; and using a tool no longer turns it
   grey.
+- `patches/wiicompiled/runtime-second-screen-field-buttons.patch` gives the main
+  screen back the buttons the game shows beside what they do (1, A...): they went
+  in the same model list as the rucksack's items.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

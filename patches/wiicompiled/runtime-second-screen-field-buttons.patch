@@ -1,0 +1,458 @@
+diff --git a/runtime/include/hud_at_edges.h b/runtime/include/hud_at_edges.h
+index 7d49444..f73dd7e 100644
+--- a/runtime/include/hud_at_edges.h
++++ b/runtime/include/hud_at_edges.h
+@@ -17,12 +17,6 @@ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX);
+ void BeginModelList(uint32_t list);
+ void EndModelList();
+ 
+-// The field's corner list holds two things at once while the rucksack menu is on the second screen: the
+-// face in the compass, which is the main screen's, and the item taken up in the menu, which is not. It
+-// is drawn once on each screen, showing only the one or the other.
+-enum class CornerModels { All, OnlyCompass, AllButCompass };
+-void ShowCornerModels(CornerModels which);
+-
+ // At the copy to the display: the frame is drawn, and no layout of the field is being drawn.
+ void EndFrame();
+ 
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+index 4824530..fe458cf 100644
+--- a/runtime/src/hle/game_mods/hud_at_edges.cpp
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -103,15 +103,6 @@ bool g_fieldLastFrame = false;
+ // tools stay between -0.25 and 0.25 and above 120.
+ constexpr float kCompassCornerX = -0.3f;
+ constexpr float kCompassCornerY = 240.0f;
+-// Around the face itself, closer: the rucksack's lowest row of slots reaches the corner (down to 279).
+-constexpr float kCompassFaceLeft = -0.9f;
+-constexpr float kCompassFaceRight = -0.4f;
+-constexpr float kCompassFaceTop = 320.0f;
+-constexpr float kCompassFaceBottom = 420.0f;
+-// Far enough off either screen for a model not to be seen.
+-constexpr float kOffScreen = 10000.0f;
+-// Which of the corner list's models are being shown (ShowCornerModels).
+-CornerModels g_cornerModels = CornerModels::All;
+ 
+ // How many times wider than 4:3 the picture is (1 when the wide picture is off).
+ float WideFactor() {
+@@ -222,18 +213,6 @@ bool IsFieldLayout(uint32_t layout) {
+ } // namespace
+ 
+ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
+-    if (g_cornerModels != CornerModels::All && scaleX != 0.0f) {
+-        const float x = mtx[3] * scaleX + offsetX;
+-        const bool face = x > kCompassFaceLeft && x < kCompassFaceRight && mtx[7] > kCompassFaceTop &&
+-                          mtx[7] < kCompassFaceBottom;
+-        if (face != (g_cornerModels == CornerModels::OnlyCompass)) {
+-            mtx[3] += kOffScreen;
+-            return;
+-        }
+-        if (!face) {
+-            return;  // on the second screen it stays where the menu put it
+-        }
+-    }
+     if ((!g_fieldLayout && !g_fieldModels && g_mapScale == 1.0f) || scaleX == 0.0f) {
+         return;
+     }
+@@ -278,10 +257,6 @@ void EndModelList() {
+     g_fieldModels = false;
+ }
+ 
+-void ShowCornerModels(CornerModels which) {
+-    g_cornerModels = which;
+-}
+-
+ void EndFrame() {
+     g_fieldModels = false;
+     g_mapScale = 1.0f;
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+index 1bc7ef8..d814117 100644
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -52,7 +52,6 @@
+ #include "guest_function_imports.h"
+ #include "gx_worker.h"
+ #include "hle_stubs.h"
+-#include "hud_at_edges.h"
+ #include "memory.h"
+ #include "mods_menu.h"
+ #include "runtime_config.h"
+@@ -102,6 +101,7 @@ constexpr uint32_t kTalkUpdate = FOREIGN_GAME_ADDR(801BB2AC);  // the talks' win
+ constexpr uint32_t kQuestionMake = FOREIGN_GAME_ADDR(801BD580);  // (the question, its choices, its words...)
+ constexpr uint32_t kQuestionDraw = FOREIGN_GAME_ADDR(801BD438);
+ constexpr uint32_t kGuideDraw = FOREIGN_GAME_ADDR(80166264);  // (a menu's button guide, its frame, layer)
++constexpr uint32_t kDrawButtonIcons = FOREIGN_GAME_ADDR(801CC9C8);
+ constexpr uint32_t kMenuFadeIn = FOREIGN_GAME_ADDR(8016A1F8);
+ constexpr uint32_t kMenuFadeOut = FOREIGN_GAME_ADDR(8016A204);
+ constexpr uint32_t kPlayMenuSound = FOREIGN_GAME_ADDR(8016D7D0);  // (r3 one of the menus' 33 sounds: table 0x803F21E0)
+@@ -123,16 +123,20 @@ constexpr uint32_t kListCount = 0x400u;                 // u16
+ // drawn by 0x80064520): the menu's item models go to one of those, drawn between the layouts.
+ constexpr uint32_t kModelLists = 0x8060C790u;
+ constexpr uint32_t kModelListCount = 27;           // up to the layer lists
+-constexpr uint32_t kModelListAdded = 0x564u;       // models added this frame (0x80064A9C)
++constexpr uint32_t kModelListAdded = 0x564u;       // models added this frame, of one kind (0x80064A9C)
++constexpr uint32_t kModelListAddedToo = 0x568u;    // and of the other (0x80064BD4)
+ constexpr uint32_t kModelListContents = 4;         // what it draws, 0 once drawn
+-// The model lists the frame's 2D pass draws between the layout layers (+0x2C to +0x40 of the table):
+-// the menus' models (items, faces, the button guide's buttons) go there.
+-constexpr uint32_t kMenuModelListFirst = 0x2C / 4;
+-constexpr uint32_t kMenuModelListLast = 0x40 / 4;
+-// Except +0x30: the field's own corner models (the face of the person being tracked, in the compass),
+-// which stays on the main screen. Its models stay in it from frame to frame, so the counts cannot tell.
+-// The item taken up in the rucksack is in it too, and goes to the second screen (DrawCornerModels).
++// The menus' model lists, which the frame's 2D pass draws between the layout layers: their items, their
++// faces and the map's places in +0x2C, after layer 1, and what goes over those (the item taken up, a
++// card's face) in +0x30, after layer 2. The field has models of its own in both, and those stay on the
++// main screen. In the first one, the buttons (1, A) beside what they do: they go to the second one
++// instead (DrawButtonIcons), so that what is left is the page's. In the second one, the face of the
++// person being tracked, in the compass: the page's go to the last of the menus' lists instead while its
++// own code runs (PageModels), one drawn the same way a little after. (The other three have little
++// memory, 16 or 32 KB, and nothing stops them from writing past it: the map's places alone take 40.)
++constexpr uint32_t kItemModelList = 0x2C / 4;
+ constexpr uint32_t kFieldModelList = 0x30 / 4;
++constexpr uint32_t kLiftedModelList = 0x40 / 4;
+ constexpr uint32_t kListCapacity = 0x100u;
+ constexpr uint32_t kWords = 0x805EC688u;
+ constexpr uint32_t kWordSize = 0x28u;
+@@ -363,10 +367,54 @@ uint32_t CallGame(CpuContext* ctx, uint32_t function, uint32_t r3, uint32_t r4 =
+     return result;
+ }
+ 
++// How many models each model list has had added this frame (the frame's 2D pass starts them at 0), and
++// how many of them were the page's.
++using ModelCounts = std::array<uint32_t, kModelListCount>;
++ModelCounts g_pageModels{};
++
++ModelCounts ReadModelCounts() {
++    ModelCounts counts{};
++    for (uint32_t i = 0; i < kModelListCount; ++i) {
++        uint32_t list = 0, one = 0, other = 0;
++        if (Read32(kModelLists + 4 * i, list) && list != 0 && Read32(list + kModelListAdded, one) &&
++            Read32(list + kModelListAddedToo, other)) {
++            counts[i] = one + other;
++        }
++    }
++    return counts;
++}
++
++uint32_t ModelList(uint32_t number) {
++    return Memory::Read32(kModelLists + 4 * number);
++}
++
++// While one is there the page's own code runs: the models it adds are counted, and those it would put
++// with the compass's face go to another list (kFieldModelList).
++class PageModels {
++public:
++    PageModels() : before(ReadModelCounts()), field(ModelList(kFieldModelList)) {
++        Memory::Write32(kModelLists + 4 * kFieldModelList, ModelList(kLiftedModelList));
++    }
++    ~PageModels() {
++        Memory::Write32(kModelLists + 4 * kFieldModelList, field);
++        const ModelCounts after = ReadModelCounts();
++        for (uint32_t i = 0; i < kModelListCount; ++i) {
++            g_pageModels[i] += after[i] - before[i];
++        }
++    }
++    PageModels(const PageModels&) = delete;
++    PageModels& operator=(const PageModels&) = delete;
++
++private:
++    ModelCounts before;
++    uint32_t field;
++};
++
+ // 0x801A2824(&menu, &step) (the map's 0x8017DCDC): one step; what it returns (2 the menu opened, 1 it
+ // closed, 3 destroyed).
+ uint32_t StepOf(CpuContext* ctx, Page page, uint32_t& object, uint32_t& step) {
+     std::array<uint32_t, 4> scratch = {object, step, 0, 0};
++    const PageModels ours;
+     const uint32_t result = CallGame(ctx, page == Page::Map ? kMapStep : kMenuStep, UINT32_MAX, UINT32_MAX, &scratch);
+     object = scratch[0];
+     step = scratch[1];
+@@ -849,7 +897,6 @@ struct Drawn {
+     std::vector<AuroraSecondScreenShape> overDragged;
+     std::vector<uint32_t> cells;
+     std::vector<std::pair<uint32_t, uint32_t>> itemLists;
+-    uint32_t cornerContents = 0;
+     bool valid = false;
+ };
+ Drawn g_drawn;
+@@ -2832,25 +2879,6 @@ bool Showing() {
+     return Enabled() && AuroraSecondScreenEnabled() && AuroraSecondScreenAvailable();
+ }
+ 
+-
+-// How many models each model list has had added this frame (0x80064A9C counts them; the frame's 2D
+-// pass starts them at 0). The menu adds some while it updates (its common parts, the tab being
+-// changed) and the rest while it draws.
+-using ModelCounts = std::array<uint32_t, kModelListCount>;
+-ModelCounts ReadModelCounts() {
+-    ModelCounts counts{};
+-    for (uint32_t i = 0; i < kModelListCount; ++i) {
+-        uint32_t list = 0;
+-        if (Read32(kModelLists + 4 * i, list) && list != 0) {
+-            Read32(list + kModelListAdded, counts[i]);
+-        }
+-    }
+-    return counts;
+-}
+-ModelCounts g_modelsBeforeUpdate{};
+-ModelCounts g_modelsAfterUpdate{};
+-bool g_updatedThisFrame = false;
+-
+ void Tick(CpuContext* ctx) {
+     if (!Showing() || ModeRunning()) {
+         // Made again afterwards on the page and tab it had (a talk, a shop or the game's own menu
+@@ -2959,7 +2987,6 @@ void Tick(CpuContext* ctx) {
+         --g_zoomFrames;
+         g_pressedNow |= g_page == Page::Map && g_step == 2 && CanZoom(g_zoom) ? g_zoom : 0;
+     }
+-    g_modelsBeforeUpdate = ReadModelCounts();
+     g_readNow = 0;
+     g_updating = true;
+     if (g_page == Page::Menu) {
+@@ -2973,7 +3000,10 @@ void Tick(CpuContext* ctx) {
+             }
+         }
+     }
+-    CallGame(ctx, g_page == Page::Map ? kMapUpdate : kMenuUpdate, g_menu);
++    {
++        const PageModels ours;
++        CallGame(ctx, g_page == Page::Map ? kMapUpdate : kMenuUpdate, g_menu);
++    }
+     PressAgain();
+     if (g_page == Page::Menu) {
+         MenuRollStep(ctx);
+@@ -2985,8 +3015,6 @@ void Tick(CpuContext* ctx) {
+     g_readLast = g_readNow;
+     g_reads = g_readNow != 0 ? g_readNow : g_reads;
+     g_pressedNow = 0;
+-    g_modelsAfterUpdate = ReadModelCounts();
+-    g_updatedThisFrame = true;
+ }
+ 
+ // A pane of the page's layouts by its name, seen or not; 0 when there is none.
+@@ -3066,7 +3094,6 @@ void Draw(CpuContext* ctx) {
+         lists[i] = Memory::Read32(kLayerLists + 4 * i);
+         before[i] = lists[i] != 0 ? ListCount(lists[i]) : 0;
+     }
+-    const ModelCounts modelsBeforeDraw = ReadModelCounts();
+     const uint32_t wordsBefore = Memory::Read32(kWordCount);
+     const bool inset = MapInset();
+     if (inset) {
+@@ -3087,7 +3114,10 @@ void Draw(CpuContext* ctx) {
+     g_guide = 0;
+     const uint32_t hideGuides = Memory::Read32(kHideGuides);
+     Memory::Write32(kHideGuides, 1);
+-    CallGame(ctx, g_page == Page::Map ? kMapDraw : kMenuDraw, g_menu);
++    {
++        const PageModels ours;
++        CallGame(ctx, g_page == Page::Map ? kMapDraw : kMenuDraw, g_menu);
++    }
+     Memory::Write32(kHideGuides, hideGuides);
+     if (inset && CoverAlpha() >= 128) {
+         Memory::Write32(kWordCount, wordsBeforeMap);  // the map's words go while it is mostly covered
+@@ -3130,31 +3160,15 @@ void Draw(CpuContext* ctx) {
+             g_drawn.question.push_back(Memory::Read32(lists[kQuestionLayer] + 4 * n));
+         }
+     }
+-    // A model list the menu put its models in (while it updated or drew), with nothing of the field's
+-    // in it this frame, goes to the second screen as a whole; one with the field's models in it too
+-    // stays where it is.
+-    const ModelCounts modelsAfterDraw = ReadModelCounts();
++    // A model list the page put its models in goes to the second screen as a whole, but for one with
++    // the field's in it too that is not one of the menus'.
++    const ModelCounts models = ReadModelCounts();
+     for (uint32_t i = 0; i < kModelListCount; ++i) {
+-        const uint32_t list = Memory::Read32(kModelLists + 4 * i);
+-        if (list == 0) {
+-            continue;
+-        }
+-        uint32_t menu = modelsAfterDraw[i] - modelsBeforeDraw[i];
+-        uint32_t field = modelsBeforeDraw[i];
+-        if (g_updatedThisFrame && g_modelsAfterUpdate[i] >= g_modelsBeforeUpdate[i] &&
+-            modelsBeforeDraw[i] >= g_modelsAfterUpdate[i]) {
+-            menu += g_modelsAfterUpdate[i] - g_modelsBeforeUpdate[i];
+-            field = g_modelsBeforeUpdate[i] + (modelsBeforeDraw[i] - g_modelsAfterUpdate[i]);
+-        }
+-        // A list only the menu filled, and the lists the 2D pass draws between the layouts (the
+-        // menus' models: items, faces, the button guide's buttons; a page's own models are added
+-        // in its update or draw, sometimes on the frame it opens, before the counts can tell).
+-        if (i != kFieldModelList &&
+-            ((menu > 0 && field == 0) || (i >= kMenuModelListFirst && i <= kMenuModelListLast))) {
+-            g_drawn.modelLists.push_back(list);
++        const bool menus = i == kItemModelList || i == kLiftedModelList;
++        if (g_pageModels[i] > 0 && (menus || models[i] <= g_pageModels[i])) {
++            g_drawn.modelLists.push_back(ModelList(i));
+         }
+     }
+-    g_updatedThisFrame = false;
+     for (uint32_t i = 0; i < 4; ++i) {
+         if (lists[i] == 0) {
+             continue;
+@@ -3223,41 +3237,31 @@ void DrawShapes(const std::vector<AuroraSecondScreenShape>& shapes) {
+     });
+ }
+ 
+-// The model of the item taken up, from the field's corner list, once more in each of the copies.
+-// Drawing a list empties it, so it is put back before each.
+-void DrawLifted(CpuContext* ctx, uint32_t list, uint32_t contents, const std::vector<CellCopy>& copies) {
++// A model list once more in each of the copies of its kind. Drawing a list empties it, so what it had in
++// it is put back before each.
++void DrawCopies(CpuContext* ctx, uint32_t list, uint32_t contents, const std::vector<CellCopy>& copies, bool lifted) {
+     const CpuContext saved = *ctx;
+-    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
+     for (const CellCopy& copy : copies) {
+-        if (copy.lifted) {
++        if (copy.lifted == lifted && contents != 0) {
+             *ctx = saved;
+             ctx->gpr[3] = list;
+             Memory::Write32(list + kModelListContents, contents);
+             OnSecondScreen(ctx, kDrawModelList, false, &copy);
+         }
+     }
+-    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::All);
+     *ctx = saved;
+ }
+ 
+-// The items' models once more in each of the copies, after their lists were drawn.
++// The items' models once more in each of the copies: their lists were drawn, the one with the item taken
++// up is still to be.
+ void DrawItems(CpuContext* ctx, const std::vector<CellCopy>& copies) {
+-    const CpuContext saved = *ctx;
+     for (const auto& [list, contents] : g_drawn.itemLists) {
+-        for (const CellCopy& copy : copies) {
+-            if (!copy.lifted) {
+-                *ctx = saved;
+-                ctx->gpr[3] = list;
+-                Memory::Write32(list + kModelListContents, contents);
+-                OnSecondScreen(ctx, kDrawModelList, false, &copy);
+-            }
+-        }
+-    }
+-    *ctx = saved;
+-    uint32_t corners = 0;
+-    if (g_drawn.cornerContents != 0 && Read32(kModelLists + 4 * kFieldModelList, corners) && corners != 0) {
+-        DrawLifted(ctx, corners, g_drawn.cornerContents, copies);
++        DrawCopies(ctx, list, contents, copies, false);
+     }
++    const uint32_t lifted = ModelList(kLiftedModelList);
++    const uint32_t contents = Memory::Read32(lifted + kModelListContents);
++    DrawCopies(ctx, lifted, contents, copies, true);
++    Memory::Write32(lifted + kModelListContents, contents);
+ }
+ 
+ } // namespace
+@@ -3389,55 +3393,41 @@ void DrawLayoutList(CpuContext* ctx) {
+     Memory::Write16(list + kListCount, count);
+ }
+ 
+-// The field's corner list while the menu or the map is up: the compass's face on the main screen, and
+-// the item taken up in the rucksack on the second one. Drawing the list empties it, so it is put back
+-// between.
+-void DrawCornerModels(CpuContext* ctx, uint32_t list) {
+-    const CpuContext saved = *ctx;
++// One of the page's model lists, on the second screen, with its copies.
++void DrawPageModels(CpuContext* ctx, uint32_t list) {
+     const uint32_t contents = Memory::Read32(list + kModelListContents);
+-    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::OnlyCompass);
+-    GuestFunctions::BaseTranslation(kDrawModelList)(ctx);
+-    if (g_drawn.valid && contents != 0) {
+-        g_drawn.cornerContents = contents;
+-        HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
+-        *ctx = saved;
+-        Memory::Write32(list + kModelListContents, contents);
+-        OnSecondScreen(ctx, kDrawModelList, MapInset());
+-        *ctx = saved;
+-        DrawLifted(ctx, list, contents, g_copies);
++    if (contents == 0) {
++        return;
++    }
++    const CpuContext saved = *ctx;
++    const bool lifted = list == ModelList(kLiftedModelList);
++    ctx->gpr[3] = list;
++    // On the map's page every model is the map's (its places).
++    OnSecondScreen(ctx, kDrawModelList, MapInset());
++    *ctx = saved;
++    DrawCopies(ctx, list, contents, g_copies, lifted);
++    if (!lifted) {
++        g_drawn.itemLists.emplace_back(list, contents);
+     }
+-    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::All);
+ }
+ 
+-// 0x80064520 (r3 a model list): the 2D pass draws the models of a list, the menu's item models among
+-// them.
++// 0x80064520 (r3 a model list): the 2D pass draws the models of a list. The page's go to the second screen.
+ void DrawModelList(CpuContext* ctx) {
+     const uint32_t list = ctx->gpr[3];
+-    uint32_t corners = 0;
+-    if (g_menu != 0 && list != 0 && Read32(kModelLists + 4 * kFieldModelList, corners) && corners == list &&
+-        !ModeRunning()) {
+-        DrawCornerModels(ctx, list);
+-        return;
+-    }
+-    if (g_drawn.valid && std::find(g_drawn.modelLists.begin(), g_drawn.modelLists.end(), list) != g_drawn.modelLists.end()) {
+-        // On the map's page every model is the map's (its places, the guide's buttons).
+-        // Drawing a list empties it (+4, what it draws, back to 0): the copies put it back first.
+-        const CpuContext saved = *ctx;
+-        const uint32_t contents = Memory::Read32(list + kModelListContents);
+-        OnSecondScreen(ctx, kDrawModelList, MapInset());
+-        if (contents != 0) {
+-            g_drawn.itemLists.emplace_back(list, contents);
+-        }
+-        for (const CellCopy& copy : g_copies) {
+-            if (!copy.lifted) {
+-                *ctx = saved;
+-                Memory::Write32(list + kModelListContents, contents);
+-                OnSecondScreen(ctx, kDrawModelList, false, &copy);
+-            }
+-        }
+-        return;
++    if (g_drawn.valid && Among(g_drawn.modelLists, list)) {
++        DrawPageModels(ctx, list);
++    } else {
++        GuestFunctions::BaseTranslation(kDrawModelList)(ctx);
++    }
++}
++
++// 0x801CC9C8 (r3, r4 and r5 the model lists for three layers of them): the buttons (1, A...) asked for this
++// frame, beside what they do on the main screen, are put in the lists, once everything else is.
++void DrawButtonIcons(CpuContext* ctx) {
++    if (g_drawn.valid && ctx->gpr[4] == ModelList(kItemModelList)) {
++        ctx->gpr[4] = ModelList(kFieldModelList);
+     }
+-    GuestFunctions::BaseTranslation(kDrawModelList)(ctx);
++    GuestFunctions::BaseTranslation(kDrawButtonIcons)(ctx);
+ }
+ 
+ // 0x80222D4C (r3 a layer): the 2D pass draws the words of a layer.
+@@ -3513,6 +3503,7 @@ void DrawWords(CpuContext* ctx) {
+ void EmptyWords(CpuContext* ctx) {
+     GuestFunctions::BaseTranslation(kEmptyWords)(ctx);
+     g_drawn.valid = false;
++    g_pageModels = {};
+ }
+ 
+ // While the menu asks something, only the talks' window hears the controller. In the game's own menu
+@@ -3703,7 +3694,7 @@ void ReadState(StateReader& in) {
+     g_drag = -1;
+     g_unlift = 0;
+     g_lastTapCell = -1;
+-    g_updatedThisFrame = false;
++    g_pageModels = {};
+     ForgetTouches();
+ }
+ 
+@@ -3742,6 +3733,11 @@ extern "C" void AnimalParadeSecondScreenDrawLayer(CpuContext* ctx) {
+     SecondScreen::DrawModelList(ctx);
+ }
+ 
++extern "C" void AnimalParadeDrawButtonIcons(CpuContext* ctx) {
++    SecondScreen::DrawButtonIcons(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801CC9C8, AnimalParadeDrawButtonIcons);
++
+ extern "C" void AnimalParadeDrawWords(CpuContext* ctx) {
+     SecondScreen::DrawWords(ctx);
+ }
