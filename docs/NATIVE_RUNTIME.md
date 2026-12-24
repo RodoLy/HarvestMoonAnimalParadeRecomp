@@ -483,6 +483,10 @@ explícita en lugar de tramos:
   segunda pantalla en una sola pasada por cuadro del juego, y no lo repite en
   los cuadros que inserta la interpolación, donde no se muestra. El gris pasa a
   ser un comando del cuadro (`GXSetSecondScreenPaused`).
+- `patches/wiicompiled/aurora-android-fast-cores.patch`: en Android los hilos del
+  juego se quedan en los núcleos rápidos del procesador (los que llegan al menos
+  a la mitad del más rápido, si son tres o más). Android los pasaba a los
+  chicos en cuanto descansaban entre cuadros, y el siguiente llegaba tarde.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1401,6 +1405,10 @@ instead of stretches:
   second screen in a single pass per frame of the game, and leaves it out of the
   frames interpolation inserts, where it is not shown. The grey becomes a command
   of the frame (`GXSetSecondScreenPaused`).
+- `patches/wiicompiled/aurora-android-fast-cores.patch`: on Android the game's
+  threads keep to the processor's fast cores (the ones with at least half the
+  speed of the fastest, when there are three or more). Android moved them to the
+  small ones as soon as they rested between frames, and the next one came late.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
