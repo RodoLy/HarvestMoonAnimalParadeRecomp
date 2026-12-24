@@ -45,6 +45,7 @@
 0x80181FF4  0x801820B0  function of the same shape
 0x801B4660  0x801B4754  function of the same shape
 0x801B52FC  0x801B53F0  0xAC into a function of the same shape
+0x801BB2AC  0x801BB3A0  function of the same size in the same order (symbols.txt)
 0x801CAFE4  0x801CB0D8  function of the same size in the same order (symbols.txt)
 0x801DA2EC  0x801DA3E0  function of the same shape
 0x801DA5BC  0x801DA6B0  function of the same shape

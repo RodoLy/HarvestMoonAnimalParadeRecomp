@@ -442,6 +442,9 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-second-screen-mouse.patch` y
   `patches/wiicompiled/runtime-second-screen-mouse.patch`: el ratón sobre la
   segunda ventana es solo un dedo, y ya no también el botón A.
+- `patches/wiicompiled/runtime-second-screen-throw-away.patch`: "Tirar" funciona
+  con el objeto que levantó el toque, y solo la pregunta recibe el control
+  mientras está abierta.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1320,6 +1323,9 @@ instead of stretches:
 - `patches/wiicompiled/aurora-second-screen-mouse.patch` and
   `patches/wiicompiled/runtime-second-screen-mouse.patch`: the mouse over the
   second window is a finger only, and no longer the A button too.
+- `patches/wiicompiled/runtime-second-screen-throw-away.patch`: "Throw Away"
+  works with the item a tap took up, and only the question hears the controller
+  while it asks.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

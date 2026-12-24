@@ -1,0 +1,172 @@
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -95,6 +95,7 @@
+ constexpr uint32_t kDrawModelList = FOREIGN_GAME_ADDR(80064520);
+ constexpr uint32_t kEmptyWords = FOREIGN_GAME_ADDR(802231A0);
+ constexpr uint32_t kOpenGameMenu = FOREIGN_GAME_ADDR(801CAFE4);
++constexpr uint32_t kTalkUpdate = FOREIGN_GAME_ADDR(801BB2AC);  // the talks' window, its Yes and No too
+ constexpr uint32_t kMenuFadeIn = FOREIGN_GAME_ADDR(8016A1F8);
+ constexpr uint32_t kMenuFadeOut = FOREIGN_GAME_ADDR(8016A204);
+ constexpr uint32_t kPlayMenuSound = FOREIGN_GAME_ADDR(8016D7D0);  // (r3 one of the menus' 33 sounds: table 0x803F21E0)
+@@ -254,6 +255,7 @@
+ void PutBackGuideButtons();
+ bool g_driving = false;   // inside one of the mod's calls to the menu
+ bool g_updating = false;  // inside its update: the buttons answer from the touches
++bool g_talkUpdating = false;  // inside the update of the talks' window
+ int g_freeFrames = 0;     // frames in a row the player was free with no mode running
+ // Frames free before the menu is made again. Few: a talk that follows another just after it puts away
+ // a menu still loading (which draws nothing: the second screen stays grey), so it shows no flicker.
+@@ -1146,6 +1148,10 @@
+ };
+ Finger g_finger;
+ 
++// The button of the bag's guide touched, till the bag can take it (GuideStep); 0 when none.
++uint64_t g_guideWanted = 0;
++int g_guideTries = 0;
++
+ // A press the mod makes for itself (turning the menu to a tab, the map's guide): it never turns the
+ // page.
+ constexpr uint64_t kOwnPress = 1ull << 63;
+@@ -1346,6 +1352,8 @@
+     g_subTabWait = 20;
+ }
+ 
++bool OnBagPage();
++
+ void Tap(float x, float y) {
+     // On the map: the guide's zoom rows, or a place on the map.
+     if (g_page == Page::Map) {
+@@ -1379,7 +1387,12 @@
+     }
+     if (const uint64_t button = MenuGuideAt(x, y)) {
+         g_walk.active = false;
+-        Queue(button, 8);
++        if (OnBagPage()) {
++            g_guideWanted = button;
++            g_guideTries = 3;
++        } else {
++            Queue(button, 8);
++        }
+         return;
+     }
+     if (TapBag(x, y)) {
+@@ -1518,6 +1531,22 @@
+     return g_page == Page::Menu && g_menu != 0 && g_step == 2 && Read32(g_menu + kMenuTab, tab) && tab == 0;
+ }
+ 
++// What the bag's page is doing: the state machine at its +0xC (table 0x804A7448), the state it is in
++// and the one it goes to in its next update (-1 when it stays).
++constexpr uint32_t kBagState = 0x334u;
++constexpr uint32_t kBagChoosing = 4;  // nothing taken up: the only one that reads "Throw Away"
++constexpr uint32_t kBagAsking = 8;    // "throw it away?", in the talks' window
++
++bool BagIn(uint32_t state) {
++    uint32_t now = 0;
++    return OnBagPage() && Read32(g_menu + kBagState, now) && now == state;
++}
++
++bool BagAsking() {
++    uint32_t next = 0;
++    return BagIn(kBagAsking) || (OnBagPage() && Read32(g_menu + kBagState + 4, next) && next == kBagAsking);
++}
++
+ int SlotItem(int slot) {
+     uint32_t value = 0;
+     if (g_gameData == 0 || slot < 0 || slot >= kRucksackSlots || !Read32(g_gameData + kRucksack + 4 * slot, value)) {
+@@ -1834,6 +1863,23 @@
+     }
+ }
+ 
++// Once a frame: a button of the bag's guide touched. A tap takes an item up, and the bag does not read
++// "Throw Away" with one taken up: it is put back first (B, once more when only part of a stack was
++// taken), which leaves the cursor on it.
++void GuideStep() {
++    if (g_guideWanted == 0 || !g_presses.empty() || g_wait > 0) {
++        return;
++    }
++    if (BagIn(kBagChoosing)) {
++        Queue(g_guideWanted, 8);
++        g_guideWanted = 0;
++    } else if (!OnBagPage() || BagAsking() || --g_guideTries < 0) {
++        g_guideWanted = 0;
++    } else {
++        Queue(kCancel);
++    }
++}
++
+ // A cell of the picture drawn again somewhere else (the hand, the item under the finger): the
+ // page's layouts and models once more, moved there and kept to it.
+ struct CellCopy {
+@@ -2065,6 +2111,7 @@
+ 
+ void ForgetTouches() {
+     g_presses.clear();
++    g_guideWanted = 0;
+     g_walk.active = false;
+     g_pressedNow = 0;
+     g_wait = 0;
+@@ -2187,6 +2234,7 @@
+     ReadTouches();
+     HandStep(ctx);
+     UnliftStep();
++    GuideStep();
+     // The menu takes presses only while the player could open it: mid-action, the bag's items stay
+     // where they are.
+     if (PlayerFree()) {
+@@ -2760,14 +2808,32 @@
+ // 0x8004BA68 / 0x8004BBA8 (pad, stick): the stick's two axes, as the map reads them to move its
+ // cursor. While the mod updates its page they come from the finger (0 without one): the real stick
+ // walks the player meanwhile.
++// While the bag asks whether to throw something away, only the talks' window hears the controller. In
++// the game's own menu everything else is paused then; here the player would walk and use the tool in
++// hand (or open what is in front, which puts the menu away with the question) with the same buttons.
++bool OnlyTheQuestionHears() {
++    return !g_talkUpdating && BagAsking();
++}
++
+ bool AnswerStick(CpuContext* ctx, bool vertical) {
+     if (!g_updating) {
++        if (OnlyTheQuestionHears()) {
++            ctx->fpr[1].d = 0.0;
++            return true;
++        }
+         return false;
+     }
+     ctx->fpr[1].d = MapStick(vertical);
+     return true;
+ }
+ 
++// 0x801BB2AC: the talks' window, once a frame.
++void TalkUpdate(CpuContext* ctx) {
++    g_talkUpdating = true;
++    GuestFunctions::BaseTranslation(kTalkUpdate)(ctx);
++    g_talkUpdating = false;
++}
++
+ // 0x8016A1F8 / 0x8016A204: the menu darkens (and brightens) the screen behind it as it opens and
+ // closes. Not for the mod's menu: the game goes on behind it.
+ bool SkipMenuFade() {
+@@ -2788,6 +2854,10 @@
+     if (!g_updating) {
+         // While the second screen shows the rucksack and the map, the field's buttons for them
+         // (0x100 the menu, 0x2000 the map) open nothing on the main screen.
++        if (OnlyTheQuestionHears()) {
++            ctx->gpr[3] = 0;
++            return true;
++        }
+         const uint64_t actions = (static_cast<uint64_t>(ctx->gpr[5]) << 32) | ctx->gpr[6];
+         if (g_menu != 0 && (actions & kFieldMenuButtons) != 0 && (actions & ~kFieldMenuButtons) == 0) {
+             ctx->gpr[3] = 0;
+@@ -2966,6 +3036,11 @@
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 802231A0, AnimalParadeEmptyWords);
+ 
++extern "C" void AnimalParadeTalkUpdate(CpuContext* ctx) {
++    SecondScreen::TalkUpdate(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801BB2AC, AnimalParadeTalkUpdate);
++
+ extern "C" void AnimalParadeMenuFadeIn(CpuContext* ctx) {
+     if (!SecondScreen::SkipMenuFade()) {
+         GuestFunctions::BaseTranslation(SecondScreen::kMenuFadeIn)(ctx);
