@@ -496,6 +496,11 @@ explícita en lugar de tramos:
   parte. Lo que alcanza cada dibujo sale de su viewport y su scissor, y en los
   planos de pocos vértices, de dónde caen sus esquinas
   (`measure_ortho_draw`).
+- `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
+  segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
+  en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
+  la tarjeta gráfica. Un hilo muy ocupado que casi no usó procesador estaba
+  esperando a la tarjeta.
 - `patches/wiicompiled/runtime-android-whole-screen.patch` anota en el registro lo
   que hace `WholeScreen.java` (`[android] ...`): las barras de Android que salen
   sobre el juego.
@@ -1430,6 +1435,11 @@ instead of stretches:
   twentieth of it. How far a draw reaches comes from its viewport and scissor,
   and for flat ones of a few vertices, from where their corners land
   (`measure_ortho_draw`).
+- `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
+  on Linux and Android: how much processor each thread really used per frame and
+  on which core, how fast the cores go and, where the device lets it be read, the
+  graphics card. A thread that is very busy with little processor time was
+  waiting for the card.
 - `patches/wiicompiled/runtime-android-whole-screen.patch` writes in the log what
   `WholeScreen.java` does (`[android] ...`): Android's bars coming out over the
   game.

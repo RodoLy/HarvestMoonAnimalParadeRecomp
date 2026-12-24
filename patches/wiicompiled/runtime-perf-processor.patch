@@ -1,0 +1,188 @@
+diff --git a/runtime/src/hle/gx/gx_worker.cpp b/runtime/src/hle/gx/gx_worker.cpp
+index b7e3755..7a561c1 100644
+--- a/runtime/src/hle/gx/gx_worker.cpp
++++ b/runtime/src/hle/gx/gx_worker.cpp
+@@ -212,6 +212,8 @@ void WorkerMain() {
+     AuroraSetGxProducerThread();
+ #if defined(_WIN32)
+     SetThreadDescription(GetCurrentThread(), L"GX worker");
++#elif defined(__linux__)
++    pthread_setname_np(pthread_self(), "GX worker");
+ #endif
+     uint64_t tail = g_tail.load(std::memory_order_relaxed);
+     for (;;) {
+diff --git a/runtime/src/thread_load.cpp b/runtime/src/thread_load.cpp
+index f80b3f3..0bd1865 100644
+--- a/runtime/src/thread_load.cpp
++++ b/runtime/src/thread_load.cpp
+@@ -7,6 +7,19 @@
+ #include <atomic>
+ #include <cstdint>
+ 
++#if defined(__linux__)
++#include <unistd.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <map>
++#include <string>
++#include <vector>
++#endif
++
+ namespace ThreadLoad {
+ namespace {
+ 
+@@ -47,6 +60,142 @@ double PerFrame(uint64_t nanos) noexcept {
+     return static_cast<double>(nanos) / 1e6 / kReportFrames;
+ }
+ 
++#if defined(__linux__)
++
++std::string FirstLine(const std::string& path) {
++    std::ifstream file(path);
++    std::string line;
++    std::getline(file, line);
++    return line;
++}
++
++double Number(const std::string& path) {
++    return std::strtod(FirstLine(path).c_str(), nullptr);
++}
++
++std::string Text(const char* format, auto... values) {
++    char text[160];
++    std::snprintf(text, sizeof(text), format, values...);
++    return text;
++}
++
++struct ThreadTime {
++    std::string name;
++    double ms = 0.0;  // of processor, since the thread started
++    int core = -1;    // where it last ran
++};
++
++// The threads of the game's process, from /proc.
++std::map<std::string, ThreadTime> ReadThreadTimes() {
++    std::map<std::string, ThreadTime> threads;
++    std::error_code error;
++    for (std::filesystem::directory_iterator it("/proc/self/task", error), end; !error && it != end; it.increment(error)) {
++        const std::string root = it->path().string();
++        const std::string stat = FirstLine(root + "/stat");
++        const size_t open = stat.find('(');
++        const size_t close = stat.rfind(')');
++        if (open == std::string::npos || close == std::string::npos) {
++            continue;  // it ended meanwhile
++        }
++        ThreadTime thread;
++        thread.name = stat.substr(open + 1, close - open - 1);
++        // From the third field on: the 14th and 15th are its time in ticks, the 39th its core.
++        const char* at = stat.c_str() + close + 2;
++        double ticks = 0.0;
++        for (int field = 3; field <= 39 && *at != '\0'; ++field) {
++            if (field == 14 || field == 15) {
++                ticks += std::strtod(at, nullptr);
++            } else if (field == 39) {
++                thread.core = std::atoi(at);
++            }
++            while (*at != '\0' && *at != ' ') {
++                ++at;
++            }
++            while (*at == ' ') {
++                ++at;
++            }
++        }
++        const double exact = Number(root + "/schedstat");  // in nanoseconds, where the system has it
++        thread.ms = exact > 0.0 ? exact / 1e6 : ticks * 1000.0 / static_cast<double>(sysconf(_SC_CLK_TCK));
++        threads.emplace(it->path().filename().string(), std::move(thread));
++    }
++    return threads;
++}
++
++// How fast each core goes now and its top speed, in GHz; cores alike and side by side together.
++std::string CoreClocks() {
++    struct Run {
++        int first, last;
++        double now, top;
++    };
++    std::vector<Run> runs;
++    for (int core = 0; core < 64; ++core) {
++        const std::string root = "/sys/devices/system/cpu/cpu" + std::to_string(core) + "/cpufreq/";
++        const double top = Number(root + "cpuinfo_max_freq") / 1e6;
++        const double now = Number(root + "scaling_cur_freq") / 1e6;
++        if (top <= 0.0 || now <= 0.0) {
++            break;
++        }
++        if (!runs.empty() && runs.back().now == now && runs.back().top == top) {
++            runs.back().last = core;
++        } else {
++            runs.push_back({core, core, now, top});
++        }
++    }
++    std::string text;
++    for (const Run& run : runs) {
++        text += (text.empty() ? "" : ", ") +
++                (run.first == run.last ? Text("%d", run.first) : Text("%d-%d", run.first, run.last)) +
++                Text(" at %.2f of %.2f GHz", run.now, run.top);
++    }
++    return text;
++}
++
++// An Adreno's load and clock, where the device lets a game read them.
++std::string CardClock() {
++    const std::string root = "/sys/class/kgsl/kgsl-3d0/";
++    const std::string busy = FirstLine(root + "gpu_busy_percentage");
++    const double now = Number(root + "gpuclk") / 1e6;
++    const double top = Number(root + "max_gpuclk") / 1e6;
++    std::string text = busy;
++    if (now > 0.0) {
++        text += (text.empty() ? "" : " ") + (top > 0.0 ? Text("at %.0f of %.0f MHz", now, top) : Text("at %.0f MHz", now));
++    }
++    return text;
++}
++
++// The line after the one of the busy times: what each thread really had of the processor, on which core,
++// and how fast the cores go. A thread much busier than its processor time waits for something outside the
++// game (the graphics card, most of all), or shares its core.
++void ReportProcessor() {
++    static std::map<std::string, ThreadTime> s_before;
++    std::map<std::string, ThreadTime> threads = ReadThreadTimes();
++    std::vector<ThreadTime> used;
++    for (const auto& [id, thread] : threads) {
++        const auto before = s_before.find(id);
++        if (before != s_before.end()) {
++            used.push_back({thread.name, (thread.ms - before->second.ms) / kReportFrames, thread.core});
++        }
++    }
++    s_before = std::move(threads);
++    std::sort(used.begin(), used.end(), [](const ThreadTime& a, const ThreadTime& b) { return a.ms > b.ms; });
++    std::string line;
++    for (size_t i = 0; i < used.size() && i < 8 && used[i].ms >= 0.2; ++i) {
++        line += (line.empty() ? "" : ", ") + used[i].name + Text(" %.1f ms (core %d)", used[i].ms, used[i].core);
++    }
++    if (line.empty()) {
++        return;
++    }
++    const std::string clocks = CoreClocks();
++    const std::string card = CardClock();
++    RT_LOGF("perf", "processor time per frame: %s%s%s%s%s\n", line.c_str(), clocks.empty() ? "" : "; cores now: ",
++            clocks.c_str(), card.empty() ? "" : "; graphics card: ", card.c_str());
++}
++
++#else
++void ReportProcessor() {}
++#endif
++
+ } // namespace
+ 
+ void AddGameWait(Clock::duration wait) noexcept {
+@@ -97,6 +246,7 @@ void OnFramePresented() noexcept {
+             PerFrame(wall > gameWait ? wall - gameWait : 0), PerFrame(gameGxWait),
+             PerFrame(wall > gxAway ? wall - gxAway : 0), PerFrame(gxWaitRender), PerFrame(fifoBusy),
+             PerFrame(renderBusy));
++    ReportProcessor();
+ }
+ 
+ } // namespace ThreadLoad
