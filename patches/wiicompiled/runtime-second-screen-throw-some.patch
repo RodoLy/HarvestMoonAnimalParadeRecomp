@@ -1,0 +1,380 @@
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+index a693d4e..2ff7e8b 100644
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -1272,7 +1272,7 @@ constexpr Look kBlueLook{0x70BCE4FFu, 0x3282BEFFu, 0x1A5486FFu, 0x103252FFu};
+ constexpr Look kOrangeLook{0xFFC84CFFu, 0xF0961CFFu, 0xAE600AFFu, 0x603608FFu};
+ constexpr Look kGreyLook{0xD2D0BCFFu, 0xA8A690FFu, 0x7C7A68FFu, 0x5A584AFFu};  // nothing to do now
+ 
+-enum class Do { Press, Hold, PutAway, ThrowAway, Answer, Zoom };
++enum class Do { Press, Hold, PutAway, ThrowAway, Answer, Zoom, More, Less };
+ 
+ struct Button {
+     Rect at;
+@@ -1462,6 +1462,7 @@ constexpr int kRucksackSlots = 30;
+ constexpr uint32_t kSlotsOwned = 0x8010EF78u;  // () -> how many slots the rucksack has
+ constexpr uint32_t kSetHandSlot = 0x8011203Cu;
+ constexpr uint32_t kCanThrowAway = 0x80156C0Cu;  // (item)
++constexpr uint32_t kSetSlot = 0x80107E1Cu;       // (slot, item, how many)
+ constexpr uint32_t kHandItem = 0x80107B4Cu;
+ constexpr uint32_t kPlayerObject = 0x800F416Cu;
+ constexpr uint32_t kPlayerHold = 0x54u;
+@@ -1476,6 +1477,7 @@ constexpr int kNoChange = -2;
+ uint32_t g_gameData = 0;       // r13 - 27296 holds it
+ int g_slots = kRucksackSlots;  // how many the rucksack has
+ int g_handWanted = kNoChange;  // a slot to hold, -1 an empty hand
++bool g_handFollows = false;    // it is only to follow what the page did with its slot
+ // The page's object in the menu's: its state machine (table 0x804A7448), where the item taken up came
+ // from and its cursor (the column and the row, both).
+ constexpr uint32_t kBagPage = 0x32Cu;
+@@ -1487,6 +1489,8 @@ constexpr uint32_t kBagChoosing = 4;      // nothing taken up: the only one that
+ constexpr uint32_t kBagMoving = 5;        // an item taken up
+ constexpr uint32_t kBagHowMany = 6;       // how many of a stack: a counter under it, with left and right
+ constexpr uint32_t kBagMovingPart = 7;    // that many of them taken up
++constexpr uint32_t kBagThrowing = 8;      // asking whether to throw away what is under the cursor
++constexpr uint32_t kBagCounter = kBagPage + 0xC64u;  // how many of a stack its counter says
+ 
+ bool OnBagPage() {
+     return ShownTab() == 0;
+@@ -1542,6 +1546,15 @@ int SlotItem(int slot) {
+     return static_cast<int16_t>(value >> 16);
+ }
+ 
++// How many there are in a slot.
++int SlotCount(int slot) {
++    uint32_t value = 0;
++    if (g_gameData == 0 || slot < 0 || slot >= kRucksackSlots || !Read32(g_gameData + kRucksack + 4 * slot, value)) {
++        return 0;
++    }
++    return static_cast<int16_t>(value & 0xFFFFu);
++}
++
+ int HandSlot() {
+     uint32_t slot = 0;
+     return g_gameData != 0 && Read32(g_gameData + kHandSlot, slot) ? static_cast<int32_t>(slot) : -1;
+@@ -1614,11 +1627,15 @@ void HandStep(CpuContext* ctx) {
+         return;
+     }
+     const int slot = g_handWanted;
++    const bool follows = g_handFollows;
+     g_handWanted = kNoChange;
++    g_handFollows = false;
+     if (slot >= 0 && SlotItem(slot) < 0) {
+         return;
+     }
+-    CallGame(ctx, kPlayMenuSound, kDecideSound);
++    if (!follows) {
++        CallGame(ctx, kPlayMenuSound, kDecideSound);
++    }
+     CallGame(ctx, kSetHandSlot, static_cast<uint32_t>(slot), 0, nullptr, 0, 0.0, 0, 0, false);
+     const uint32_t player = CallGame(ctx, kPlayerObject, 0);
+     uint32_t table = 0, hold = 0;
+@@ -1633,6 +1650,55 @@ void HandStep(CpuContext* ctx) {
+     }
+ }
+ 
++// -- How many to throw away ------------------------------------------------------------------------------
++// The game throws a whole stack away, or none of it: to throw some, they are taken out of it first, put in
++// an empty slot and thrown from there. While it asks about a stack the mod asks how many too, starting with
++// all of them. A Yes to fewer goes to the game as a No, and the mod takes them off the stack.
++struct ThrowAway {
++    int count = 0;       // how many, 0 while it does not ask about a stack
++    int stack = 0;       // of how many
++    bool asked = false;  // its question has been up
++};
++ThrowAway g_throw;
++int g_throwFirst = 0;    // how many it starts with: as many as were being taken off the stack, 0 all
++Rect g_throwBar{};       // the bar a finger slides to say how many, on the picture
++bool g_sliding = false;
++
++void SetThrowCount(int count) {
++    g_throw.count = std::clamp(count, 1, std::max(g_throw.stack, 1));
++}
++
++void SlideThrowCount(float x) {
++    const float along = (x - g_throwBar.left) / std::max(g_throwBar.right - g_throwBar.left, 1.0f);
++    SetThrowCount(1 + static_cast<int>(std::lround(along * static_cast<float>(g_throw.stack - 1))));
++}
++
++// Once a frame, before the page's update.
++void ThrowStep(CpuContext* ctx) {
++    uint32_t state = 0, question = 0, choice = 0;
++    const int slot = CursorSlot();
++    if (slot < 0 || !Read32(g_menu + kBagState, state) || state != kBagThrowing || SlotCount(slot) < 2) {
++        g_throw = {};
++        g_sliding = false;
++        return;
++    }
++    g_throw.stack = SlotCount(slot);
++    if (g_throw.count == 0) {
++        g_throw.count = g_throwFirst > 0 ? g_throwFirst : g_throw.stack;
++        g_throwFirst = 0;
++    }
++    SetThrowCount(g_throw.count);
++    g_throw.asked = g_throw.asked || Asking();
++    // Answered (the controller can do it too), and the page is about to see it.
++    if (g_throw.asked && g_throw.count < g_throw.stack && Read32(kQuestionState, question) && question == 0 &&
++        Read32(kQuestionChoice, choice) && choice == 0) {
++        CallGame(ctx, kSetSlot, static_cast<uint32_t>(slot), static_cast<uint32_t>(SlotItem(slot)), nullptr,
++                 static_cast<uint32_t>(g_throw.stack - g_throw.count));
++        Memory::Write32(kQuestionChoice, 1);
++        g_throw = {};
++    }
++}
++
+ // -- Presses -------------------------------------------------------------------------------------------
+ 
+ // The presses the touches make, one at a time with a few frames between them (the menu wants each
+@@ -1715,6 +1781,7 @@ struct Finger {
+     bool moved = false;
+     bool longDone = false;
+     bool repeated = false;   // the button under it has already done it, held down
++    int repeatWait = 0;      // frames till it does it again
+     bool scrolling = false;  // dragged up or down over a list: it scrolls
+     float scrollY = 0;       // where the finger was at the last row it scrolled
+ };
+@@ -1818,9 +1885,19 @@ void AddBag(CpuContext* ctx, float shown) {
+     }
+     g_drawn.shapes[2].back().opacity = shown;
+ 
+-    // How many of a stack: less, as many as the counter says, more.
++    const int chosen = ChosenSlot();
++    Button bin;
++    bin.what = Do::ThrowAway;
++    bin.icon = AURORA_SECOND_SCREEN_ICON_BIN;
++    bin.look = &kRedLook;
++    bin.words = GuideRowWords(kGuideMinusRow);
++    bin.on = chosen >= 0 || dragging;
++    const int item = SlotItem(dragging ? (g_drag == kDragHand ? HandSlot() : g_drag) : chosen);
++    bin.refused = item >= 0 && CallGame(ctx, kCanThrowAway, static_cast<uint32_t>(item)) == 0;
++
++    // How many of a stack: less, as many as the counter says, more; or that many thrown away.
+     if (ChoosingHowMany()) {
+-        constexpr float kWidth = 176.0f;
++        constexpr float kWidth = 131.0f;
+         const std::array<std::tuple<uint64_t, AuroraSecondScreenIcon, const Look*>, 3> kChoices = {{
+             {kPreviousSubTab, AURORA_SECOND_SCREEN_ICON_MINUS, &kOrangeLook},
+             {kDecide, AURORA_SECOND_SCREEN_ICON_YES, &kGreenLook},
+@@ -1828,7 +1905,7 @@ void AddBag(CpuContext* ctx, float shown) {
+         }};
+         for (int i = 0; i < 3; ++i) {
+             Button choice;
+-            choice.at = ButtonPlace(i, 3, kWidth);
++            choice.at = ButtonPlace(i, 4, kWidth);
+             std::tie(choice.action, choice.icon, choice.look) = kChoices[i];
+             choice.repeats = i != 1;
+             if (i == 1) {
+@@ -1836,10 +1913,11 @@ void AddBag(CpuContext* ctx, float shown) {
+             }
+             AddButton(ctx, choice, shown);
+         }
++        bin.at = ButtonPlace(3, 4, kWidth);
++        AddButton(ctx, bin, shown);
+         return;
+     }
+ 
+-    const int chosen = ChosenSlot();
+     const bool held = chosen >= 0 && chosen == HandSlot();
+     constexpr float kWidth = 190.0f;
+     Button hold;
+@@ -1850,15 +1928,7 @@ void AddBag(CpuContext* ctx, float shown) {
+     hold.words = held ? kPutAway[language] : kHold[language];
+     hold.on = chosen >= 0;
+     AddButton(ctx, hold, shown);
+-    Button bin;
+     bin.at = ButtonPlace(1, 2, kWidth);
+-    bin.what = Do::ThrowAway;
+-    bin.icon = AURORA_SECOND_SCREEN_ICON_BIN;
+-    bin.look = &kRedLook;
+-    bin.words = GuideRowWords(kGuideMinusRow);
+-    bin.on = chosen >= 0 || dragging;
+-    const int item = SlotItem(dragging ? (g_drag == kDragHand ? HandSlot() : g_drag) : chosen);
+-    bin.refused = item >= 0 && CallGame(ctx, kCanThrowAway, static_cast<uint32_t>(item)) == 0;
+     AddButton(ctx, bin, shown);
+ 
+     if (dragging) {
+@@ -2007,6 +2077,61 @@ void AddMap(CpuContext* ctx, float shown) {
+     }
+ }
+ 
++std::u16string Digits(int number) {
++    std::u16string digits;
++    for (const char digit : std::to_string(number)) {
++        digits += static_cast<char16_t>(digit);
++    }
++    return digits;
++}
++
++// How many of the stack to throw away, in a box from `top` down: less, a bar to slide a finger along with
++// how many of how many over it, and more. Gives where it ends.
++float AddHowMany(CpuContext* ctx, float top) {
++    constexpr float kHalf = 222.0f, kHeight = 86.0f, kEdge = 13.0f, kButton = 66.0f, kKnob = 14.0f;
++    constexpr int kNumberLetter = 24;
++    const float middle = kScreenWidth * 0.5f;
++    const Rect box{middle - kHalf, top, middle + kHalf, top + kHeight};
++    auto& shapes = g_drawn.shapes[kQuestionLayer];
++    shapes.push_back(Box(box, 13.0f, kPageGreen, kPageEdgeWidth, kPageEdge));
++    shapes.push_back(Box(Grown(box, -5.0f), 9.0f, kPagePale));
++
++    for (const bool more : {false, true}) {
++        Button step;
++        step.at = {more ? box.right - kEdge - kButton : box.left + kEdge, box.top + kEdge,
++                   more ? box.right - kEdge : box.left + kEdge + kButton, box.bottom - kEdge};
++        step.what = more ? Do::More : Do::Less;
++        step.icon = more ? AURORA_SECOND_SCREEN_ICON_PLUS : AURORA_SECOND_SCREEN_ICON_MINUS;
++        step.look = &kOrangeLook;
++        step.layer = kQuestionLayer;
++        step.repeats = true;
++        step.on = more ? g_throw.count < g_throw.stack : g_throw.count > 1;
++        AddButton(ctx, step, 1.0f);
++    }
++
++    const std::u16string words = Digits(g_throw.count) + u" / " + Digits(g_throw.stack);
++    AddWords(ctx, kQuestionLayer, middle - WordsWidth(ctx, words, kNumberLetter) * 0.5f, box.top + 27.0f, words,
++             kNumberLetter, kBrown, 0);
++
++    const float line = box.bottom - 27.0f;
++    const float ends = kEdge + kButton + kKnob + 13.0f;
++    g_throwBar = {box.left + ends, line, box.right - ends, line};
++    const float share = static_cast<float>(g_throw.count - 1) / static_cast<float>(std::max(g_throw.stack - 1, 1));
++    const float knob = g_throwBar.left + share * (g_throwBar.right - g_throwBar.left);
++    const Rect bar{g_throwBar.left - 5.0f, line - 5.0f, g_throwBar.right + 5.0f, line + 5.0f};
++    shapes.push_back(Box(bar, 5.0f, 0xC4CC86FFu, 1.4f, kPageEdge));
++    shapes.push_back(Box({bar.left, bar.top, knob, bar.bottom}, 5.0f, 0xE0594AFFu, 1.4f, kPageEdge));
++    AuroraSecondScreenShape handle =
++        Box({knob - kKnob, line - kKnob, knob + kKnob, line + kKnob}, kKnob, kOrangeLook.top, kButtonBorder, kOrangeLook.border);
++    handle.faceBottom = kOrangeLook.bottom;
++    handle.shine = 0.5f;
++    handle.shadow = 0.36f;
++    handle.shadowDrop = 2.0f / kScreenHeight;
++    handle.shadowBlur = 3.0f / kScreenHeight;
++    shapes.push_back(handle);
++    return box.bottom;
++}
++
+ // The question over the page: the page darker, and its choices as buttons under the game's window, the
+ // one the controller's cursor is on marked.
+ void AddQuestion(CpuContext* ctx) {
+@@ -2036,6 +2161,9 @@ void AddQuestion(CpuContext* ctx) {
+         under = g_panes[i].name == "SUB_005_freeW" ? std::max(under, PictureY(g_panes[i].bottom) - 2.0f) : under;
+     }
+     g_panes.resize(panes);
++    if (g_throw.count > 0) {
++        under = AddHowMany(ctx, under - 3.0f) + 10.0f;
++    }
+     const float width = pair ? 156.0f : 240.0f;
+     const float height = pair ? 48.0f : 38.0f;
+     uint32_t chosen = 0;
+@@ -2487,6 +2615,7 @@ void Drop(float x, float y) {
+     const int from = hand ? HandSlot() : g_drag;
+     g_drag = -1;
+     if (BinUnder(x, y) != nullptr) {
++        g_throwFirst = 0;
+         PutBack();
+         QueueAt(from, kMinus, 8);
+     } else if (InHand(x, y)) {
+@@ -2646,9 +2775,19 @@ void DoButton(const Button& button) {
+         g_handWanted = -1;
+         PutBack();
+         break;
+-    case Do::ThrowAway:
++    case Do::ThrowAway: {
++        // Of a stack being counted, as many as the counter says.
++        uint32_t state = 0, many = 0;
++        const bool part = OnBagPage() && Read32(g_menu + kBagState, state) &&
++                          (state == kBagHowMany || state == kBagMovingPart) && Read32(g_menu + kBagCounter, many);
++        g_throwFirst = part ? static_cast<int>(many) : 0;
+         Queue(kMinus, 8, kBackOuts);
+         break;
++    }
++    case Do::More:
++    case Do::Less:
++        SetThrowCount(g_throw.count + (button.what == Do::More ? 1 : -1));
++        break;
+     case Do::Answer:
+         g_answer = static_cast<int>(button.action);
+         break;
+@@ -2672,6 +2811,10 @@ void FingerDown(float x, float y) {
+     if (g_holding) {
+         g_held = *button;
+     }
++    g_sliding = !g_holding && g_throw.count > 0 && WaitingForAnswer() && Grown(g_throwBar, 24.0f).Has(x, y);
++    if (g_sliding) {
++        SlideThrowCount(x);
++    }
+ }
+ 
+ void FingerMove(float x, float y) {
+@@ -2686,6 +2829,10 @@ void FingerMove(float x, float y) {
+         g_heldInside = g_held.at.Has(x, y, 2.0f * kButtonSlack);
+         return;
+     }
++    if (g_sliding) {
++        SlideThrowCount(x);
++        return;
++    }
+     if (g_finger.moved && g_page == Page::Map) {
+         MoveMap(dx, dy);
+     }
+@@ -2711,6 +2858,10 @@ void FingerUp(float x, float y) {
+         }
+         return;
+     }
++    if (g_sliding) {
++        g_sliding = false;
++        return;
++    }
+     if (g_drag >= 0) {
+         Drop(x, y);
+         return;
+@@ -2759,7 +2910,12 @@ void ReadTouches() {
+     if (g_finger.down && g_holding && g_heldInside && g_held.on && g_held.repeats && g_presses.empty() &&
+         held > std::chrono::milliseconds(g_finger.repeated ? 0 : 400)) {
+         g_finger.repeated = true;
+-        Queue(g_held.action, 3);
++        if (g_held.what == Do::Press) {
++            Queue(g_held.action, 3);
++        } else if (--g_finger.repeatWait < 0) {
++            g_finger.repeatWait = 3;
++            DoButton(g_held);
++        }
+     }
+     // Held still for a moment: B, where there is something to come back from.
+     const bool inside = g_page == Page::Map ? PlaceWindow() : CanGoBack();
+@@ -3052,6 +3208,7 @@ void Tick(CpuContext* ctx) {
+     HandStep(ctx);
+     ResumeSlotStep();
+     UnliftStep();
++    ThrowStep(ctx);
+     // The menu takes presses only while the player could open it: mid-action, the bag's items stay
+     // where they are.
+     if (PlayerFree()) {
+@@ -3075,10 +3232,17 @@ void Tick(CpuContext* ctx) {
+             GoOnWithBackground(ctx, g_menu, kMenuBackground, kMenuCover);
+         }
+     }
++    const int held = SlotItem(HandSlot());
+     {
+         const PageModels ours;
+         CallGame(ctx, g_page == Page::Map ? kMapUpdate : kMenuUpdate, g_menu);
+     }
++    if (g_page == Page::Menu && g_handWanted == kNoChange && SlotItem(HandSlot()) != held) {
++        // The page threw away what the player holds, or moved it: the game changes what is in the hand as
++        // its menu closes, and this one stays open.
++        g_handWanted = HandSlot();
++        g_handFollows = true;
++    }
+     PressAgain();
+     if (g_page == Page::Menu) {
+         MenuRollStep(ctx);
+@@ -3805,6 +3969,10 @@ void ReadState(StateReader& in) {
+     g_drag = -1;
+     g_unlift = 0;
+     g_lastTapCell = -1;
++    g_throw = {};
++    g_throwFirst = 0;
++    g_sliding = false;
++    g_handFollows = false;
+     g_pageModels = {};
+     ForgetTouches();
+ }

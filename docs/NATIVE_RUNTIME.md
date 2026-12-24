@@ -477,6 +477,8 @@ explícita en lugar de tramos:
   fondo se quedan firmes. Espera además a que esté dibujada la última imagen de
   la página antes de soltar su memoria: si no, a veces quedaba en gris con
   texturas de otra cosa mientras hablabas.
+- `patches/wiicompiled/runtime-second-screen-throw-some.patch` deja tirar solo
+  una parte de una pila: la pregunta de "Tirar" trae una barra, − y +.
 - `patches/wiicompiled/aurora-second-screen-one-pass.patch` dibuja todo lo de la
   segunda pantalla en una sola pasada por cuadro del juego, y no lo repite en
   los cuadros que inserta la interpolación, donde no se muestra. El gris pasa a
@@ -1393,6 +1395,8 @@ instead of stretches:
   stay solid. It also waits for the page's last picture to be drawn before
   letting go of its memory: without that, it sometimes stayed in grey with
   something else's textures while you talked.
+- `patches/wiicompiled/runtime-second-screen-throw-some.patch` lets only part of
+  a stack be thrown away: the question of "Throw Away" has a bar, − and +.
 - `patches/wiicompiled/aurora-second-screen-one-pass.patch` draws all of the
   second screen in a single pass per frame of the game, and leaves it out of the
   frames interpolation inserts, where it is not shown. The grey becomes a command
