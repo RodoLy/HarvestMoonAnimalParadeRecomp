@@ -1,0 +1,45 @@
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -122,7 +122,8 @@
+ constexpr uint32_t kMenuModelListLast = 0x40 / 4;
+ // Except +0x30: the field's own corner models (the face of the person being tracked, in the compass),
+ // which stays on the main screen. Its models stay in it from frame to frame, so the counts cannot tell.
+-// The item taken up in the rucksack is in it too, and goes to the second screen (DrawCornerModels).
++// The item taken up in the rucksack and the map's zoom buttons are in it too, and go to the second screen
++// (DrawCornerModels).
+ constexpr uint32_t kFieldModelList = 0x30 / 4;
+ constexpr uint32_t kListCapacity = 0x100u;
+ constexpr uint32_t kWords = 0x805EC688u;
+@@ -2688,8 +2689,9 @@
+     Memory::Write16(list + kListCount, count);
+ }
+ 
+-// The field's corner list while the rucksack menu is up: the compass's face on the main screen, and the
+-// item taken up in the menu on the second one. Drawing the list empties it, so it is put back between.
++// The field's corner list while the menu or the map is up: the compass's face on the main screen, and
++// the item taken up in the menu, or the map's - and +, on the second one. Drawing the list empties it,
++// so it is put back between.
+ void DrawCornerModels(CpuContext* ctx, uint32_t list) {
+     const CpuContext saved = *ctx;
+     const uint32_t contents = Memory::Read32(list + kModelListContents);
+@@ -2699,7 +2701,7 @@
+         *ctx = saved;
+         Memory::Write32(list + kModelListContents, contents);
+         HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
+-        OnSecondScreen(ctx, kDrawModelList);
++        OnSecondScreen(ctx, kDrawModelList, MapInset());
+     }
+     HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::All);
+ }
+@@ -2709,8 +2711,8 @@
+ void DrawModelList(CpuContext* ctx) {
+     const uint32_t list = ctx->gpr[3];
+     uint32_t corners = 0;
+-    if (g_menu != 0 && g_page == Page::Menu && list != 0 && Read32(kModelLists + 4 * kFieldModelList, corners) &&
+-        corners == list && !ModeRunning()) {
++    if (g_menu != 0 && list != 0 && Read32(kModelLists + 4 * kFieldModelList, corners) && corners == list &&
++        !ModeRunning()) {
+         DrawCornerModels(ctx, list);
+         return;
+     }

@@ -445,6 +445,8 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-second-screen-throw-away.patch`: "Tirar" funciona
   con el objeto que levantó el toque, y solo la pregunta recibe el control
   mientras está abierta.
+- `patches/wiicompiled/runtime-second-screen-map-buttons.patch` dibuja en la
+  segunda pantalla los botones - y + del mapa, que salían en la principal.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1326,6 +1328,8 @@ instead of stretches:
 - `patches/wiicompiled/runtime-second-screen-throw-away.patch`: "Throw Away"
   works with the item a tap took up, and only the question hears the controller
   while it asks.
+- `patches/wiicompiled/runtime-second-screen-map-buttons.patch` draws the map's
+  - and + buttons on the second screen; they showed on the main one.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
