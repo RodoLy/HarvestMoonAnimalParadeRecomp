@@ -1,0 +1,768 @@
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 0fc0753..2c00e92 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -186,7 +186,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
+         .mipLevelCount = 1,
+         .sampleCount = 1,
+     };
+-    auto texture = webgpu::g_device.CreateTexture(&desc);
++    auto texture = webgpu::create_texture(desc);
+     auto view = texture.CreateView();
+     entry.color = webgpu::TextureWithSampler{
+         .texture = std::move(texture),
+@@ -206,7 +206,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
+         .mipLevelCount = 1,
+         .sampleCount = 1,
+     };
+-    auto texture = webgpu::g_device.CreateTexture(&desc);
++    auto texture = webgpu::create_texture(desc);
+     auto view = texture.CreateView();
+     entry.depth = webgpu::TextureWithSampler{
+         .texture = std::move(texture),
+@@ -225,7 +225,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
+         .mipLevelCount = 1,
+         .sampleCount = 1,
+     };
+-    auto texture = webgpu::g_device.CreateTexture(&desc);
++    auto texture = webgpu::create_texture(desc);
+     auto view = texture.CreateView();
+     entry.normal = webgpu::TextureWithSampler{
+         .texture = std::move(texture),
+@@ -400,7 +400,7 @@ OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
+       .mipLevelCount = 1,
+       .sampleCount = 1,
+   };
+-  auto colorTexture = webgpu::g_device.CreateTexture(&colorDesc);
++  auto colorTexture = webgpu::create_texture(colorDesc);
+   auto colorView = colorTexture.CreateView();
+   webgpu::TextureWithSampler color{
+       .texture = std::move(colorTexture),
+@@ -417,7 +417,7 @@ OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
+       .mipLevelCount = 1,
+       .sampleCount = 1,
+   };
+-  auto depthTexture = webgpu::g_device.CreateTexture(&depthDesc);
++  auto depthTexture = webgpu::create_texture(depthDesc);
+   auto depthView = depthTexture.CreateView();
+   webgpu::TextureWithSampler depth{
+       .texture = std::move(depthTexture),
+@@ -692,7 +692,7 @@ void queue_texture_upload(TextureUpload upload) {
+   current_frame_packet().textureUploads.emplace_back(std::move(upload));
+ }
+ 
+-void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rowsPerImage,
++bool queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rowsPerImage,
+                                wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size) {
+   const auto copyBytesPerRow = AURORA_ALIGN(bytesPerRow, 256);
+   auto& frame = current_frame_packet();
+@@ -704,7 +704,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+         .rowsPerImage = rowsPerImage,
+     };
+     queue_texture_upload(TextureUpload{layout, std::move(tex), size});
+-    return;
++    return true;
+   }
+ 
+   const uint64_t uploadSize = copyBytesPerRow * rowsPerImage;
+@@ -714,7 +714,11 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+       .size = uploadSize,
+       .mappedAtCreation = true,
+   };
+-  auto buffer = webgpu::g_device.CreateBuffer(&descriptor);
++  auto buffer = webgpu::try_create_buffer(descriptor);
++  if (!buffer) {
++    Log.warn("No memory to upload {} KiB of a texture", uploadSize / 1024);
++    return false;
++  }
+   auto* dst = static_cast<uint8_t*>(buffer.GetMappedRange(0, uploadSize));
+   for (uint32_t row = 0; row < rowsPerImage; ++row) {
+     memcpy(dst, data, bytesPerRow);
+@@ -729,6 +733,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+       .rowsPerImage = rowsPerImage,
+   };
+   queue_texture_upload(TextureUpload{layout, std::move(tex), size, std::move(buffer)});
++  return true;
+ }
+ 
+ void queue_texture_copy(wgpu::TexelCopyTextureInfo src, wgpu::TexelCopyTextureInfo dst, wgpu::Extent3D size) {
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+index 7822936..1c09926 100644
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -184,7 +184,7 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
+       .mipLevelCount = mips,
+       .sampleCount = 1,
+   };
+-  auto texture = g_device.CreateTexture(&textureDescriptor);
++  auto texture = webgpu::create_texture(textureDescriptor);
+   const auto viewLabel = fmt::format("{} view", label);
+   wgpu::TextureViewDescriptor textureViewDescriptor{
+       .label = viewLabel.c_str(),
+@@ -219,7 +219,7 @@ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat,
+       .mipLevelCount = 1,
+       .sampleCount = 1,
+   };
+-  auto texture = g_device.CreateTexture(&textureDescriptor);
++  auto texture = webgpu::create_texture(textureDescriptor);
+ 
+   // Create texture view for color attachments
+   const auto viewLabel = fmt::format("{} view", label);
+@@ -252,7 +252,7 @@ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, co
+       .mipLevelCount = 1,
+       .sampleCount = 1,
+   };
+-  auto texture = g_device.CreateTexture(&textureDescriptor);
++  auto texture = webgpu::create_texture(textureDescriptor);
+ 
+   // Create texture view for color attachments
+   const auto viewLabel = fmt::format("{} view", label);
+@@ -267,7 +267,7 @@ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, co
+                                       std::move(attachmentTextureView), size, wgpuFormat, 1, gxFormat);
+ }
+ 
+-void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
++bool write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+   ZoneScoped;
+   const auto workStart = std::chrono::steady_clock::now();
+ 
+@@ -300,7 +300,10 @@ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+         .mipLevel = mip,
+     };
+     if constexpr (UseTextureBuffer) {
+-      queue_texture_upload_data(data.data() + offset, bytesPerRow, heightBlocks, std::move(dstView), physicalSize);
++      if (!queue_texture_upload_data(data.data() + offset, bytesPerRow, heightBlocks, std::move(dstView),
++                                     physicalSize)) {
++        return false;
++      }
+     } else {
+       const wgpu::TexelCopyBufferLayout dataLayout{
+           .bytesPerRow = bytesPerRow,
+@@ -314,6 +317,7 @@ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+     Log.warn("write_texture: texture used {} bytes, but given {} bytes", offset, data.size());
+   }
+   count_texture_work(offset, workStart);
++  return true;
+ }
+ 
+ wgpu::SamplerDescriptor TextureBind::get_descriptor() const noexcept {
+diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
+index 2473130..343896a 100644
+--- a/lib/gfx/texture.hpp
++++ b/lib/gfx/texture.hpp
+@@ -20,7 +20,8 @@ struct TextureUpload {
+   : layout(layout), tex(std::move(tex)), size(size), buffer(std::move(buffer)) {}
+ };
+ void queue_texture_upload(TextureUpload upload);
+-void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rowsPerImage,
++// False, and the texture stays as it was, when there is no memory to upload it through.
++bool queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rowsPerImage,
+                                wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size);
+ 
+ struct TextureFormatInfo {
+@@ -66,7 +67,7 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
+                                      const char* label) noexcept;
+ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept;
+ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept;
+-void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept;
++bool write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept; // false: see queue_texture_upload_data
+ }; // namespace aurora::gfx
+ 
+ struct GXTexObj_ {
+diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
+index 1a86888..3c0cff6 100644
+--- a/lib/gfx/texture_replacement.cpp
++++ b/lib/gfx/texture_replacement.cpp
+@@ -10,6 +10,7 @@
+ #include "png_io.hpp"
+ #include "texture_convert.hpp"
+ 
++#include <SDL3/SDL_cpuinfo.h>
+ #include <aurora/texture.hpp>
+ #include <fmt/format.h>
+ #include <tracy/Tracy.hpp>
+@@ -26,7 +27,6 @@
+ #include <cstring>
+ #include <deque>
+ #include <filesystem>
+-#include <list>
+ #include <memory>
+ #include <mutex>
+ #include <optional>
+@@ -42,7 +42,17 @@ namespace aurora::texture {
+ namespace {
+ constexpr Module Log{"aurora::texture"};
+ 
+-constexpr uint64_t kReplacementCacheBudgetBytes = 4294967296; // 4GB
++// How much of the graphics card the replacements may take: see cache_budget_locked.
++constexpr uint64_t kMegabyte = 1024 * 1024;
++constexpr uint64_t kLargestCacheBudget = 4096 * kMegabyte;
++constexpr uint64_t kSmallestCacheBudget = 256 * kMegabyte;
++constexpr uint64_t kPictureMemory = 256 * kMegabyte;
++// A replacement drawn in the last frames keeps its place: it would have to come back at once, and the
++// bind groups, kept for 32 frames, would hold its memory all the same.
++constexpr uint64_t kIdleFrames = 60;
++constexpr uint64_t kRoomCheckFrames = 30;
++// How long the card takes, at most, to have back what is let go of.
++constexpr uint64_t kReleaseFrames = 120;
+ constexpr uint64_t kReplacementWildcardTextureHash = kWildcardTextureHash;
+ constexpr uint64_t kReplacementWildcardTlutHash = kWildcardTlutHash;
+ 
+@@ -87,8 +97,13 @@ struct SelectedCache {
+   gfx::TextureHandle handle;
+   uint64_t id = 0;
+   uint64_t bytes = 0;
+-  std::list<ReplacementKey>::iterator lruIt;
++  uint64_t cachedFrame = 0;
+   Tier tier = Tier::Full;
++
++  // The last frame it was drawn in; one not drawn yet counts from when it came.
++  uint64_t last_drawn() const noexcept {
++    return handle->lastSampledFrame == UINT64_MAX ? cachedFrame : std::max(cachedFrame, handle->lastSampledFrame);
++  }
+ };
+ 
+ struct EntryLoadSnapshot {
+@@ -135,9 +150,14 @@ std::mutex s_registryMutex;
+ absl::flat_hash_map<ReplacementKey, std::vector<ReplacementEntry>, ReplacementKeyHash> s_entriesByKey;
+ absl::flat_hash_map<ReplacementKey, SelectedCache, ReplacementKeyHash> s_cacheByKey;
+ absl::flat_hash_set<uint64_t> s_failedIds;
++// Replacements there was no room for, with the bytes each takes. The game's own texture (or the thumbnail)
++// shows meanwhile, and they are loaded again once there is room.
++absl::flat_hash_map<uint64_t, uint64_t> s_waitingForRoom;
+ absl::flat_hash_set<TextureSourceKey, SourceKeyHash> s_reportedMisses;
+-std::list<ReplacementKey> s_replacementLru;
+ uint64_t s_replacementCacheBytes = 0;
++uint64_t s_cacheBudget = 0; // 0: not worked out yet
++bool s_cacheFilled = false; // the log has said so
++uint64_t s_budgetLoweredFrame = UINT64_MAX;
+ uint64_t s_nextRegistrationId = 1;
+ uint64_t s_nextSequence = 1;
+ uint32_t s_sourceEntryCount = 0;
+@@ -975,7 +995,10 @@ gfx::TextureHandle create_converted_texture_handle(const EntryLoadSnapshot& entr
+       .mipLevelCount = replacement.mips,
+       .sampleCount = 1,
+   };
+-  auto texture = webgpu::g_device.CreateTexture(&textureDescriptor);
++  auto texture = webgpu::try_create_texture(textureDescriptor);
++  if (!texture) {
++    return {};
++  }
+   const auto viewLabel = fmt::format("{} view", label);
+   const wgpu::TextureViewDescriptor textureViewDescriptor{
+       .label = viewLabel.c_str(),
+@@ -987,7 +1010,9 @@ gfx::TextureHandle create_converted_texture_handle(const EntryLoadSnapshot& entr
+   auto handle = std::make_shared<gfx::TextureRef>(std::move(texture), std::move(textureView), wgpu::TextureView{}, size,
+                                                   replacement.format, replacement.mips, gfx::InvalidTextureFormat);
+   handle->isReplacement = true;
+-  aurora::gfx::write_texture(*handle, replacement.data);
++  if (!aurora::gfx::write_texture(*handle, replacement.data)) {
++    return {};
++  }
+   return handle;
+ }
+ 
+@@ -1022,28 +1047,126 @@ void erase_cache_locked(const ReplacementKey& key) noexcept {
+     return;
+   }
+   s_replacementCacheBytes -= std::min(s_replacementCacheBytes, it->second.bytes);
+-  s_replacementLru.erase(it->second.lruIt);
+   s_cacheByKey.erase(it);
+ }
+ 
+-void touch_cached_replacement(decltype(s_cacheByKey)::iterator it) noexcept {
+-  if (it->second.lruIt != s_replacementLru.begin()) {
+-    s_replacementLru.splice(s_replacementLru.begin(), s_replacementLru, it->second.lruIt);
+-    it->second.lruIt = s_replacementLru.begin();
++// A card with memory of its own gives half of it, less what the picture and the game's own textures take:
++// the desktop and the other programs need theirs. One that shares the computer's or the phone's memory gives
++// a quarter of it.
++uint64_t cache_budget_locked() noexcept {
++  if (s_cacheBudget == 0) {
++    const bool own = webgpu::g_adapterInfo.adapterType == wgpu::AdapterType::DiscreteGPU;
++    const uint64_t memory =
++        webgpu::g_cardMemory != 0 ? webgpu::g_cardMemory : static_cast<uint64_t>(SDL_GetSystemRAM()) * kMegabyte;
++    const uint64_t share = own ? memory / 2 - std::min(memory / 2, kPictureMemory) : memory / 4;
++    s_cacheBudget = std::clamp(share, kSmallestCacheBudget, kLargestCacheBudget);
++    Log.info("Replacement textures take up to {} MiB of the graphics card", s_cacheBudget / kMegabyte);
++  }
++  return s_cacheBudget;
++}
++
++// The replacements not drawn lately, the one drawn the longest ago first.
++struct IdleReplacements {
++  std::vector<std::pair<uint64_t, ReplacementKey>> byLastDrawn;
++  uint64_t bytes = 0;
++};
++
++IdleReplacements idle_replacements_locked() {
++  IdleReplacements idle;
++  const uint64_t now = gx::texture::current_frame();
++  for (const auto& [key, cache] : s_cacheByKey) {
++    if (cache.last_drawn() + kIdleFrames < now) {
++      idle.byLastDrawn.emplace_back(cache.last_drawn(), key);
++      idle.bytes += cache.bytes;
++    }
+   }
++  std::sort(idle.byLastDrawn.begin(), idle.byLastDrawn.end(),
++            [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
++  return idle;
+ }
+ 
+-void evict_replacement_cache_if_needed() noexcept {
+-  while (s_replacementCacheBytes > kReplacementCacheBudgetBytes && !s_replacementLru.empty()) {
+-    const auto key = s_replacementLru.back();
+-    const auto cache = s_cacheByKey.find(key);
+-    const uint64_t id = cache == s_cacheByKey.end() ? 0 : cache->second.id;
++// Takes idle replacements away until `bytes` more fit. False, and nothing is taken, when they would not
++// fit without all of them either.
++bool make_room_locked(uint64_t bytes) noexcept {
++  const uint64_t budget = cache_budget_locked();
++  if (s_replacementCacheBytes + bytes <= budget) {
++    return true;
++  }
++  if (!s_cacheFilled) {
++    s_cacheFilled = true;
++    Log.info("Replacement textures fill their {} MiB: the ones not drawn for the longest make room",
++             budget / kMegabyte);
++  }
++  const auto idle = idle_replacements_locked();
++  if (bytes != 0 && s_replacementCacheBytes - idle.bytes + bytes > budget) {
++    return false;
++  }
++  for (const auto& [_, key] : idle.byLastDrawn) {
++    if (s_replacementCacheBytes + bytes <= budget) {
++      break;
++    }
++    const uint64_t id = s_cacheByKey.at(key).id;
+     erase_cache_locked(key);
+-    if (id != 0) {
+-      gx::texture::invalidate_replacement(id);
+-      gx::texture::invalidate_bindings();
++    gx::texture::invalidate_replacement(id);
++  }
++  gx::texture::invalidate_bindings();
++  return s_replacementCacheBytes + bytes <= budget;
++}
++
++// The card ran out before the budget did (other programs use it too): from now on the replacements stay a
++// quarter under what they take now, which leaves the rest of the game that much. Until the card has that
++// quarter back, that it is still full says nothing new.
++void lower_budget_locked() noexcept {
++  const uint64_t now = gx::texture::current_frame();
++  if (s_budgetLoweredFrame != UINT64_MAX && now - s_budgetLoweredFrame < kReleaseFrames) {
++    return;
++  }
++  s_budgetLoweredFrame = now;
++  s_cacheBudget = std::max(s_replacementCacheBytes / 4 * 3, uint64_t{1});
++  Log.warn("The graphics card ran out of memory with {} MiB of replacement textures: they take up to {} MiB from now on",
++           s_replacementCacheBytes / kMegabyte, s_cacheBudget / kMegabyte);
++  make_room_locked(0);
++}
++
++// Now and then: a cache over its budget gives up what is idle by now, and the replacements that wait and
++// fit are loaded again, as soon as the game draws them.
++void check_room() noexcept {
++  if (gx::texture::current_frame() % kRoomCheckFrames != 0) {
++    return;
++  }
++  std::vector<uint64_t> fit;
++  {
++    std::lock_guard lock{s_registryMutex};
++    if (s_cacheByKey.empty() && s_waitingForRoom.empty()) {
++      return;
++    }
++    if (webgpu::memory_aside_taken()) {
++      lower_budget_locked(); // something else of the game's found the card full
++    } else {
++      webgpu::keep_memory_aside();
++    }
++    make_room_locked(0);
++    if (s_waitingForRoom.empty()) {
++      return;
++    }
++    const uint64_t taken = s_replacementCacheBytes - idle_replacements_locked().bytes;
++    uint64_t room = cache_budget_locked() - std::min(cache_budget_locked(), taken);
++    for (const auto& [id, bytes] : s_waitingForRoom) {
++      if (bytes <= room) {
++        room -= bytes;
++        fit.push_back(id);
++      }
++    }
++    for (const uint64_t id : fit) {
++      s_waitingForRoom.erase(id);
+     }
+   }
++  for (const uint64_t id : fit) {
++    gx::texture::invalidate_replacement(id);
++  }
++  if (!fit.empty()) {
++    gx::texture::invalidate_bindings();
++  }
+ }
+ 
+ void cache_replacement_locked(const ReplacementKey& key, uint64_t id, gfx::TextureHandle handle, Tier tier) noexcept {
+@@ -1053,16 +1176,15 @@ void cache_replacement_locked(const ReplacementKey& key, uint64_t id, gfx::Textu
+   }
+   const uint64_t replacementBytes =
+       gfx::calc_texture_size(handle->format, handle->size.width, handle->size.height, handle->mipCount);
+-  s_replacementLru.push_front(key);
+   s_cacheByKey.emplace(key, SelectedCache{
+                                 .handle = std::move(handle),
+                                 .id = id,
+                                 .bytes = replacementBytes,
+-                                .lruIt = s_replacementLru.begin(),
++                                .cachedFrame = gx::texture::current_frame(),
+                                 .tier = tier,
+                             });
+   s_replacementCacheBytes += replacementBytes;
+-  evict_replacement_cache_if_needed();
++  make_room_locked(0);
+ }
+ 
+ const ReplacementEntry* select_entry(const std::vector<ReplacementEntry>& entries) noexcept {
+@@ -1152,8 +1274,8 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+   }
+ 
+   if (const auto cache = s_cacheByKey.find(key); cache != s_cacheByKey.end() && cache->second.id == entry->id) {
+-    touch_cached_replacement(cache);
+-    if (cache->second.tier == Tier::Thumbnail && !s_failedIds.contains(entry->id)) {
++    if (cache->second.tier == Tier::Thumbnail && !s_failedIds.contains(entry->id) &&
++        !s_waitingForRoom.contains(entry->id)) {
+       queue_full_load(snapshot_entry(key, *entry));
+     }
+     return gfx::texture_replacement::ReplacementResult{.handle = cache->second.handle, .id = entry->id};
+@@ -1173,7 +1295,7 @@ find_replacement_for_key_locked(const ReplacementKey& key) noexcept {
+         tier = entry->thumbnailIncludesBase ? Tier::Full : Tier::Thumbnail;
+         cache_replacement_locked(key, entry->id, thumbnailHandle, tier);
+       }
+-      if (tier != Tier::Full && !s_failedIds.contains(entry->id)) {
++      if (tier != Tier::Full && !s_failedIds.contains(entry->id) && !s_waitingForRoom.contains(entry->id)) {
+         queue_full_load(snapshot_entry(key, *entry));
+       }
+       return gfx::texture_replacement::ReplacementResult{.handle = std::move(thumbnailHandle), .id = entry->id};
+@@ -1324,6 +1446,7 @@ bool unregister_replacement_locked(const ReplacementRegistration& registration,
+     --s_sourceEntryCount;
+   }
+   s_failedIds.erase(registration.id);
++  s_waitingForRoom.erase(registration.id);
+   erase_cache_locked(registration.key);
+   entries.erase(entry);
+   if (entries.empty()) {
+@@ -1342,8 +1465,8 @@ void clear_replacement_runtime_state_locked(std::vector<std::shared_ptr<VirtualR
+   s_entriesByKey.clear();
+   s_cacheByKey.clear();
+   s_failedIds.clear();
++  s_waitingForRoom.clear();
+   s_reportedMisses.clear();
+-  s_replacementLru.clear();
+   s_replacementCacheBytes = 0;
+   s_sourceEntryCount = 0;
+ }
+@@ -1781,7 +1904,23 @@ StreamingStats process_streaming() noexcept {
+       continue;
+     }
+ 
+-    auto handle = create_converted_texture_handle(completion.entry, *completion.texture);
++    const auto& loaded = *completion.texture;
++    const uint64_t cacheBytes = gfx::calc_texture_size(loaded.format, loaded.width, loaded.height, loaded.mips);
++    bool room = false;
++    {
++      std::lock_guard lock{s_registryMutex};
++      room = make_room_locked(cacheBytes);
++    }
++    auto handle = room ? create_converted_texture_handle(completion.entry, loaded) : gfx::TextureHandle{};
++    if (!handle) {
++      std::lock_guard lock{s_registryMutex};
++      if (room) {
++        lower_budget_locked();
++      }
++      s_waitingForRoom.emplace(completion.entry.id, cacheBytes);
++      finish_full_load(completion.entry.id);
++      continue;
++    }
+     bool published = false;
+     {
+       std::lock_guard lock{s_registryMutex};
+@@ -1804,6 +1943,7 @@ StreamingStats process_streaming() noexcept {
+   }
+   s_readyPublishes = std::move(deferred);
+   stats.pendingLoads = pending_full_load_count();
++  check_room();
+   return stats;
+ }
+ 
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index 4d2c6a0..a0eddb4 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
+@@ -803,6 +803,8 @@ uint64_t current_bind_generation() noexcept {
+   return s_bindGeneration;
+ }
+ 
++uint64_t current_frame() noexcept { return s_frameCount; }
++
+ void invalidate_replacement(uint64_t replacementId) noexcept {
+   const auto users = s_replacementUsers.find(replacementId);
+   if (users == s_replacementUsers.end()) {
+diff --git a/lib/gx/texture.hpp b/lib/gx/texture.hpp
+index 161e5b5..5de1138 100644
+--- a/lib/gx/texture.hpp
++++ b/lib/gx/texture.hpp
+@@ -48,6 +48,8 @@ void invalidate_bindings() noexcept;
+ // GXInvalidateTexAll: cached sources are checked against guest memory before their next reuse.
+ void invalidate_sources() noexcept;
+ uint64_t current_bind_generation() noexcept;
++// The frame TextureRef::lastSampledFrame counts in.
++uint64_t current_frame() noexcept;
+ void invalidate_replacement(uint64_t replacementId) noexcept;
+ void end_frame() noexcept;
+ void shutdown() noexcept;
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 660b70b..6dca797 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -7,6 +7,7 @@
+ #include <cstdint>
+ #include <filesystem>
+ #include <fstream>
++#include <memory>
+ #include <mutex>
+ #include <span>
+ #include <string>
+@@ -71,6 +72,7 @@ static TextureWithSampler g_resampledFrameBuffer;
+ static wgpu::Adapter g_adapter;
+ wgpu::Instance g_instance;
+ wgpu::AdapterInfo g_adapterInfo;
++uint64_t g_cardMemory = 0;
+ static wgpu::SurfaceCapabilities g_surfaceCapabilities;
+ bool g_hasCoreFeatures = false;
+ bool g_dualSourceBlendingSupported = false;
+@@ -779,6 +781,46 @@ static wgpu::BackendType to_wgpu_backend(AuroraBackend backend) {
+ 
+ static uint32_t g_maxTextureDimension2D = 0;
+ 
++// The largest heap the card keeps for itself.
++static uint64_t read_card_memory() {
++  uint64_t memory = 0;
++#ifdef WEBGPU_DAWN
++  if (g_adapter.HasFeature(wgpu::FeatureName::AdapterPropertiesMemoryHeaps)) {
++    wgpu::AdapterPropertiesMemoryHeaps heaps;
++    wgpu::AdapterInfo info;
++    info.nextInChain = &heaps;
++    g_adapter.GetInfo(&info);
++    for (const auto& heap : std::span{heaps.heapInfo, heaps.heapCount}) {
++      if (heap.properties & wgpu::HeapProperty::DeviceLocal) {
++        memory = std::max(memory, heap.size);
++      }
++    }
++  }
++#endif
++  return memory;
++}
++
++// Runs `create`; empty when the card had no memory for it.
++template <typename Create>
++static auto try_create(Create&& create) -> decltype(create()) {
++  g_device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
++  auto created = create();
++  const auto error = std::make_shared<wgpu::ErrorType>(wgpu::ErrorType::NoError);
++  const auto future = g_device.PopErrorScope(
++      wgpu::CallbackMode::WaitAnyOnly,
++      [error](wgpu::PopErrorScopeStatus, wgpu::ErrorType type, wgpu::StringView) { *error = type; });
++  g_instance.WaitAny(future, 1000000000);
++  return *error == wgpu::ErrorType::OutOfMemory ? decltype(create()){} : created;
++}
++
++wgpu::Texture try_create_texture(const wgpu::TextureDescriptor& descriptor) {
++  return try_create([&] { return g_device.CreateTexture(&descriptor); });
++}
++
++wgpu::Buffer try_create_buffer(const wgpu::BufferDescriptor& descriptor) {
++  return try_create([&] { return g_device.CreateBuffer(&descriptor); });
++}
++
+ static bool release_surface_locked() noexcept {
+   if (!g_surface) {
+     return false;
+@@ -788,8 +830,9 @@ static bool release_surface_locked() noexcept {
+   return true;
+ }
+ 
+-// A retired swapchain is freed only after a later submission completes and the device ticks.
+-static void wait_surface_retired() noexcept {
++// What the game lets go of (a retired swapchain, a texture) is freed only after a later submission
++// completes and the device ticks.
++static void wait_released() noexcept {
+   if (!g_instance || !g_device || !g_queue) {
+     return;
+   }
+@@ -798,11 +841,46 @@ static void wait_surface_retired() noexcept {
+   const auto future =
+       g_queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
+   if (const auto status = g_instance.WaitAny(future, 1000000000); status != wgpu::WaitStatus::Success) {
+-    Log.warn("Timed out waiting for queue idle on surface release: {}", magic_enum::enum_name(status));
++    Log.warn("Timed out waiting for the queue to release memory: {}", magic_enum::enum_name(status));
+   }
+   g_device.Tick();
+ }
+ 
++// A texture nothing draws, which holds the memory kept aside.
++static wgpu::Texture g_memoryAside;
++static std::atomic_bool g_memoryAsideTaken = false;
++
++void keep_memory_aside() {
++  if (g_memoryAside || g_adapterInfo.adapterType != wgpu::AdapterType::DiscreteGPU) {
++    return;
++  }
++  const wgpu::TextureDescriptor descriptor{
++      .label = "Memory kept aside",
++      .usage = wgpu::TextureUsage::CopyDst,
++      .dimension = wgpu::TextureDimension::e2D,
++      .size = {.width = 4096, .height = 4096, .depthOrArrayLayers = 1}, // 64 MiB
++      .format = wgpu::TextureFormat::RGBA8Unorm,
++      .mipLevelCount = 1,
++      .sampleCount = 1,
++  };
++  g_memoryAside = try_create_texture(descriptor);
++}
++
++bool memory_aside_taken() noexcept { return g_memoryAsideTaken.exchange(false, std::memory_order_acq_rel); }
++
++wgpu::Texture create_texture(const wgpu::TextureDescriptor& descriptor) {
++  auto texture = try_create_texture(descriptor);
++  if (!texture && g_memoryAside) {
++    Log.warn("The graphics card is full: the memory kept aside goes to {}", descriptor.label);
++    g_memoryAside = {};
++    g_memoryAsideTaken.store(true, std::memory_order_release);
++    gfx::render_worker::enqueue_work(wait_released);
++    gfx::render_worker::synchronize();
++    texture = try_create_texture(descriptor);
++  }
++  return texture ? texture : g_device.CreateTexture(&descriptor); // with no room at all, the game stops here
++}
++
+ static bool create_surface() {
+   SDL_Window* window = window::get_sdl_window();
+   if (window == nullptr) {
+@@ -815,7 +893,7 @@ static bool create_surface() {
+     released = release_surface_locked();
+   }
+   if (released) {
+-    wait_surface_retired();
++    wait_released();
+   }
+   window::SurfaceLock surfaceLock;
+   g_surface = create_window_surface(g_instance, window, "Surface");
+@@ -1152,8 +1230,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+   }
+   g_backendType = g_adapterInfo.backendType;
+   const auto backendName = magic_enum::enum_name(g_backendType);
+-  Log.info("Graphics adapter information\n  API: {}\n  Device: {} ({})\n  Driver: {}", backendName, adapterName,
+-           magic_enum::enum_name(g_adapterInfo.adapterType), description);
++  g_cardMemory = read_card_memory();
++  const auto memory = g_cardMemory != 0 ? fmt::format("{} MiB", g_cardMemory >> 20) : std::string{"Unknown"};
++  Log.info("Graphics adapter information\n  API: {}\n  Device: {} ({})\n  Driver: {}\n  Memory: {}", backendName,
++           adapterName, magic_enum::enum_name(g_adapterInfo.adapterType), description, memory);
+ 
+   {
+     wgpu::Limits supportedLimits{};
+@@ -1315,6 +1395,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     deviceDescriptor.SetUncapturedErrorCallback(
+         [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
+           if (g_initialized) {
++            if (type == wgpu::ErrorType::OutOfMemory) {
++              FATAL("The graphics card ran out of memory. A lower resolution, less MSAA or HD textures off take less "
++                    "of it.\n{}",
++                    message);
++            }
+             FATAL("WebGPU error {}: {}", underlying(type), message);
+           } else {
+             Log.warn("WebGPU error {}: {}", underlying(type), message);
+@@ -1414,6 +1499,7 @@ void shutdown() {
+   g_frameBufferResolved = {};
+   g_depthBuffer = {};
+   g_normalBuffer = {};
++  g_memoryAside = {};
+   g_graphicsConfig.normalBuffer = false;
+   g_queue = {};
+   g_surface = {};
+@@ -1431,7 +1517,7 @@ void release_surface() noexcept {
+     released = release_surface_locked();
+   }
+   if (released) {
+-    wait_surface_retired();
++    wait_released();
+   }
+ }
+ 
+@@ -1488,7 +1574,7 @@ bool refresh_surface(bool recreate) {
+       released = release_surface_locked();
+     }
+     if (released) {
+-      wait_surface_retired();
++      wait_released();
+     }
+     return false;
+   }
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 8a1e6e2..c7480d7 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -65,6 +65,8 @@ extern wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
+ extern wgpu::BindGroup g_CopyBindGroup;
+ extern wgpu::Instance g_instance;
+ extern wgpu::AdapterInfo g_adapterInfo;
++// The graphics card's own memory in bytes, as its driver tells it; 0 when it does not (OpenGL).
++extern uint64_t g_cardMemory;
+ extern bool g_hasCoreFeatures;
+ extern bool g_bcTexturesSupported;
+ extern bool g_astcTexturesSupported;
+@@ -102,6 +104,17 @@ void release_surface() noexcept;
+ bool refresh_surface(bool recreate = true);
+ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
+ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
++// These two are for what the game can do without: when the card has no memory left for it, it comes back
++// empty instead of stopping the game.
++wgpu::Texture try_create_texture(const wgpu::TextureDescriptor& descriptor);
++wgpu::Buffer try_create_buffer(const wgpu::BufferDescriptor& descriptor);
++// For the textures the game needs: on a full card they take the memory kept aside.
++wgpu::Texture create_texture(const wgpu::TextureDescriptor& descriptor);
++// Keeps some memory of a card with its own aside for create_texture, if there is any left. The texture
++// packs ask for it, as they are what fills the card.
++void keep_memory_aside();
++// Whether create_texture took it since the last time this was asked.
++bool memory_aside_taken() noexcept;
+ bool enable_normal_buffer();
+ const TextureWithSampler& present_source() noexcept;
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+index 9bf6547..907da62 100644
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -254,7 +254,7 @@ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat,
+   return {};
+ }
+ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept { return {}; }
+-void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {}
++bool write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept { return true; }
+ void queue_texture_upload(TextureUpload upload) {}
+ void queue_texture_upload_data(const uint8_t* data, size_t length, uint32_t bytesPerRow, uint32_t rowsPerImage,
+                                wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size) {}
+diff --git a/tests/gx_texture_cache_test_stubs.cpp b/tests/gx_texture_cache_test_stubs.cpp
+index bdb85bd..cf3de9b 100644
+--- a/tests/gx_texture_cache_test_stubs.cpp
++++ b/tests/gx_texture_cache_test_stubs.cpp
+@@ -114,10 +114,11 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+   return handle;
+ }
+ 
+-void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
++bool write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+   ++s_textureWrites;
+   s_writtenTextures.push_back(&ref);
+   s_uploadedContent[&ref] = XXH64(data.data(), data.size(), 0);
++  return true;
+ }
+ 
+ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept {
