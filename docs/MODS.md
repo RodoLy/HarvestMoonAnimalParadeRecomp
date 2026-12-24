@@ -445,7 +445,7 @@ off (see "Releases" below). It is used by touch:
 | Rucksack: drag an item | It goes with the finger, and where it can be let go of lights up: another cell, the hand's cell or **Throw Away**. Let go of anywhere else, it stays where it was |
 | Rucksack: tap an item twice, quickly | It goes in your character's hand |
 | Rucksack: the hand's cell, at the top right | What your character holds, under "In hand" in the disc's language. Drag it out of the cell to put it away |
-| Rucksack: **Hold** and **Throw Away** | Hold puts the chosen item in the hand, and says **Put Away** when it is the one in it. Throw Away asks first, in the game's own window on this same screen, with **Yes** and **No** as buttons; the controller can answer it too, and your character stands still meanwhile. A grey button has nothing to do: no item is chosen, or the game does not let that one be thrown away (tools) |
+| Rucksack: **Hold** and **Throw Away** | Hold puts the chosen item in the hand, and says **Put Away** when it is the one in it. Throw Away asks first, in the game's own window on this same screen, with **Yes** and **No** as buttons; the controller can answer it too, and your character stands still meanwhile. A grey button has nothing to do: no item is chosen, or the game does not let that one be thrown away (the watering can, say) |
 | Friends: **Information**, **Track** and **Back** | Information shows the card of the person or the animal chosen (a touch anywhere closes it). Track follows that person with the compass, which stays on the main screen, and so does a tap on the magnifying glass of a row. Back comes out of the list |
 | Tap the arrows beside the page's name, or swipe sideways | The next or previous page. The map is one more of that ring, with its own round icon (a folded map) and its own name: the Rucksack's left arrow goes to it, and its arrows go on to Friends or back to the Rucksack |
 | Tap a tab's icon at the top right (Farm: farm, player, skills; Friends: people and the three kinds of animal) | That tab of the page (as the D-pad would) |
@@ -523,10 +523,11 @@ and `aurora-second-screen*.patch` of `patches/wiicompiled/`):
 and 4:3, in English, Spanish and German, and with windows from 320 x 240 to the shape of an AYN Thor's
 lower screen: everything in the table above; the question answered by touch and with the controller;
 tools, the hoe outside, drinking and petting with the page up; the toolbox, the wardrobe, the diary and
-sleeping; leaving the house; the grey second screen while the menu is away; save states made on the map
-and with a question up; seven minutes with touches only. Earlier versions of the mod ran on Windows and
-on a real AYN Thor. Not tested: other dual-screen Android devices, macOS, a shop. A device whose second
-display only presents at its own vsync (FIFO) may slow the main screen a little.
+sleeping; leaving the house; a talk with Finn and a purchase by telephone, with the page back afterwards
+on the same item and what was bought in it; the grey second screen while the menu is away; save states
+made on the map and with a question up; seven minutes with touches only. Earlier versions of the mod ran
+on Windows and on a real AYN Thor. Not tested: other dual-screen Android devices, macOS. A device whose
+second display only presents at its own vsync (FIFO) may slow the main screen a little.
 
 ### Save states on the controller (`save_state_buttons`)
 
@@ -1127,7 +1128,7 @@ abajo). Se usa con el dedo:
 | Mochila: arrastrar un objeto | Va con el dedo, y se ilumina donde se puede soltar: otra casilla, la casilla de la mano o **Tirar**. Si lo sueltas en otro lado, se queda donde estaba |
 | Mochila: tocar dos veces rápido un objeto | Va a la mano de tu personaje |
 | Mochila: la casilla de la mano, arriba a la derecha | Lo que trae tu personaje, junto a "En la mano" en el idioma del disco. Arrástralo fuera de la casilla para guardarlo |
-| Mochila: **Sostener** y **Tirar** | Sostener pone en la mano el objeto elegido, y dice **Guardar** cuando es el que ya está en ella. Tirar pregunta antes, en la propia ventana del juego y en esta misma pantalla, con **Sí** y **No** como botones; también se puede contestar con el control, y mientras tanto tu personaje se queda quieto. Un botón gris no tiene nada que hacer: no hay objeto elegido, o el juego no deja tirar ese (las herramientas) |
+| Mochila: **Sostener** y **Tirar** | Sostener pone en la mano el objeto elegido, y dice **Guardar** cuando es el que ya está en ella. Tirar pregunta antes, en la propia ventana del juego y en esta misma pantalla, con **Sí** y **No** como botones; también se puede contestar con el control, y mientras tanto tu personaje se queda quieto. Un botón gris no tiene nada que hacer: no hay objeto elegido, o el juego no deja tirar ese (la regadera, por ejemplo) |
 | Amigos: **Información**, **Perseguir** y **Atrás** | Información muestra la tarjeta de la persona o del animal elegido (se cierra tocando donde sea). Perseguir sigue a esa persona con la brújula, que se queda en la pantalla principal, y lo mismo hace tocar la lupa de una fila. Atrás sale de la lista |
 | Tocar las flechas junto al nombre de la página, o deslizar a los lados | La página siguiente o la anterior. El mapa es una más de ese anillo, con su propio icono redondo (un mapa doblado) y su propio nombre: la flecha izquierda de la Mochila lleva a él, y sus flechas siguen a Amigos o vuelven a la Mochila |
 | Tocar el icono de una pestaña arriba a la derecha (Granja: granja, jugador, habilidades; Amigos: personas y los tres tipos de animal) | Esa pestaña de la página (como la cruceta) |
@@ -1206,10 +1207,11 @@ y `aurora-second-screen*.patch` de `patches/wiicompiled/`):
 4:3, en inglés, español y alemán, y con ventanas desde 320 x 240 hasta la forma de la pantalla de abajo de
 un AYN Thor: todo lo de la tabla de arriba; la pregunta contestada con el dedo y con el control; las
 herramientas, la azada afuera, beber y acariciar con la página a la vista; la caja de herramientas, el
-ropero, el diario y dormir; salir de la casa; la segunda pantalla en gris mientras el menú no está; save
-states hechos en el mapa y con una pregunta abierta; siete minutos solo con toques. Versiones anteriores
-del mod corrieron en Windows y en un AYN Thor real. Sin probar: otros Android con dos pantallas, macOS, una
-tienda. Un aparato cuya segunda pantalla solo presenta a su propio vsync (FIFO) puede frenar un poco la
+ropero, el diario y dormir; salir de la casa; una plática con Finn y una compra por teléfono, con la página
+de vuelta en el mismo objeto y con lo comprado ya en ella; la segunda pantalla en gris mientras el menú no
+está; save states hechos en el mapa y con una pregunta abierta; siete minutos solo con toques. Versiones
+anteriores del mod corrieron en Windows y en un AYN Thor real. Sin probar: otros Android con dos pantallas
+ni macOS. Un aparato cuya segunda pantalla solo presenta a su propio vsync (FIFO) puede frenar un poco la
 pantalla principal.
 
 ### Estados guardados con el control (`save_state_buttons`)
