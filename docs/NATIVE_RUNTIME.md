@@ -463,6 +463,13 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-second-screen-field-buttons.patch` devuelve a la
   pantalla principal los botones que el juego pinta junto a lo que hacen (1,
   A...): iban en la misma lista de modelos que los objetos de la mochila.
+- `patches/wiicompiled/aurora-replacement-memory.patch`: las texturas HD caben en
+  la memoria de la tarjeta de video. Podían tomar hasta 4 GB en cualquiera, y en
+  una de 4 GB el juego se cerraba al llenarse. Ahora toman como mucho la mitad de
+  la tarjeta (menos 256 MB para la imagen y las texturas del juego), o la cuarta
+  parte si la comparte con la computadora o el teléfono; dejan su lugar las que
+  llevan más tiempo sin dibujarse; y si la tarjeta se llena de todos modos, se
+  queda la textura original en vez de cerrarse el juego.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1362,6 +1369,13 @@ instead of stretches:
 - `patches/wiicompiled/runtime-second-screen-field-buttons.patch` gives the main
   screen back the buttons the game shows beside what they do (1, A...): they went
   in the same model list as the rucksack's items.
+- `patches/wiicompiled/aurora-replacement-memory.patch`: HD textures fit in the
+  graphics card's memory. They could take up to 4 GB on any card, and on one of
+  4 GB the game closed as it filled up. Now they take at most half of the card
+  (less 256 MB for the picture and the game's own textures), or a quarter when it
+  shares the computer's or the phone's memory; the ones not drawn for the longest
+  make room; and if the card fills up all the same, the original texture stays
+  instead of the game closing.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

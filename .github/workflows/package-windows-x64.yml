@@ -79,7 +79,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$patch.patch does not apply." }
           }
           # aurora is a submodule, so its patches apply inside it.
-          foreach ($patch in 'aurora-storage-buffer', 'aurora-overrun-layout', 'aurora-interpolation-30fps', 'aurora-wide-picture', 'aurora-thread-load', 'aurora-readback-wait', 'aurora-fifo-batches', 'aurora-copy-filter', 'aurora-wide-finite', 'aurora-msaa-depth-copies', 'aurora-msaa-d3d12', 'aurora-save-states', 'aurora-adreno-spirv13', 'aurora-adreno-gles', 'aurora-interpolation-shared-camera', 'aurora-unplaced-controllers', 'aurora-renderer-check', 'aurora-slow-frame-causes', 'aurora-second-screen', 'aurora-keyboard-with-controller', 'aurora-second-screen-fill', 'aurora-second-screen-mouse', 'aurora-second-screen-shapes') {
+          foreach ($patch in 'aurora-storage-buffer', 'aurora-overrun-layout', 'aurora-interpolation-30fps', 'aurora-wide-picture', 'aurora-thread-load', 'aurora-readback-wait', 'aurora-fifo-batches', 'aurora-copy-filter', 'aurora-wide-finite', 'aurora-msaa-depth-copies', 'aurora-msaa-d3d12', 'aurora-save-states', 'aurora-adreno-spirv13', 'aurora-adreno-gles', 'aurora-interpolation-shared-camera', 'aurora-unplaced-controllers', 'aurora-renderer-check', 'aurora-slow-frame-causes', 'aurora-second-screen', 'aurora-keyboard-with-controller', 'aurora-second-screen-fill', 'aurora-second-screen-mouse', 'aurora-second-screen-shapes', 'aurora-replacement-memory') {
             git -C (Join-Path $env:WIICOMPILED 'aurora-main') apply --verbose "$env:GITHUB_WORKSPACE\patches\wiicompiled\$patch.patch"
             if ($LASTEXITCODE -ne 0) { throw "$patch.patch does not apply." }
           }
