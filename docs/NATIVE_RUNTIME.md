@@ -364,6 +364,14 @@ explícita en lugar de tramos:
   cuántos MB y cuánto tardaron), las lecturas del disco (cuántas, MB, tiempo y
   el último archivo) y qué de eso se llevó la mayor parte. Así el log de un
   jugador con tirones dice si son shaders, texturas, el disco o el propio juego.
+- `patches/wiicompiled/aurora-replacement-memory.patch`: las texturas HD caben en
+  la memoria de la tarjeta de video. Podían tomar hasta 4 GB en cualquiera, y en
+  una de 4 GB el juego se cerraba al llenarse. Ahora toman como mucho la mitad de
+  la tarjeta (menos 256 MB para la imagen y las texturas del juego), o la cuarta
+  parte si la comparte con la computadora o el teléfono, y nunca más de esos
+  4 GB; dejan su lugar las que llevan más tiempo sin dibujarse; y si la tarjeta
+  se llena de todos modos, se queda la textura original en vez de cerrarse el
+  juego.
 - `patches/wiicompiled/runtime-save-state-guest-hold.patch` no deja correr
   código del juego a mitad de guardar o cargar un estado. Cuando el runtime
   espera al dibujo (aurora o el hilo de GX), aprovecha la espera para mover
@@ -463,13 +471,6 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-second-screen-field-buttons.patch` devuelve a la
   pantalla principal los botones que el juego pinta junto a lo que hacen (1,
   A...): iban en la misma lista de modelos que los objetos de la mochila.
-- `patches/wiicompiled/aurora-replacement-memory.patch`: las texturas HD caben en
-  la memoria de la tarjeta de video. Podían tomar hasta 4 GB en cualquiera, y en
-  una de 4 GB el juego se cerraba al llenarse. Ahora toman como mucho la mitad de
-  la tarjeta (menos 256 MB para la imagen y las texturas del juego), o la cuarta
-  parte si la comparte con la computadora o el teléfono; dejan su lugar las que
-  llevan más tiempo sin dibujarse; y si la tarjeta se llena de todos modos, se
-  queda la textura original en vez de cerrarse el juego.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1272,6 +1273,13 @@ instead of stretches:
   and time), the reads of the disc (count, MB, time and the last file) and
   which of these took most of it. A log from a player with stutters then says
   whether they come from shaders, textures, the disc or the game itself.
+- `patches/wiicompiled/aurora-replacement-memory.patch`: HD textures fit in the
+  graphics card's memory. They could take up to 4 GB on any card, and on one of
+  4 GB the game closed as it filled up. Now they take at most half of the card
+  (less 256 MB for the picture and the game's own textures), or a quarter when it
+  shares the computer's or the phone's memory, and never more than those 4 GB;
+  the ones not drawn for the longest make room; and if the card fills up all the
+  same, the original texture stays instead of the game closing.
 - `patches/wiicompiled/runtime-save-state-guest-hold.patch` lets no game code
   run in the middle of saving or loading a state. When the runtime waits on
   drawing (aurora or the GX thread), it uses the wait to keep VI, alarms and
@@ -1369,13 +1377,6 @@ instead of stretches:
 - `patches/wiicompiled/runtime-second-screen-field-buttons.patch` gives the main
   screen back the buttons the game shows beside what they do (1, A...): they went
   in the same model list as the rucksack's items.
-- `patches/wiicompiled/aurora-replacement-memory.patch`: HD textures fit in the
-  graphics card's memory. They could take up to 4 GB on any card, and on one of
-  4 GB the game closed as it filled up. Now they take at most half of the card
-  (less 256 MB for the picture and the game's own textures), or a quarter when it
-  shares the computer's or the phone's memory; the ones not drawn for the longest
-  make room; and if the card fills up all the same, the original texture stays
-  instead of the game closing.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

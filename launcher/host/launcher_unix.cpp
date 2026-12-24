@@ -10,6 +10,7 @@
 //   chooseDisc   ask for the disc image (zenity or kdialog on Linux, the Finder on macOS)
 //   openLog      open the newest UserData/Logs/.../console.log
 //   openFolder   open the folder of the HD textures (name "hd") or of the saved ones ("saved")
+//   openPage     open a web page in the browser, by name (KnownPage in launcher_core.cpp)
 //   installPack  ask for an HD texture pack (.zip or .7z) and unpack it into texture_replacements
 //   setPack      turn one HD texture pack on or off (launcher_core.cpp)
 //   update       download a newer version with update.sh, then stop so that it can be put in place
@@ -503,6 +504,10 @@ void OnPageMessage(const std::string& json) {
         const auto name = message.find("name");
         const fs::path folder = name == message.end() ? fs::path() : TextureFolder(name->second);
         if (!folder.empty()) OpenWithSystem(folder.string());
+    } else if (cmd == "openPage") {
+        const auto name = message.find("name");
+        const std::string page = name == message.end() ? std::string() : KnownPage(name->second);
+        if (!page.empty()) OpenWithSystem(page);
     } else if (cmd == "update") {
         const auto version = message.find("version");
         if (!g_prep.running && version != message.end()) StartUpdate(version->second);

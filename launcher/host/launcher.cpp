@@ -9,6 +9,7 @@
 //   chooseDisc   ask for the disc image, remember it in UserData\disc.txt, and prepare
 //   openLog      open the newest UserData\Logs\...\console.log
 //   openFolder   open the folder of the HD textures (name "hd") or of the saved ones ("saved")
+//   openPage     open a web page in the browser, by name (KnownPage in launcher_core.cpp)
 //   installPack  ask for an HD texture pack (.zip or .7z) and unpack it into texture_replacements
 //   setPack      turn one HD texture pack on or off (launcher_core.cpp)
 //   setOption    write one setting to UserData\Config.toml
@@ -579,6 +580,9 @@ void OnPageMessage(const std::wstring& json) {
     } else if (cmd == "openFolder") {
         const fs::path folder = TextureFolder(field("name"));
         if (!folder.empty()) ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (cmd == "openPage") {
+        const std::string page = KnownPage(field("name"));
+        if (!page.empty()) ShellExecuteW(g_window, L"open", Wide(page).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (HandleSettingsMessage(message, sendState)) {
         if (sendState) PostToPage(CurrentState());
     } else if (cmd == "update") {

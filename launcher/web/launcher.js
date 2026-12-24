@@ -3,7 +3,7 @@
 // (see "Without the program" at the end), which is how the design can be looked at and tried.
 //
 // Messages to the program:   { cmd: 'hello' | 'prepare' | 'play' | 'cancel' | 'chooseDisc' |
-//                               'openLog' | 'openFolder' | 'installPack' | 'setPack' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
+//                               'openLog' | 'openFolder' | 'openPage' | 'installPack' | 'setPack' | 'exit' | 'minimize' | 'drag' | 'setOption' | 'setUiLanguage' |
 //                               'setKey' | 'setPad' | 'setKeyboard' | 'resetControls' | 'setMod' |
 //                               'update', ... }
 //                            { cmd: 'droppedDisc' } + the dropped file   a file dropped on the window
@@ -55,6 +55,7 @@ const T = {
     hintMove: 'Elegir', hintChange: 'Cambiar', f10: 'Menú en el juego',
     optionsNote: 'Dentro del juego, F10 abre estas mismas opciones y más (controles, sonido).',
     hdSection: 'Texturas HD',
+    pack4k: 'Recomendado: pack 4K de Berny23', pack4kHint: 'Un pack hecho por la comunidad que renueva todas las texturas del juego. Se abre su página en tu navegador.',
     installPack: 'Instalar un pack de texturas…', installingPack: 'Instalando el pack de texturas…', installingPackHint: 'Se está descomprimiendo el pack. Los grandes tardan un poco; puedes seguir usando el launcher mientras.', installPackHint: 'Elige el pack tal como lo bajaste (.zip o .7z, hecho para Dolphin). Se descomprime solo, aparece abajo y se encienden las Texturas HD. Se ve la próxima vez que abras el juego.',
     packHint: 'Un pack instalado. Enter o ◀ ▶ lo activan o desactivan; desactivado se queda guardado para después. Se aplica al abrir el juego.',
     packInstalling: 'Instalando el pack de texturas… (los grandes tardan un poco)', packInstalled: 'Pack de texturas instalado. Se verá al abrir el juego.',
@@ -146,6 +147,7 @@ const T = {
     hintMove: 'Select', hintChange: 'Change', f10: 'Menu in the game',
     optionsNote: 'Inside the game, F10 opens these same options and more (controls, sound).',
     hdSection: 'HD textures',
+    pack4k: 'Recommended: Berny23\'s 4K pack', pack4kHint: 'A community pack that redoes every texture in the game. Opens its page in your browser.',
     installPack: 'Install a texture pack…', installingPack: 'Installing the texture pack…', installingPackHint: 'The pack is being unpacked. Big ones take a while; you can keep using the launcher meanwhile.', installPackHint: 'Choose the pack as you downloaded it (.zip or .7z, made for Dolphin). It is unpacked for you, shows up below and HD textures turn on. It shows the next time the game starts.',
     packHint: 'An installed pack. Enter or ◀ ▶ turn it on and off; turned off, it stays for later. It applies when the game starts.',
     packInstalling: 'Installing the texture pack… (big ones take a while)', packInstalled: 'Texture pack installed. It shows when the game starts.',
@@ -718,6 +720,8 @@ function rows() {
             hint: w.installingPackHint, activate: () => {} }
         : { label: w.installPack, value: ANDROID ? 'OK' : 'Enter', tone: 'key', hint: ANDROID ? w.android.installPackHint : w.installPackHint,
             activate: () => send({ cmd: 'installPack' }) },
+      // A pack made for this game, on its author's page.
+      { label: w.pack4k, value: ANDROID ? 'OK' : 'Enter', tone: 'key', hint: w.pack4kHint, activate: () => send({ cmd: 'openPage', name: 'pack4k' }) },
       ...state.packs.map(packRow),
       // An app's folder cannot be opened on Android.
       ...(ANDROID ? [] : [

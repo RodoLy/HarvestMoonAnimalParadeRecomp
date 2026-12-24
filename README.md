@@ -144,6 +144,9 @@ second. Its saves are separate from the US game's (`UserData/NAND/title/00010000
 Texture packs made for Dolphin for this game (files named `tex1_…`, `.png` or `.dds`) take the
 place of the game's own textures. They show the next time the game starts.
 
+One that changes every texture of the game: [Faithful 4K Texture Pack](https://gamebanana.com/mods/760608),
+by Berny23.
+
 **With the launcher (the easy way).** Options > HD textures > **Install a texture pack…**, and
 choose the pack's `.zip` or `.7z` as you downloaded it. The launcher unpacks it into
 `UserData/texture_replacements/<the pack's name>` and turns **HD textures** on. Each pack

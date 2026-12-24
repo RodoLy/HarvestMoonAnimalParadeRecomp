@@ -1,8 +1,8 @@
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index 8fc717e..d7a1948 100644
+index 0fc0753..2c00e92 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
-@@ -189,7 +189,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
+@@ -186,7 +186,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
          .mipLevelCount = 1,
          .sampleCount = 1,
      };
@@ -11,7 +11,7 @@ index 8fc717e..d7a1948 100644
      auto view = texture.CreateView();
      entry.color = webgpu::TextureWithSampler{
          .texture = std::move(texture),
-@@ -209,7 +209,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
+@@ -206,7 +206,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
          .mipLevelCount = 1,
          .sampleCount = 1,
      };
@@ -20,7 +20,7 @@ index 8fc717e..d7a1948 100644
      auto view = texture.CreateView();
      entry.depth = webgpu::TextureWithSampler{
          .texture = std::move(texture),
-@@ -228,7 +228,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
+@@ -225,7 +225,7 @@ PassSnapshotEntry& acquire_pass_snapshot(uint32_t width, uint32_t height, bool w
          .mipLevelCount = 1,
          .sampleCount = 1,
      };
@@ -29,7 +29,7 @@ index 8fc717e..d7a1948 100644
      auto view = texture.CreateView();
      entry.normal = webgpu::TextureWithSampler{
          .texture = std::move(texture),
-@@ -403,7 +403,7 @@ OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
+@@ -400,7 +400,7 @@ OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
        .mipLevelCount = 1,
        .sampleCount = 1,
    };
@@ -38,7 +38,7 @@ index 8fc717e..d7a1948 100644
    auto colorView = colorTexture.CreateView();
    webgpu::TextureWithSampler color{
        .texture = std::move(colorTexture),
-@@ -420,7 +420,7 @@ OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
+@@ -417,7 +417,7 @@ OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
        .mipLevelCount = 1,
        .sampleCount = 1,
    };
@@ -47,7 +47,7 @@ index 8fc717e..d7a1948 100644
    auto depthView = depthTexture.CreateView();
    webgpu::TextureWithSampler depth{
        .texture = std::move(depthTexture),
-@@ -748,7 +748,7 @@ void queue_texture_upload(TextureUpload upload) {
+@@ -692,7 +692,7 @@ void queue_texture_upload(TextureUpload upload) {
    current_frame_packet().textureUploads.emplace_back(std::move(upload));
  }
  
@@ -56,7 +56,7 @@ index 8fc717e..d7a1948 100644
                                 wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size) {
    const auto copyBytesPerRow = AURORA_ALIGN(bytesPerRow, 256);
    auto& frame = current_frame_packet();
-@@ -760,7 +760,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+@@ -704,7 +704,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
          .rowsPerImage = rowsPerImage,
      };
      queue_texture_upload(TextureUpload{layout, std::move(tex), size});
@@ -65,7 +65,7 @@ index 8fc717e..d7a1948 100644
    }
  
    const uint64_t uploadSize = copyBytesPerRow * rowsPerImage;
-@@ -770,7 +770,11 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+@@ -714,7 +714,11 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
        .size = uploadSize,
        .mappedAtCreation = true,
    };
@@ -78,7 +78,7 @@ index 8fc717e..d7a1948 100644
    auto* dst = static_cast<uint8_t*>(buffer.GetMappedRange(0, uploadSize));
    for (uint32_t row = 0; row < rowsPerImage; ++row) {
      memcpy(dst, data, bytesPerRow);
-@@ -785,6 +789,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+@@ -729,6 +733,7 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
        .rowsPerImage = rowsPerImage,
    };
    queue_texture_upload(TextureUpload{layout, std::move(tex), size, std::move(buffer)});
@@ -519,7 +519,7 @@ index 161e5b5..5de1138 100644
  void end_frame() noexcept;
  void shutdown() noexcept;
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index d11e2ac..a19f1e5 100644
+index 660b70b..6dca797 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -7,6 +7,7 @@
@@ -530,7 +530,7 @@ index d11e2ac..a19f1e5 100644
  #include <mutex>
  #include <span>
  #include <string>
-@@ -72,6 +73,7 @@ static TextureWithSampler g_resampledFrameBuffer;
+@@ -71,6 +72,7 @@ static TextureWithSampler g_resampledFrameBuffer;
  static wgpu::Adapter g_adapter;
  wgpu::Instance g_instance;
  wgpu::AdapterInfo g_adapterInfo;
@@ -538,7 +538,7 @@ index d11e2ac..a19f1e5 100644
  static wgpu::SurfaceCapabilities g_surfaceCapabilities;
  bool g_hasCoreFeatures = false;
  bool g_dualSourceBlendingSupported = false;
-@@ -829,6 +831,46 @@ static wgpu::BackendType to_wgpu_backend(AuroraBackend backend) {
+@@ -779,6 +781,46 @@ static wgpu::BackendType to_wgpu_backend(AuroraBackend backend) {
  
  static uint32_t g_maxTextureDimension2D = 0;
  
@@ -585,7 +585,7 @@ index d11e2ac..a19f1e5 100644
  static bool release_surface_locked() noexcept {
    if (!g_surface) {
      return false;
-@@ -838,8 +880,9 @@ static bool release_surface_locked() noexcept {
+@@ -788,8 +830,9 @@ static bool release_surface_locked() noexcept {
    return true;
  }
  
@@ -597,7 +597,7 @@ index d11e2ac..a19f1e5 100644
    if (!g_instance || !g_device || !g_queue) {
      return;
    }
-@@ -848,11 +891,46 @@ static void wait_surface_retired() noexcept {
+@@ -798,11 +841,46 @@ static void wait_surface_retired() noexcept {
    const auto future =
        g_queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
    if (const auto status = g_instance.WaitAny(future, 1000000000); status != wgpu::WaitStatus::Success) {
@@ -645,7 +645,7 @@ index d11e2ac..a19f1e5 100644
  static bool create_surface() {
    SDL_Window* window = window::get_sdl_window();
    if (window == nullptr) {
-@@ -865,7 +943,7 @@ static bool create_surface() {
+@@ -815,7 +893,7 @@ static bool create_surface() {
      released = release_surface_locked();
    }
    if (released) {
@@ -654,7 +654,7 @@ index d11e2ac..a19f1e5 100644
    }
    window::SurfaceLock surfaceLock;
    g_surface = create_window_surface(g_instance, window, "Surface");
-@@ -1202,8 +1280,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+@@ -1152,8 +1230,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
    }
    g_backendType = g_adapterInfo.backendType;
    const auto backendName = magic_enum::enum_name(g_backendType);
@@ -667,7 +667,7 @@ index d11e2ac..a19f1e5 100644
  
    {
      wgpu::Limits supportedLimits{};
-@@ -1365,6 +1445,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+@@ -1315,6 +1395,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
      deviceDescriptor.SetUncapturedErrorCallback(
          [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
            if (g_initialized) {
@@ -679,7 +679,7 @@ index d11e2ac..a19f1e5 100644
              FATAL("WebGPU error {}: {}", underlying(type), message);
            } else {
              Log.warn("WebGPU error {}: {}", underlying(type), message);
-@@ -1465,6 +1550,7 @@ void shutdown() {
+@@ -1414,6 +1499,7 @@ void shutdown() {
    g_frameBufferResolved = {};
    g_depthBuffer = {};
    g_normalBuffer = {};
@@ -687,7 +687,7 @@ index d11e2ac..a19f1e5 100644
    g_graphicsConfig.normalBuffer = false;
    g_queue = {};
    g_surface = {};
-@@ -1482,7 +1568,7 @@ void release_surface() noexcept {
+@@ -1431,7 +1517,7 @@ void release_surface() noexcept {
      released = release_surface_locked();
    }
    if (released) {
@@ -696,7 +696,7 @@ index d11e2ac..a19f1e5 100644
    }
  }
  
-@@ -1539,7 +1625,7 @@ bool refresh_surface(bool recreate) {
+@@ -1488,7 +1574,7 @@ bool refresh_surface(bool recreate) {
        released = release_surface_locked();
      }
      if (released) {
@@ -706,10 +706,10 @@ index d11e2ac..a19f1e5 100644
      return false;
    }
 diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
-index b0f3694..38209cc 100644
+index 8a1e6e2..c7480d7 100644
 --- a/lib/webgpu/gpu.hpp
 +++ b/lib/webgpu/gpu.hpp
-@@ -67,6 +67,8 @@ extern wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
+@@ -65,6 +65,8 @@ extern wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
  extern wgpu::BindGroup g_CopyBindGroup;
  extern wgpu::Instance g_instance;
  extern wgpu::AdapterInfo g_adapterInfo;
@@ -718,10 +718,10 @@ index b0f3694..38209cc 100644
  extern bool g_hasCoreFeatures;
  extern bool g_bcTexturesSupported;
  extern bool g_astcTexturesSupported;
-@@ -107,6 +109,17 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
- bool enable_normal_buffer();
- const TextureWithSampler& present_source() noexcept;
- wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
+@@ -102,6 +104,17 @@ void release_surface() noexcept;
+ bool refresh_surface(bool recreate = true);
+ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
+ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
 +// These two are for what the game can do without: when the card has no memory left for it, it comes back
 +// empty instead of stopping the game.
 +wgpu::Texture try_create_texture(const wgpu::TextureDescriptor& descriptor);
@@ -733,9 +733,9 @@ index b0f3694..38209cc 100644
 +void keep_memory_aside();
 +// Whether create_texture took it since the last time this was asked.
 +bool memory_aside_taken() noexcept;
- // Sets up a surface other than the window's (the second screen, gfx/second_screen.cpp) at a size, in
- // the window's surface format, presenting without waiting when it can. False when the surface
- // cannot take that format (g_CopyPipeline draws in it).
+ bool enable_normal_buffer();
+ const TextureWithSampler& present_source() noexcept;
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
 diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
 index 9bf6547..907da62 100644
 --- a/tests/gx_test_stubs.cpp
