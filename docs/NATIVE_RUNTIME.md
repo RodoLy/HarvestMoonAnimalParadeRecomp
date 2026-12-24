@@ -434,6 +434,11 @@ explícita en lugar de tramos:
   pantalla desde el inicio si hay un control conectado, hasta que se toca.
 - `patches/wiicompiled/runtime-touch-menu.patch` deja manejar el menú F10 con el
   dedo: aurora separa el toque del mouse, y a ImGui solo le llegaba el mouse.
+- `patches/wiicompiled/runtime-touch-menu-lists.patch`: en el menú F10 las listas
+  largas (Cheats, Mods) van con el dedo que las arrastra; antes había que atinarle
+  a la barra de la orilla. Un toque es un clic al levantar el dedo, y un control
+  deslizante se mueve con el que va de lado. El aviso de arriba ya no queda debajo
+  del botón ≡.
 - `patches/wiicompiled/aurora-keyboard-with-controller.patch` y
   `patches/wiicompiled/runtime-controller-names.patch`: un jugador con el teclado
   prendido conserva también su control, y F10 lo muestra primero; una consola de
@@ -1373,6 +1378,11 @@ instead of stretches:
   controller from the start while a controller is connected, until a touch.
 - `patches/wiicompiled/runtime-touch-menu.patch` lets a finger work the F10
   menu: aurora keeps touch and mouse apart, and ImGui was only given the mouse.
+- `patches/wiicompiled/runtime-touch-menu-lists.patch`: in the F10 menu the long
+  lists (Cheats, Mods) go with the finger that drags them; before, it had to land
+  on the bar at their edge. A tap is a click as the finger lifts, and a slider
+  goes with a finger that moves sideways. The notice at the top is no longer under
+  the ≡ button.
 - `patches/wiicompiled/aurora-keyboard-with-controller.patch` and
   `patches/wiicompiled/runtime-controller-names.patch`: a player with the
   keyboard on keeps the controller too, and F10 names it first; an AYN handheld

@@ -1,0 +1,194 @@
+diff --git a/runtime/src/hle/input/touch_controls.cpp b/runtime/src/hle/input/touch_controls.cpp
+index f434ec0..17bc0c9 100644
+--- a/runtime/src/hle/input/touch_controls.cpp
++++ b/runtime/src/hle/input/touch_controls.cpp
+@@ -30,12 +30,14 @@
+ #include <SDL3/SDL_hints.h>
+ #include <SDL3/SDL_timer.h>
+ #include <imgui.h>
++#include <imgui_internal.h>
+ 
+ #include <algorithm>
+ #include <cctype>
+ #include <cfloat>
+ #include <cstring>
+ #include <cmath>
++#include <iterator>
+ #include <map>
+ #include <mutex>
+ #include <string>
+@@ -361,41 +363,122 @@ void HandleSdlEvent(const SDL_Event& event) {
+     }
+ }
+ 
++namespace {
++
++// How far a finger goes, in letters' heights, before it is no longer a tap.
++constexpr float kTapReach = 0.6f;
++
++// The list that goes with a finger dragged over it: the window there that has more than it shows, or the one
++// it is part of. None on the list's own bar, which is taken as the mouse takes it.
++ImGuiWindow* ListUnder(const ImVec2& at) {
++    ImGuiWindow* window = nullptr;
++    ImGuiWindow* behind = nullptr;
++    ImGui::FindHoveredWindowEx(at, false, &window, &behind);
++    while (window != nullptr && window->ScrollMax.y <= 0.0f) {
++        window = (window->Flags & ImGuiWindowFlags_ChildWindow) != 0 ? window->ParentWindow : nullptr;
++    }
++    return window != nullptr && window->ScrollbarY && at.x >= window->InnerRect.Max.x ? nullptr : window;
++}
++
++} // namespace
++
+ void WorkMenu(const SDL_Event& event, bool shown) {
+-    static bool s_down = false;
++    // What the finger on the menu is doing. The menu hears of it once that is known, all at once: a menu of
++    // the bar opens as something points at it, and a press that came later would close it again.
++    enum class Hold { None, Landed, Pressing, Dragging };
++    static Hold s_hold = Hold::None;
+     static SDL_FingerID s_finger = 0;
++    static ImVec2 s_landed;
++    static ImGuiWindow* s_list = nullptr;  // the one it drags
++    static float s_scroll = 0.0f;
++    static float s_lastY = 0.0f;
++
+     const bool down = event.type == SDL_EVENT_FINGER_DOWN;
+-    const bool lifted = event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED;
+-    if (!down && !lifted && event.type != SDL_EVENT_FINGER_MOTION) {
++    const bool moved = event.type == SDL_EVENT_FINGER_MOTION;
++    const bool lifted = event.type == SDL_EVENT_FINGER_UP;
++    if (!down && !moved && !lifted && event.type != SDL_EVENT_FINGER_CANCELED) {
+         return;
+     }
++    if (event.tfinger.touchID == SDL_MOUSE_TOUCHID) {
++        return;  // the mouse as a finger (touch_controls = true on a computer): the menu has the mouse already
++    }
+     ImGuiIO& io = ImGui::GetIO();
+-    const float x = event.tfinger.x * io.DisplaySize.x;
+-    const float y = event.tfinger.y * io.DisplaySize.y;
++    const ImVec2 at(event.tfinger.x * io.DisplaySize.x, event.tfinger.y * io.DisplaySize.y);
++    const auto point = [&io](const ImVec2& where) {
++        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
++        io.AddMousePosEvent(where.x, where.y);
++    };
++
+     if (down) {
+-        if (!shown || s_down) {
++        if (!shown || s_hold != Hold::None) {
+             return;  // one finger at a time
+         }
+         if (Enabled()) {
+             std::lock_guard lock(g_mutex);
+-            const int control = g_screen.unit > 0 ? ControlAt(x, y, g_screen) : kPointer;
++            const int control = g_screen.unit > 0 ? ControlAt(at.x, at.y, g_screen) : kPointer;
+             if (!g_menuUnfolded && control != kPointer && kControls[control].kind == Kind::Menu) {
+                 return;
+             }
+         }
+-        s_down = true;
++        s_hold = Hold::Landed;
+         s_finger = event.tfinger.fingerID;
+-    } else if (!s_down || event.tfinger.fingerID != s_finger) {
++        s_landed = at;
+         return;
+     }
+-    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+-    io.AddMousePosEvent(x, y);
+-    if (down) {
++    if (s_hold == Hold::None || event.tfinger.fingerID != s_finger) {
++        return;
++    }
++
++    if (moved) {
++        if (s_hold == Hold::Landed) {
++            const float across = std::fabs(at.x - s_landed.x);
++            const float along = std::fabs(at.y - s_landed.y);
++            if (std::max(across, along) < ImGui::GetFontSize() * kTapReach) {
++                return;
++            }
++            s_list = along > across ? ListUnder(s_landed) : nullptr;
++            if (s_list != nullptr) {
++                s_hold = Hold::Dragging;
++                s_scroll = s_list->Scroll.y;
++                s_lastY = at.y;
++                point({-FLT_MAX, -FLT_MAX});  // nothing lights up as it goes by
++            } else {
++                s_hold = Hold::Pressing;
++                point(s_landed);
++                io.AddMouseButtonEvent(0, true);
++            }
++        }
++        if (s_hold == Hold::Dragging) {
++            s_scroll = std::clamp(s_scroll + s_lastY - at.y, 0.0f, std::max(s_list->ScrollMax.y, 0.0f));
++            s_lastY = at.y;
++            ImGui::SetScrollY(s_list, s_scroll);
++        } else {
++            point(at);
++        }
++        return;
++    }
++
++    if (s_hold == Hold::Landed && lifted) {
++        point(s_landed);
+         io.AddMouseButtonEvent(0, true);
+-    } else if (lifted) {
+         io.AddMouseButtonEvent(0, false);
+-        s_down = false;
++    } else if (s_hold == Hold::Pressing) {
++        if (lifted) {
++            point(at);
++        }
++        io.AddMouseButtonEvent(0, false);
++    }
++    s_hold = Hold::None;
++}
++
++float MenuButtonBottom() {
++    if (!Enabled()) {
++        return 0.0f;
+     }
++    const ImVec2 size = ImGui::GetIO().DisplaySize;
++    const auto button = std::find_if(std::begin(kControls), std::end(kControls),
++                                     [](const Control& control) { return control.kind == Kind::Menu; });
++    return ImGui::GetFrameHeight() + (button->uy + button->radius) * std::min(size.x, size.y);
+ }
+ 
+ void Draw(bool menuOpen) {
+diff --git a/runtime/src/hle/input/touch_controls.h b/runtime/src/hle/input/touch_controls.h
+index 85bf503..4d8665e 100644
+--- a/runtime/src/hle/input/touch_controls.h
++++ b/runtime/src/hle/input/touch_controls.h
+@@ -42,10 +42,14 @@ State Read();
+ void HandleSdlEvent(const SDL_Event& event);
+ 
+ // A finger as the mouse of what is drawn over the game (the settings, the questions), which only
+-// knows a mouse: aurora keeps touch and mouse apart. `shown` says whether any of it is showing; a
+-// finger that landed before it came up, or on the settings button, is left alone.
++// knows a mouse: aurora keeps touch and mouse apart. A tap is a click, a list goes with a finger dragged
++// up or down over it, and a slider with one that goes sideways. `shown` says whether any of it is
++// showing; a finger that landed before it came up, or on the settings button, is left alone.
+ void WorkMenu(const SDL_Event& event, bool shown);
+ 
++// Where the settings button ends, from the top of the screen, while the settings are open; 0 without it.
++float MenuButtonBottom();
++
+ // Draws the controller over the picture (ImGui, on the thread that runs the window). `menuOpen`
+ // says whether the settings are showing: then only the settings button is drawn and fingers work
+ // the menu instead.
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 235545e..1e34638 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2437,9 +2437,11 @@ void DrawTopBar() {
+     ImGui::GetBackgroundDrawList()->AddRectFilled(viewport->Pos,
+         ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+         IM_COL32(0, 0, 0, 70));
++    // Under the menu bar, and under the on-screen controller's settings button where there is one.
+     constexpr float kHintMargin = 10.0f;
++    const float above = std::max(ImGui::GetFrameHeight(), TouchControls::MenuButtonBottom());
+     ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f,
+-                                 viewport->Pos.y + ImGui::GetFrameHeight() + kHintMargin),
++                                 viewport->Pos.y + above + kHintMargin),
+                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+     ImGui::SetNextWindowBgAlpha(0.55f);
+     if (ImGui::Begin("Settings input hint", nullptr,

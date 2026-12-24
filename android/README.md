@@ -39,7 +39,7 @@ back to 1.
 It is drawn as a Wii Classic Controller and read as one more GameCube pad, so the game gets it as
 its Wii Remote and Nunchuk, the same as a controller: left stick = Nunchuk stick, right stick = the
 C-stick (the free camera, or the D-pad), D-pad, a b x y = A B 1 2, L R = Nunchuk Z C, - HOME +.
-A finger anywhere else is the pointer and presses A. The three-line button opens the settings, as do Android's back button, a controller's Guide button and both sticks pressed in at once. With `"auto"` it hides while a controller is in use (a touch brings it back); with `true` it always shows. The launcher's Options has it as *Touch controls: Automatic, Always, Never*.
+A finger anywhere else is the pointer and presses A. The three-line button opens the settings, as do Android's back button, a controller's Guide button and both sticks pressed in at once. There the finger works everything: a tap opens a menu or presses a button, a long list goes with the finger that drags it, and a slider follows it. With `"auto"` it hides while a controller is in use (a touch brings it back); with `true` it always shows. The launcher's Options has it as *Touch controls: Automatic, Always, Never*.
 
 To try it on a computer, set `touch_controls = true`: the mouse then plays the finger (a mouse
 button bound to a control in the keyboard settings still presses that control as well).
@@ -93,7 +93,9 @@ versión: `VERSION` y los paquetes de computadora se quedan igual. Con un `VERSI
 izquierdo = stick del Nunchuk, stick derecho = el C-stick (la cámara libre o la cruceta), cruceta,
 a b x y = A B 1 2, L R = Z C del Nunchuk, - HOME +. Un dedo en cualquier otro lugar es el puntero y
 presiona A. El botón de tres rayas abre la configuración, igual que el botón Atrás de Android, el
-botón Guía de un control y los dos sticks presionados a la vez. Con `"auto"` se esconde mientras se
+botón Guía de un control y los dos sticks presionados a la vez. Ahí todo se maneja con el dedo: un
+toque abre un menú o presiona un botón, una lista larga va con el dedo que la arrastra y un control
+deslizante lo sigue. Con `"auto"` se esconde mientras se
 usa un control (al tocar la pantalla vuelve); con `true` siempre se ve. En Opciones del launcher es
 *Controles táctiles: Automático, Siempre, Nunca*.
 
