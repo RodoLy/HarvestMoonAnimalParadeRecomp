@@ -447,6 +447,10 @@ explícita en lugar de tramos:
   mientras está abierta.
 - `patches/wiicompiled/runtime-second-screen-map-buttons.patch` dibuja en la
   segunda pantalla los botones - y + del mapa, que salían en la principal.
+- `patches/wiicompiled/runtime-remote-sleep.patch`: el Wii Remote emulado no se
+  duerme. El juego lo suelta a los cinco minutos sin botones, y a quien solo
+  usaba la segunda pantalla se le detenía con el aviso de que se cortó la
+  comunicación con el control.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1330,6 +1334,10 @@ instead of stretches:
   while it asks.
 - `patches/wiicompiled/runtime-second-screen-map-buttons.patch` draws the map's
   - and + buttons on the second screen; they showed on the main one.
+- `patches/wiicompiled/runtime-remote-sleep.patch`: the emulated Wii Remote does
+  not go to sleep. The game lets the remote go after five minutes without a
+  button, and stopped under whoever was only using the second screen, saying
+  that communications with it had been interrupted.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

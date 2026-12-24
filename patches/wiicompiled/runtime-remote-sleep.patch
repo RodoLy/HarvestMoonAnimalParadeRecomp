@@ -1,0 +1,38 @@
+diff --git a/runtime/src/hle/animal_parade_remote_sleep.cpp b/runtime/src/hle/animal_parade_remote_sleep.cpp
+new file mode 100644
+index 0000000..daeed11
+--- /dev/null
++++ b/runtime/src/hle/animal_parade_remote_sleep.cpp
+@@ -0,0 +1,32 @@
++// Harvest Moon: Animal Parade: the emulated Wii Remote does not go to sleep.
++//
++// The game asks the Wii Remote's library to let the remote go after five minutes untouched
++// (0x802AA8C0, WPADSetAutoSleepTime, called by 0x8004A15C with 5), so that its batteries last. It then
++// stops with "Communications with the Wii Remote have been interrupted." until a button is pressed.
++// The emulated remote has no batteries, and a player who is on the second screen's menus by touch does
++// not press a button in all that time: the game stopped under them and the second screen turned grey.
++// It is told never (0) while the first remote is the emulated one; a real one keeps the five minutes.
++//
++// El Wii Remote emulado no se duerme: el juego lo suelta a los cinco minutos sin tocarlo, para cuidar
++// las pilas, y se detiene con el aviso de que se cortó la comunicación. El emulado no tiene pilas, y
++// quien usa la segunda pantalla con el dedo no aprieta ningún botón en todo ese rato.
++
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "hle_stubs.h"
++#include "wiimote_host.h"
++
++#include <cstdint>
++
++namespace {
++constexpr uint32_t kSetSleepTime = FOREIGN_GAME_ADDR(802AA8C0);  // (r3 minutes, 0 never)
++constexpr size_t kFirstRemote = 0;
++} // namespace
++
++extern "C" void AnimalParadeRemoteSleepTime(CpuContext* ctx) {
++    if (!Wiimote::Host().IsAttached(kFirstRemote)) {
++        ctx->gpr[3] = 0;
++    }
++    GuestFunctions::BaseTranslation(kSetSleepTime)(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 802AA8C0, AnimalParadeRemoteSleepTime);
