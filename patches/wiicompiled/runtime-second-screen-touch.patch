@@ -1,0 +1,3720 @@
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+index 16540dd..1bc7ef8 100644
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -8,8 +8,10 @@
+ // Linux and macOS (on the other monitor when there is one); on Android the app shows it on another
+ // display (an AYN Thor's lower screen, say) and does nothing when there is none.
+ //
+-// Nothing of the menu is drawn by the mod: the game's own menu object runs and draws, and the mod
+-// only sends what it draws to the other screen and gives it touches as button presses.
++// The menu is the game's own: its object runs and draws, and the mod sends what it draws to the other
++// screen and gives it touches as button presses. What is pressed there is the finger's, so the game's
++// guide to the controller's buttons is left out and the mod draws buttons to touch in its place
++// (AuroraSecondScreenDrawShape), with the game's words on them.
+ //
+ // How the game runs its menus. A scheduler of "modes" (the table at 0x8050C2D0, 19 of 0x24 bytes)
+ // runs one at a time: talks, events, shops, sleeping and the menus (mode 16). While one runs,
+@@ -33,15 +35,16 @@
+ // repeating) and 0x8004B464 (held), each with pad 0 or 7 and the game's actions: 0x10 decide,
+ // 0x20 cancel, 0x4 and 0x8 the next and previous tab, 0x10000..0x80000 the four directions. While
+ // the mod updates the menu those answer from the touches instead of the controller, and the field
+-// keeps the controller. A tap moves the menu's cursor towards the tap, a step at a time, and decides
+-// once the cursor is there; a tap on a tab opens that tab; a swipe across turns the tabs; a long
+-// press (or the right mouse button) cancels.
++// keeps the controller. In the rucksack a tap puts the cursor there and takes the item up, as A does,
++// and an item can be dragged to another cell, to the hand or to the bin. On the other pages a tap moves
++// the cursor towards it, a step at a time. A list and the map go with the finger, a tap on a tab opens
++// it, a swipe across turns the tabs, and holding still (or the right mouse button) goes back.
+ //
+ // When the game starts a mode (a talk, an event, a shop, its own menu with the controller's button),
+ // the mod closes its menu at once and makes it again once the player is free.
+ //
+-// The yes/no window of the bag (equip this?) is the talks' message window; a talk starting while it
+-// is up closes the mod's menu with it.
++// What the menu asks (throw this away? track this person?) it asks in the talks' question window. That
++// goes to the second screen too, with its choices as buttons, while it was the mod's menu that asked.
+ 
+ #include "game_mods.h"
+ #include "guest_abi/cpu_context.h"
+@@ -96,6 +99,9 @@ constexpr uint32_t kDrawModelList = FOREIGN_GAME_ADDR(80064520);
+ constexpr uint32_t kEmptyWords = FOREIGN_GAME_ADDR(802231A0);
+ constexpr uint32_t kOpenGameMenu = FOREIGN_GAME_ADDR(801CAFE4);
+ constexpr uint32_t kTalkUpdate = FOREIGN_GAME_ADDR(801BB2AC);  // the talks' window, its Yes and No too
++constexpr uint32_t kQuestionMake = FOREIGN_GAME_ADDR(801BD580);  // (the question, its choices, its words...)
++constexpr uint32_t kQuestionDraw = FOREIGN_GAME_ADDR(801BD438);
++constexpr uint32_t kGuideDraw = FOREIGN_GAME_ADDR(80166264);  // (a menu's button guide, its frame, layer)
+ constexpr uint32_t kMenuFadeIn = FOREIGN_GAME_ADDR(8016A1F8);
+ constexpr uint32_t kMenuFadeOut = FOREIGN_GAME_ADDR(8016A204);
+ constexpr uint32_t kPlayMenuSound = FOREIGN_GAME_ADDR(8016D7D0);  // (r3 one of the menus' 33 sounds: table 0x803F21E0)
+@@ -106,7 +112,9 @@ constexpr uint32_t kStickX = FOREIGN_GAME_ADDR(8004BA68);  // (pad, stick) -> f1
+ constexpr uint32_t kStickY = FOREIGN_GAME_ADDR(8004BBA8);  // (pad, stick) -> f1 from -1 (down) to 1 (up)
+ 
+ // The game's data.
++constexpr uint32_t kModeNumber = 0x8050C2D0u;
+ constexpr uint32_t kModeRunning = 0x8050C2D0u + 0x2B0u;
++constexpr uint32_t kPlayerActs = 3;
+ constexpr uint32_t kMenuManagerId = 0x805D2358u;  // -1: no menu
+ constexpr uint32_t kPlayerHolder = 0x80501D58u + 0x50u;
+ constexpr uint32_t kLayerLists = 0x8060C790u + 0x6Cu;  // four lists, layers 0 to 3
+@@ -116,24 +124,26 @@ constexpr uint32_t kListCount = 0x400u;                 // u16
+ constexpr uint32_t kModelLists = 0x8060C790u;
+ constexpr uint32_t kModelListCount = 27;           // up to the layer lists
+ constexpr uint32_t kModelListAdded = 0x564u;       // models added this frame (0x80064A9C)
++constexpr uint32_t kModelListContents = 4;         // what it draws, 0 once drawn
+ // The model lists the frame's 2D pass draws between the layout layers (+0x2C to +0x40 of the table):
+ // the menus' models (items, faces, the button guide's buttons) go there.
+ constexpr uint32_t kMenuModelListFirst = 0x2C / 4;
+ constexpr uint32_t kMenuModelListLast = 0x40 / 4;
+ // Except +0x30: the field's own corner models (the face of the person being tracked, in the compass),
+ // which stays on the main screen. Its models stay in it from frame to frame, so the counts cannot tell.
+-// The item taken up in the rucksack and the map's zoom buttons are in it too, and go to the second screen
+-// (DrawCornerModels).
++// The item taken up in the rucksack is in it too, and goes to the second screen (DrawCornerModels).
+ constexpr uint32_t kFieldModelList = 0x30 / 4;
+ constexpr uint32_t kListCapacity = 0x100u;
+ constexpr uint32_t kWords = 0x805EC688u;
+ constexpr uint32_t kWordSize = 0x28u;
+ constexpr uint32_t kWordLayer = 0x0Cu;
+ constexpr uint32_t kWordCount = 0x806B419Cu;
+-constexpr uint32_t kMenuSize = 0x6B2Cu;
+ constexpr uint32_t kMenuOpen = 0x04u;     // the menu's "open" flag
+ constexpr uint32_t kMenuState = 0x0Cu;    // its state machine's state (9 closed)
+ constexpr uint32_t kMenuTab = 0x28u;      // 0 to 3
++constexpr uint32_t kMenuUncovering = 6;   // its states as it turns from tab to tab: the background goes
++constexpr uint32_t kMenuCovering = 7;     // over the old page (7) and off the new one (6), in ten frames
++constexpr uint32_t kMenuCoverFrame = 0x48u;
+ constexpr uint32_t kLayoutOfEntry = 0x28u;  // a list entry's lyt::Layout
+ 
+ // lyt::Pane.
+@@ -146,15 +156,13 @@ constexpr uint32_t kPaneGlobalAlpha = 0xB9u;
+ constexpr uint32_t kPaneBasePosition = 0xBAu;
+ constexpr uint32_t kPaneFlag = 0xBBu;
+ constexpr uint32_t kPaneName = 0xBCu;
+-constexpr uint32_t kPaneTranslate = 0x2Cu;  // x, y, z
+-constexpr uint32_t kPaneScale = 0x44u;      // x, y
+-// lyt::Picture: its texture coordinates (a count, then a pointer to four corners of s, t each).
+ 
+ // The game's actions, as the menu asks for them.
+ constexpr uint64_t kDecide = 0x10;
+ constexpr uint64_t kCancel = 0x20;
+ constexpr uint64_t kNextTab = 0x4;
+ constexpr uint64_t kPreviousTab = 0x8;
++constexpr uint64_t kMinus = 0x4000;  // the - button: Throw Away in the rucksack, Information in Friends
+ // The field's buttons for the rucksack menu and the map.
+ constexpr uint64_t kFieldMenuButtons = 0x100 | 0x2000;
+ // The map's zoom: a step a press (Z out, C in); held down at its farthest, Z closes the map.
+@@ -209,6 +217,7 @@ int g_wantedTab = -1;      // the tab the menu is to turn to once it is open, -1
+ // The page and tab to make it again on, once what put it away is over.
+ Page g_resumePage = Page::Menu;
+ int g_resumeTab = -1;
++int g_resumeSlot = -1;     // the slot the rucksack's cursor was on
+ // A turn between the menu and the map made as the game makes one between its tabs (0x801A1A78 on;
+ // seen on its frames): the ring turns at once (its icon rolls from the old page's to the new one's,
+ // the arrow on that side lights up, the name changes); six frames on, the background comes over the
+@@ -248,16 +257,17 @@ uint32_t g_step = 0;      // where 0x801A2824 is
+ std::vector<uint32_t> g_roots;
+ uint32_t FindPane(const char* name);
+ uint32_t FindPane(uint32_t pane, const char* name, int depth, int& budget);
+-void FreeWindow(CpuContext* ctx);
+-void ForgetLift();
++int CursorSlot();
++void CloseQuestion();
+ bool TapBag(float x, float y);
+-void SetGuideButtons();
+ void WriteFloat(uint32_t address, float value);
+-void PutBackGuideButtons();
+ bool g_driving = false;   // inside one of the mod's calls to the menu
+ bool g_updating = false;  // inside its update: the buttons answer from the touches
+ bool g_talkUpdating = false;  // inside the update of the talks' window
+ int g_freeFrames = 0;     // frames in a row the player was free with no mode running
++int g_busyFrames = 0;     // and in a row the player was not: in the middle of doing something
++// Longer than this in the middle of something (fishing, say) is not just a swing of a tool.
++constexpr int kBusyFrames = 45;
+ // Frames free before the menu is made again. Few: a talk that follows another just after it puts away
+ // a menu still loading (which draws nothing: the second screen stays grey), so it shows no flicker.
+ constexpr int kFreeFramesFirst = 4;
+@@ -274,47 +284,56 @@ float ReadFloat(uint32_t address) {
+     return value;
+ }
+ 
+-// The menus' button guide (0x80165DE4 makes it): five rows, each a button of its own (+, -, the
+-// stick, A, B), with the words for each kind of guide in a table of message numbers (40 kinds of 5;
+-// 213 is a row left empty). By touch the stick (Select), A (OK) and B (Back) are the finger's: while
+-// the mod runs its menu those rows are left empty, and the rows left (+ and -) are buttons to touch.
+-// + closes the menu (as in the field: the mod makes it again at once), so its row stays only in the
+-// bag, where it also puts the tool chosen in hand ("Change"; its - is "Throw Away").
+-constexpr uint32_t kGuideTable = 0x803F18E8u;
+-constexpr uint32_t kGuideKinds = 40;
+-constexpr uint32_t kGuideRows = 5;
+-constexpr uint32_t kGuideFirstFingerRow = 2;
+-constexpr uint32_t kEmptyGuideRow = 213;
+-constexpr uint32_t kThrowAwayWords = 226;
+-std::array<uint32_t, kGuideKinds * kGuideRows> g_savedGuideTable{};
+-
+-void LeaveOutFingerRows() {
+-    for (uint32_t i = 0; i < kGuideKinds * kGuideRows; ++i) {
+-        const uint32_t at = kGuideTable + 4 * i;
+-        g_savedGuideTable[i] = Memory::Read32(at);
+-        const uint32_t row = i % kGuideRows;
+-        const bool bag = Memory::Read32(kGuideTable + 4 * (i - row + 1)) == kThrowAwayWords;
+-        if (row >= kGuideFirstFingerRow || (row == 0 && !bag)) {
+-            Memory::Write32(at, kEmptyGuideRow);
++// The game's text at `address`, 16-bit letters up to a zero or a new line.
++std::u16string ReadWords(uint32_t address, uint32_t length = 48) {
++    std::u16string words;
++    for (uint32_t i = 0; i < length; ++i) {
++        uint16_t letter = 0;
++        if (!MemoryInline::TryReadMappedScalar(address + 2 * i, letter) || letter == 0 || letter == u'\n') {
++            break;
+         }
++        words += static_cast<char16_t>(letter);
+     }
++    return words;
+ }
+ 
+-void PutBackFingerRows() {
+-    for (uint32_t i = 0; i < kGuideKinds * kGuideRows; ++i) {
+-        Memory::Write32(kGuideTable + 4 * i, g_savedGuideTable[i]);
+-    }
+-}
++// One of the menus' messages by its number, in the disc's language. Below r13 are their count, where
++// each one starts and their letters.
++std::u16string GameWords(const CpuContext* ctx, uint32_t message) {
++    const uint32_t r13 = ctx->gpr[13];
++    uint32_t head = 0, starts = 0, letters = 0, start = 0;
++    if (!Read32(r13 - 26664, head) || !Read32(r13 - 26660, starts) || !Read32(r13 - 26652, letters) ||
++        static_cast<int16_t>(Memory::Read16(head + 4)) <= static_cast<int16_t>(message) ||
++        !Read32(starts + 8 * message, start)) {
++        return {};
++    }
++    return ReadWords(letters + 2 * start);
++}
++
++// The menus' button guide (0x80165DE4 makes it, 0x80166264 draws it): five rows, each a button of the
++// controller's (the D-pad, -, the stick, A and B) and its words. The game leaves the rows of its guides
++// out while kHideGuides is set, which the mod sets as it draws its menu: what they say goes on the
++// buttons to touch.
++constexpr uint32_t kHideGuides = 0x8060C790u + 0x830u;
++constexpr uint32_t kGuideWords = 0x674u;  // each row's words, as 0x8016F748 makes them: a pointer first
++constexpr uint32_t kGuideWordsSize = 0x20u;
++constexpr uint32_t kGuideMinusRow = 1;
++constexpr uint32_t kGuideDecideRow = 3;
++uint32_t g_guide = 0;  // the guide of the page drawn this frame, 0 when it drew none
+ 
+ // A call to one of the game's functions from inside a wrapper: a frame of its own below the
+ // caller's, and everything as it was afterwards. `scratch` (when given) is 16 bytes of that frame the
+ // call can be pointed at, copied in before and out after: r3 or r4 given as UINT32_MAX point at it,
+-// unless `markers` is false (a call that takes -1).
++// unless `markers` is false (a call that takes -1). Words for the call go further up in it (PutWords).
++uint32_t CallFrame(const CpuContext* ctx) {
++    return (ctx->gpr[1] - 0x200u) & ~0xFu;
++}
++
+ uint32_t CallGame(CpuContext* ctx, uint32_t function, uint32_t r3, uint32_t r4 = 0,
+                   std::array<uint32_t, 4>* scratch = nullptr, uint32_t r5 = 0, double f1 = 0.0,
+                   uint32_t r6 = 0, uint32_t r7 = 0, bool markers = true, uint32_t r8 = 0) {
+     const CpuContext saved = *ctx;
+-    const uint32_t stack = (saved.gpr[1] - 0x200u) & ~0xFu;
++    const uint32_t stack = CallFrame(ctx);
+     const uint32_t scratchAddress = stack + 0x40u;
+     Memory::Write32(stack, saved.gpr[1]);  // the back chain, as a real call would leave it
+     if (scratch != nullptr) {
+@@ -332,13 +351,7 @@ uint32_t CallGame(CpuContext* ctx, uint32_t function, uint32_t r3, uint32_t r4 =
+     ctx->fpr[1].d = f1;
+     const bool wasDriving = g_driving;
+     g_driving = true;
+-    if (!wasDriving) {
+-        LeaveOutFingerRows();
+-    }
+     GuestFunctions::BaseTranslation(function)(ctx);
+-    if (!wasDriving) {
+-        PutBackFingerRows();
+-    }
+     g_driving = wasDriving;
+     const uint32_t result = ctx->gpr[3];
+     if (scratch != nullptr) {
+@@ -354,14 +367,7 @@ uint32_t CallGame(CpuContext* ctx, uint32_t function, uint32_t r3, uint32_t r4 =
+ // closed, 3 destroyed).
+ uint32_t StepOf(CpuContext* ctx, Page page, uint32_t& object, uint32_t& step) {
+     std::array<uint32_t, 4> scratch = {object, step, 0, 0};
+-    // The map makes its button guide as it is made, and again when the controller changes.
+-    if (page == Page::Map) {
+-        SetGuideButtons();
+-    }
+     const uint32_t result = CallGame(ctx, page == Page::Map ? kMapStep : kMenuStep, UINT32_MAX, UINT32_MAX, &scratch);
+-    if (page == Page::Map) {
+-        PutBackGuideButtons();
+-    }
+     object = scratch[0];
+     step = scratch[1];
+     return result;
+@@ -405,15 +411,13 @@ void DestroyOf(CpuContext* ctx, Page page, uint32_t& object, uint32_t& step) {
+ // the layer's list: the background in layer 1 before the page, the ring in layer 2 after it) and frees
+ // them (0x8019DBBC, then 0x8019FAB8). The mod makes the background and the ring around the map (the
+ // map has its own place window), so the map is a page like the others: its own icon and name, and the
+-// map smaller inside it (kMapInset).
++// map smaller inside it (kMapInset), in a frame like the other pages' boxes (AddMap).
+ constexpr uint32_t kLoadPackage = 0x8019E8A4u;      // (package)
+ constexpr uint32_t kPackagesLoaded = 0x8019F904u;   // (list, count) -> 0 while loading
+ constexpr uint32_t kFreePackages = 0x8019FAB8u;     // (list, count)
+-constexpr uint32_t kPagePackageCount = 4;           // the mod's list: {1, 13, 11, 19}
++constexpr uint32_t kPagePackageCount = 2;           // the mod's list: {1, 13}
+ constexpr uint32_t kBackgroundPackage = 1;
+ constexpr uint32_t kRingPackage = 13;
+-constexpr uint32_t kButtonPackage = 11;             // menu_CMN_000_mesW: the zoom buttons
+-constexpr uint32_t kPressedPackage = 19;            // menu_CMN_000_select: a button being touched
+ constexpr uint32_t kHolderMake = 0x8019DA00u;
+ constexpr uint32_t kHolderBuild = 0x8019EE68u;      // (package, holder)
+ constexpr uint32_t kHolderFree = 0x8019DBBCu;
+@@ -432,7 +436,7 @@ constexpr uint32_t kGameNew = 0x802EE920u;          // (size, file, line)
+ constexpr uint32_t kGameDelete = 0x802EE99Cu;
+ constexpr uint32_t kGameNewFile = 0x803F4BCCu;      // what the menu gives it
+ // The mod's block: the two holders, the title, the name, the icon's picture (four of the new icon
+-// side by side, as Mring_icon has the four tabs') and the zoom buttons' holders.
++// side by side, as Mring_icon has the four tabs') and a second background that covers the map.
+ constexpr uint32_t kPageBackground = 0;
+ constexpr uint32_t kPageRing = 140;
+ constexpr uint32_t kPageTitle = 280;                // 32 bytes
+@@ -440,24 +444,20 @@ constexpr uint32_t kPageName = 312;                 // 10 characters of 16 bits
+ constexpr uint32_t kPageIcon = 332;                 // 256 x 64 RGB5A3, at 32 bytes
+ constexpr uint32_t kIconWidth = 256;
+ constexpr uint32_t kIconHeight = 64;
+-constexpr uint32_t kPageButtons = kPageIcon + kIconWidth * kIconHeight * 2 + 32;  // two, 160 apart
+-constexpr uint32_t kButtonHolderSize = 160;
+-constexpr uint32_t kPagePressed = kPageButtons + 2 * kButtonHolderSize;
+-constexpr uint32_t kPageCover = kPagePressed + kButtonHolderSize;  // a background over the map
+-constexpr uint32_t kPageSize = kPageCover + kButtonHolderSize;
++constexpr uint32_t kPageCover = kPageIcon + kIconWidth * kIconHeight * 2 + 32;
++constexpr uint32_t kPageSize = kPageCover + 160;
+ constexpr uint32_t kHolderVisible = 0x8019E218u;  // (holder, on)
+ constexpr uint32_t kHolderAlpha = 0x8019E42Cu;    // (holder, 0 to 255)
+ constexpr uint32_t kTabTitles = 0x803F4BB0u;      // the menu's: each tab's name, a message number
+ constexpr int kRingIcon = 1;                        // the round icon's animation (1 the Rucksack's)
+-constexpr uint32_t kTitleMessage = 91;              // "Rucksack": the title's size and colour
+ constexpr uint32_t kFriendsMessage = 132;           // "Friends", in the disc's language
+ // The icon's picture in a material: lyt::Material +0x40 its GX memory, whose first TexMap starts
+ // with the image (then the palette, the width and the height, 16 bits each).
+ constexpr uint32_t kPaneMaterial = 0x28;
+ constexpr uint32_t kMaterialGxMemory = 0x40;
+-// Where the map goes inside the page: under the ring, as shares of the picture (left, top, width,
+-// height). It keeps the map's shape.
+-constexpr float kMapInset[4] = {0.1339f, 0.2321f, 0.7321f, 0.7321f};
++// Where the map goes inside the page: under the ring, with room at its right for the zoom buttons, as
++// shares of the picture (left, top, width, height). It keeps the map's shape.
++constexpr float kMapInset[4] = {49.0f / 640.0f, 104.0f / 448.0f, 0.66f, 0.66f};
+ uint32_t g_ring = 0;                                // the block, 0 when there is none
+ bool g_ringIcon = false;                            // the map's icon is in
+ int g_ringState = 0;                                // 0 none, 1 loading, 2 made, 3 not to be made
+@@ -477,44 +477,27 @@ void ToMap(float& x, float& y) {
+ 
+ void FreeRing(CpuContext* ctx) {
+     if (g_ringState == 2 && g_ring != 0) {
+-        for (uint32_t holder : {kPageBackground, kPageRing, kPageButtons, kPageButtons + kButtonHolderSize, kPagePressed, kPageCover}) {
++        for (uint32_t holder : {kPageBackground, kPageRing, kPageCover}) {
+             CallGame(ctx, kHolderFree, g_ring + holder);
+         }
+         CallGame(ctx, kGameDelete, g_ring);
+     }
+     if (g_ringState == 1 || g_ringState == 2) {
+-        std::array<uint32_t, 4> list = {kBackgroundPackage, kRingPackage, kButtonPackage, kPressedPackage};
++        std::array<uint32_t, 4> list = {kBackgroundPackage, kRingPackage, 0, 0};
+         CallGame(ctx, kFreePackages, UINT32_MAX, kPagePackageCount, &list);
+     }
+     g_ring = 0;
+     g_ringState = 0;
+ }
+ 
+-// The map's name, in the disc's language, told by how it calls the Friends' page.
+ // The disc's language, from the menu's word for "Friends": 0 English, 1 Spanish, 2 French, 3 German,
+ // 4 Italian.
+ int Language(CpuContext* ctx) {
+-    const uint32_t r13 = ctx->gpr[13];
+-    uint32_t head = 0, entries = 0, text = 0;
+-    if (!Read32(r13 - 26664, head) || !Read32(r13 - 26660, entries) || !Read32(r13 - 26652, text)) {
+-        return 0;
+-    }
+-    if (static_cast<int16_t>(Memory::Read16(head + 4)) <= static_cast<int16_t>(kFriendsMessage)) {
+-        return 0;
+-    }
+-    const uint32_t at = text + 2 * Memory::Read32(entries + 8 * kFriendsMessage);
+-    std::string friends;
+-    for (uint32_t k = 0; k < 12; ++k) {
+-        const uint16_t c = Memory::Read16(at + 2 * k);
+-        if (c == 0 || c >= 128) {
+-            break;
+-        }
+-        friends += static_cast<char>(c);
+-    }
+-    if (friends == "Amigos") return 1;
+-    if (friends == "Amis") return 2;
+-    if (friends == "Freunde") return 3;
+-    if (friends == "Amici") return 4;
++    const std::u16string friends = GameWords(ctx, kFriendsMessage);
++    if (friends == u"Amigos") return 1;
++    if (friends == u"Amis") return 2;
++    if (friends == u"Freunde") return 3;
++    if (friends == u"Amici") return 4;
+     return 0;
+ }
+ 
+@@ -606,7 +589,6 @@ constexpr uint32_t kRingRate = 23432;   // below r2: what the menu animates the
+ constexpr uint32_t kRingSpeed = 23424;  // below r2: a speed of 1
+ constexpr int kRollThroughFirst = 8;    // from the fourth icon round to the first (0.75 to 1)
+ constexpr int kRollToSecond = 2;        // from the first icon to the second (0 to 0.25)
+-constexpr int kRollFrames = 13;
+ constexpr int kArrowFrames = 6;
+ 
+ void TurnRing(CpuContext* ctx, uint32_t ring, int turn, int roll) {
+@@ -624,104 +606,9 @@ void ArrowBack(CpuContext* ctx, uint32_t ring, int turn) {
+ int g_arrowFrames = 0;  // on the map's ring: frames until the lit arrow goes back
+ int g_arrowTurn = 0;
+ 
+-// A pane's rectangle on the 640 x 448 picture, in the layouts' units (as ReadPanes reads them), seen
+-// or not.
+-bool PaneRect(uint32_t pane, float& left, float& top, float& right, float& bottom) {
+-    if (pane == 0) {
+-        return false;
+-    }
+-    const float w = std::fabs(ReadFloat(pane + kPaneSize) * ReadFloat(pane + kPaneGlobalMtx + 0x00));
+-    const float h = std::fabs(ReadFloat(pane + kPaneSize + 4) * ReadFloat(pane + kPaneGlobalMtx + 0x14));
+-    const float x = ReadFloat(pane + kPaneGlobalMtx + 0x0C);
+-    const float y = ReadFloat(pane + kPaneGlobalMtx + 0x1C);
+-    uint8_t base = 4;
+-    MemoryInline::TryReadMappedScalar(pane + kPaneBasePosition, base);
+-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) || w < 0.5f || h < 0.5f) {
+-        return false;
+-    }
+-    left = kScreenWidth * 0.5f + x - w * 0.5f * static_cast<float>(base % 3);
+-    top = kScreenHeight * 0.5f - (y + h * 0.5f * static_cast<float>(base / 3));
+-    right = left + w;
+-    bottom = top + h;
+-    return true;
+-}
+-
+-// A window pane of a holder of the mod's (a layout of one window) put round a rectangle in the
+-// layouts' units. `scale` makes the window's corners and border smaller than the game's (a window
+-// keeps its corners whole only when it is at least as big as two of them); `grow` is how much of
+-// the window is drawn outside its frame (the selection frame's is drawn well inside its pane).
+-void PutWindow(uint32_t holder, const char* name, float left, float top, float right, float bottom, float scale,
+-               float grow) {
+-    uint32_t layout = 0, root = 0;
+-    if (!Read32(holder + kLayoutOfEntry, layout) || layout == 0 || !Read32(layout + kLayoutRootPane, root) || root == 0) {
+-        return;
+-    }
+-    int budget = 16;
+-    const uint32_t pane = FindPane(root, name, 0, budget);
+-    if (pane == 0) {
+-        return;
+-    }
+-    WriteFloat(pane + kPaneTranslate, (left + right) * 0.5f - kScreenWidth * 0.5f);
+-    WriteFloat(pane + kPaneTranslate + 4, kScreenHeight * 0.5f - (top + bottom) * 0.5f);
+-    WriteFloat(pane + kPaneScale, scale);
+-    WriteFloat(pane + kPaneScale + 4, scale);
+-    WriteFloat(pane + kPaneSize, (right - left) / scale + grow);
+-    WriteFloat(pane + kPaneSize + 4, (bottom - top) / scale + grow);
+-}
+-
+-// The map guide's two zoom rows as buttons to touch: each in a small message window of the game's
+-// (menu_CMN_000_mesW), the two of one width, in place of the guide's frame; the one touched has the
+-// menu's selection frame round it for a moment.
+-struct Rect {
+-    float left, top, right, bottom;
+-};
+-constexpr float kButtonScale = 0.4f;
+-constexpr float kPressedScale = 0.6f;
+-constexpr float kPressedGrow = 36.0f;    // CMN_000_select: an 88 frame round a 48 slot, with a margin
+-constexpr float kButtonPadLeft = 8.0f;   // room round the row's button and words
+-constexpr float kButtonPadRight = 4.0f;
+-constexpr float kButtonGap = 1.5f;       // half the space between the two buttons (the rows touch)
+-constexpr int kPressedFrames = 8;
+-std::array<Rect, 2> g_mapButtons{};
+-bool g_mapButtonsOn = false;
+-int g_pressedButton = 0;
+-int g_pressedFrames = 0;
+-std::vector<uint32_t> g_buttonEntries;  // the buttons' holders queued this frame
+-uint32_t g_guideEntry = 0;              // the layer list's entry of the guide's layout
+-int g_guideLayer = 2;
+-
+-void PlaceMapButtons() {
+-    g_mapButtonsOn = false;
+-    float fl, ft, fr, fb;
+-    std::array<Rect, 2> rows{};
+-    if (!PaneRect(FindPane("MAP_000_w_help"), fl, ft, fr, fb) ||
+-        !PaneRect(FindPane("Icon_03_keyhelp"), rows[0].left, rows[0].top, rows[0].right, rows[0].bottom) ||
+-        !PaneRect(FindPane("Icon_04_keyhelp"), rows[1].left, rows[1].top, rows[1].right, rows[1].bottom)) {
+-        return;
+-    }
+-    const float left = std::min(rows[0].left, rows[1].left) - kButtonPadLeft;
+-    const float right = fr - kButtonPadRight;
+-    if (right - left < 24.0f) {
+-        return;
+-    }
+-    for (int i = 0; i < 2; ++i) {
+-        g_mapButtons[i] = {left, rows[i].top + kButtonGap, right, rows[i].bottom - kButtonGap};
+-        const Rect& r = g_mapButtons[i];
+-        PutWindow(g_ring + kPageButtons + kButtonHolderSize * i, "CMN_000_mesW", r.left, r.top, r.right, r.bottom,
+-                  kButtonScale, 0.0f);
+-    }
+-    const Rect& pressed = g_mapButtons[g_pressedButton];
+-    PutWindow(g_ring + kPagePressed, "CMN_000_select", pressed.left, pressed.top, pressed.right, pressed.bottom,
+-              kPressedScale, kPressedGrow);
+-    if (g_pressedFrames > 0) {
+-        --g_pressedFrames;
+-    }
+-    g_mapButtonsOn = true;
+-}
+-
+ // Once a frame on the map, once it is open: the page's layouts loaded, made, then updated.
+ void RingStep(CpuContext* ctx) {
+-    std::array<uint32_t, 4> list = {kBackgroundPackage, kRingPackage, kButtonPackage, kPressedPackage};
++    std::array<uint32_t, 4> list = {kBackgroundPackage, kRingPackage, 0, 0};
+     if (g_ringState == 0) {
+         for (uint32_t i = 0; i < kPagePackageCount; ++i) {
+             CallGame(ctx, kLoadPackage, list[i]);
+@@ -741,7 +628,7 @@ void RingStep(CpuContext* ctx) {
+         for (uint32_t i = 0; i < kPageIcon; i += 4) {
+             Memory::Write32(g_ring + i, 0);
+         }
+-        for (uint32_t i = kPageButtons; i < kPageSize; i += 4) {
++        for (uint32_t i = kPageCover; i < kPageSize; i += 4) {
+             Memory::Write32(g_ring + i, 0);
+         }
+         const uint32_t r2 = ctx->gpr[2];
+@@ -754,12 +641,6 @@ void RingStep(CpuContext* ctx) {
+         }
+         CallGame(ctx, kHolderBuild, kBackgroundPackage, background);
+         CallGame(ctx, kHolderBuild, kRingPackage, ring);
+-        for (uint32_t button : {kPageButtons, kPageButtons + kButtonHolderSize}) {
+-            CallGame(ctx, kHolderMake, g_ring + button);
+-            CallGame(ctx, kHolderBuild, kButtonPackage, g_ring + button);
+-        }
+-        CallGame(ctx, kHolderMake, g_ring + kPagePressed);
+-        CallGame(ctx, kHolderBuild, kPressedPackage, g_ring + kPagePressed);
+         CallGame(ctx, kHolderMake, g_ring + kPageCover);
+         CallGame(ctx, kHolderBuild, kBackgroundPackage, g_ring + kPageCover);
+         CallGame(ctx, kHolderShow, g_ring + kPageCover, 1, nullptr, 0, speed);
+@@ -768,7 +649,7 @@ void RingStep(CpuContext* ctx) {
+         CallGame(ctx, kTitleMake, g_ring + kPageTitle, kTitlePane, nullptr, ring);
+         Memory::Write32(g_ring + kPageTitle + kTitleLayer, kRingLayer);
+         CallGame(ctx, kHolderShow, background, 1, nullptr, 0, speed);
+-        CallGame(ctx, kTitleSet, g_ring + kPageTitle, kTitleMessage);
++        CallGame(ctx, kTitleSet, g_ring + kPageTitle, Memory::Read32(kTabTitles));  // for its size and colour
+         const char* name = MapName(ctx);
+         for (uint32_t i = 0; i < 10; ++i) {
+             const char c = name[std::min<size_t>(i, std::strlen(name))];
+@@ -792,8 +673,7 @@ void RingStep(CpuContext* ctx) {
+         }
+         CallGame(ctx, kHolderVisible, g_ring + kPageCover, CoverAlpha() > 0 ? 1u : 0u);
+         CallGame(ctx, kHolderAlpha, g_ring + kPageCover, static_cast<uint32_t>(CoverAlpha()));
+-        PlaceMapButtons();
+-        for (uint32_t holder : {kPageBackground, kPageRing, kPageButtons, kPageButtons + kButtonHolderSize, kPagePressed, kPageCover}) {
++        for (uint32_t holder : {kPageBackground, kPageRing, kPageCover}) {
+             CallGame(ctx, kHolderUpdate, g_ring + holder);
+         }
+     }
+@@ -858,7 +738,7 @@ void MenuRollStep(CpuContext* ctx) {
+             const char c = text[std::min<size_t>(i, std::strlen(text))];
+             Memory::Write16(name + 2 * i, static_cast<uint16_t>(static_cast<unsigned char>(c)));
+         }
+-        CallGame(ctx, kTitleSet, g_menu + kMenuTitle, kTitleMessage);
++        CallGame(ctx, kTitleSet, g_menu + kMenuTitle, Memory::Read32(kTabTitles));
+         Memory::Write32(g_menu + kMenuTitle, name);
+         g_menuName = name;
+         // The menu puts the lit arrow back itself.
+@@ -897,8 +777,7 @@ void Destroy(CpuContext* ctx, bool keepRing = false) {
+     if (!keepRing) {
+         FreeRing(ctx);
+     }
+-    FreeWindow(ctx);
+-    ForgetLift();
++    CloseQuestion();
+     DestroyOf(ctx, g_page, g_menu, g_step);
+ }
+ 
+@@ -932,13 +811,16 @@ void RememberPage() {
+     uint32_t tab = 0;
+     g_resumePage = g_page;
+     g_resumeTab = g_page == Page::Menu && Read32(g_menu + kMenuTab, tab) && tab < 4 ? static_cast<int>(tab) : -1;
++    g_resumeSlot = CursorSlot();
+ }
+ 
++// Whether one of the game's modes has the screen. One of them (3) is only the player in the middle of
++// doing something (taking a tool out, using it, picking something up): the clock and the villagers wait
++// for it, and the mod's page stays, its presses waiting too (PlayerFree, Busy).
+ bool ModeRunning() {
+-    uint32_t running = 0;
+-    uint32_t menuId = 0;
+-    return !Read32(kModeRunning, running) || running != 0 || !Read32(kMenuManagerId, menuId) ||
+-           menuId != UINT32_MAX;
++    uint32_t running = 0, mode = 0, menuId = 0;
++    return !Read32(kModeRunning, running) || !Read32(kModeNumber, mode) || (running != 0 && mode != kPlayerActs) ||
++           !Read32(kMenuManagerId, menuId) || menuId != UINT32_MAX;
+ }
+ 
+ // -- What the menu drew this frame -----------------------------------------------------------------
+@@ -952,18 +834,36 @@ struct Drawn {
+     std::array<std::vector<uint32_t>, 4> inset;
+     uint32_t insetFirstWord = 0;
+     uint32_t insetEndWord = 0;
++    // Of the layouts: the question's window (the top layer's last), and the cursor's frames (and the
++    // counter under a stack).
++    std::vector<uint32_t> question;
++    std::vector<uint32_t> cursors;
++    // The mod's own shapes: over each layer's layouts, between the page's background and the map (its
++    // frame), and between the page and the question.
++    std::array<std::vector<AuroraSecondScreenShape>, 4> shapes;
++    std::vector<AuroraSecondScreenShape> underMap;
++    std::vector<AuroraSecondScreenShape> underQuestion;
++    // The item under the finger goes over all of the page: its card and the card's edge, the page's
++    // layouts with the cells, and each model list with items, with what it had in it (DrawDragged).
++    std::vector<AuroraSecondScreenShape> underDragged;
++    std::vector<AuroraSecondScreenShape> overDragged;
++    std::vector<uint32_t> cells;
++    std::vector<std::pair<uint32_t, uint32_t>> itemLists;
++    uint32_t cornerContents = 0;
+     bool valid = false;
+ };
+ Drawn g_drawn;
+ 
++bool Among(const std::vector<uint32_t>& entries, uint32_t entry) {
++    return std::find(entries.begin(), entries.end(), entry) != entries.end();
++}
++
+ uint16_t ListCount(uint32_t list) {
+     return Memory::Read16(list + kListCount);
+ }
+ 
+-// -- Touches ---------------------------------------------------------------------------------------
+-
+ struct Pane {
+-    float left, top, right, bottom;  // on the 640 x 448 picture
++    float left, top, right, bottom;  // in the layouts' units
+     std::string name;
+ };
+ 
+@@ -1020,40 +920,38 @@ void ReadPanes(uint32_t pane, int depth, int& budget) {
+     }
+ }
+ 
++bool Contains(const std::string& name, const char* part) {
++    std::string lower = name;
++    for (char& c : lower) {
++        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    }
++    return lower.find(part) != std::string::npos;
++}
++
+ void ReadAllPanes() {
+     g_panes.clear();
+     g_roots.clear();
+-    g_guideEntry = 0;
+     int budget = 3000;
+-    for (int layer = 0; layer < static_cast<int>(g_drawn.layouts.size()); ++layer) {
+-        for (uint32_t entry : g_drawn.layouts[layer]) {
++    for (const auto& layer : g_drawn.layouts) {
++        for (uint32_t entry : layer) {
+             uint32_t layout = 0;
+             uint32_t root = 0;
+-            if (Read32(entry + kLayoutOfEntry, layout) && layout != 0 && Read32(layout + kLayoutRootPane, root)) {
+-                const size_t first = g_panes.size();
+-                ReadPanes(root, 0, budget);
+-                g_roots.push_back(root);
+-                for (size_t i = first; i < g_panes.size(); ++i) {
+-                    if (g_panes[i].name == "Icon_03_keyhelp") {
+-                        g_guideEntry = entry;
+-                        g_guideLayer = layer;
+-                    }
++            if (Among(g_drawn.question, entry) || !Read32(entry + kLayoutOfEntry, layout) || layout == 0 ||
++                !Read32(layout + kLayoutRootPane, root)) {
++                continue;
++            }
++            const size_t first = g_panes.size();
++            ReadPanes(root, 0, budget);
++            g_roots.push_back(root);
++            for (size_t i = first; i < g_panes.size(); ++i) {
++                if (Contains(g_panes[i].name, "select") || g_panes[i].name == "updown_w") {
++                    g_drawn.cursors.push_back(entry);
+                 }
+             }
+         }
+     }
+ }
+ 
+-bool Contains(const std::string& name, const char* part) {
+-    std::string lower = name;
+-    for (char& c : lower) {
+-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+-    }
+-    return lower.find(part) != std::string::npos;
+-}
+-
+-// The menu's cursor: the smallest visible pane called a cursor (the tab bar has its own, larger
+-// marker, which the mod leaves out).
+ // The arrows beside the tab's name (cursorL, cursorR): previous and next tab.
+ bool IsTabArrow(const Pane& pane) {
+     return pane.name == "cursorL" || pane.name == "cursorR";
+@@ -1066,14 +964,10 @@ bool InSubTabRow(const Pane& pane) {
+ }
+ 
+ // The menu's cursor: the frame around what is chosen (CMN_000_select in every tab), or another pane
+-// named as a cursor.
+-bool LiftedCursor(const Pane*& cursor);
+-
++// named as a cursor, the smallest one (the tab bar has its own, larger marker, which the mod leaves
++// out).
+ const Pane* Cursor() {
+     const Pane* best = nullptr;
+-    if (LiftedCursor(best)) {
+-        return best;
+-    }
+     for (const Pane& pane : g_panes) {
+         if (Contains(pane.name, "select")) {
+             return &pane;
+@@ -1091,44 +985,584 @@ const Pane* Cursor() {
+     return best;
+ }
+ 
+-// The tab under a tap (TxtB_0n_tab and the like), -1 when none.
+-int TabAt(float x, float y) {
++const Pane* PaneNamed(const char* part) {
+     for (const Pane& pane : g_panes) {
+-        if (!Contains(pane.name, "tab") || InSubTabRow(pane) || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) {
+-            continue;
++        if (Contains(pane.name, part)) {
++            return &pane;
+         }
+-        for (size_t i = 0; i < pane.name.size(); ++i) {
+-            if (pane.name[i] >= '0' && pane.name[i] <= '9') {
+-                const int number = std::atoi(pane.name.c_str() + i);
+-                if (number >= 0 && number < 4) {
+-                    return number;
+-                }
+-                break;
+-            }
++    }
++    return nullptr;
++}
++
++// The tab whose page shows, which is not yet the one turned to while the page goes: the menu keeps
++// its four pages at +0x6B14, the one in use at +0x6B28 and, while the background goes over it, the
++// old one at +0x6B24. -1 on the map or with no menu.
++constexpr uint32_t kMenuPages = 0x6B14u;
++constexpr uint32_t kMenuOldPage = 0x6B24u;
++constexpr uint32_t kMenuNewPage = 0x6B28u;
++
++int ShownTab() {
++    uint32_t state = 0, shown = 0;
++    if (g_page != Page::Menu || g_menu == 0 || g_step != 2 || !Read32(g_menu + kMenuState, state)) {
++        return -1;
++    }
++    if (state != kMenuCovering || !Read32(g_menu + kMenuOldPage, shown) || shown == 0) {
++        Read32(g_menu + kMenuNewPage, shown);
++    }
++    for (int tab = 0; tab < 4; ++tab) {
++        uint32_t page = 0;
++        if (Read32(g_menu + kMenuPages + 4 * static_cast<uint32_t>(tab), page) && page == shown && page != 0) {
++            return tab;
+         }
+     }
+     return -1;
+ }
+ 
++// How much of the page shows as it goes under the background or comes from under it, from 0 to 1: the
++// mod's shapes and words go with it.
++float PageShown() {
++    int covered = CoverAlpha();
++    uint32_t state = 0, frame = 0;
++    if (g_page == Page::Menu && g_menu != 0 && Read32(g_menu + kMenuState, state) &&
++        Read32(g_menu + kMenuCoverFrame, frame)) {
++        const int alpha = static_cast<int>(255 * std::min(frame, 10u) / 10);
++        if (state == kMenuCovering) {
++            covered = std::max(covered, alpha);
++        } else if (state == kMenuUncovering) {
++            covered = std::max(covered, 255 - alpha);
++        }
++    }
++    return 1.0f - static_cast<float>(covered) / 255.0f;
++}
++
++// -- The mod's words ---------------------------------------------------------------------------------
++// 0x8022304C(layer, x, y, text, width, height) adds a word to the frame's list in the style at
++// 0x805F1688 (its colour at +4), which it puts back to white after. Words are placed on a 640 x 480
++// picture from its top left: 16 below the layouts' units. 0x80222FA0(text, width, 1) tells how wide the
++// game draws it.
++constexpr uint32_t kAddWord = 0x8022304Cu;
++constexpr uint32_t kWordsWidth = 0x80222FA0u;
++constexpr uint32_t kWordColour = 0x805F168Cu;
++constexpr float kWordsBelowLayout = 16.0f;
++constexpr int kLetterWidth = 17;       // the letters' size, as the menu's descriptions
++constexpr float kLetterShape = 24.0f / 17.0f;
++constexpr uint32_t kBrown = 0x4F3030FFu;  // the menu's own words' colour
++constexpr uint32_t kWhite = 0xFFFFFFFFu;
++
++// Words for a call, in the free part of its frame (CallGame).
++uint32_t PutWords(const CpuContext* ctx, const std::u16string& words) {
++    const uint32_t at = CallFrame(ctx) + 0x80u;
++    const size_t length = std::min<size_t>(words.size(), 64);
++    for (size_t i = 0; i < length; ++i) {
++        Memory::Write16(at + 2 * static_cast<uint32_t>(i), words[i]);
++    }
++    Memory::Write16(at + 2 * static_cast<uint32_t>(length), 0);
++    return at;
++}
++
++float WordsWidth(CpuContext* ctx, const std::u16string& words, int letter) {
++    const uint32_t width = CallGame(ctx, kWordsWidth, PutWords(ctx, words), static_cast<uint32_t>(letter), nullptr, 1);
++    return static_cast<float>(width);
++}
++
++// A colour (0xRRGGBBAA) as much of itself as `shown` says.
++uint32_t Faded(uint32_t colour, float shown) {
++    return (colour & 0xFFFFFF00u) | static_cast<uint32_t>(static_cast<float>(colour & 0xFFu) * std::clamp(shown, 0.0f, 1.0f));
++}
++
++// Words whose left end and middle line are at (x, y) on the picture. With an edge they are drawn as the
++// game draws the words it puts over a picture: four times in the edge's colour, a point off each way,
++// and once on top.
++void AddWords(CpuContext* ctx, uint32_t layer, float x, float y, const std::u16string& words, int letter,
++              uint32_t colour, uint32_t edge) {
++    const int height = static_cast<int>(static_cast<float>(letter) * kLetterShape + 0.5f);
++    const int left = static_cast<int>(x + 0.5f);
++    const int top = static_cast<int>(LayoutY(y) + kWordsBelowLayout - static_cast<float>(height) * 0.5f + 0.5f);
++    auto add = [&](int dx, int dy, uint32_t as) {
++        Memory::Write32(kWordColour, as);
++        CallGame(ctx, kAddWord, layer, static_cast<uint32_t>(left + dx), nullptr, static_cast<uint32_t>(top + dy), 0.0,
++                 PutWords(ctx, words), static_cast<uint32_t>(letter), false, static_cast<uint32_t>(height));
++    };
++    if ((edge & 0xFFu) != 0) {
++        for (const auto& [dx, dy] : {std::pair{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) {
++            add(dx, dy, edge);
++        }
++    }
++    add(0, 0, colour);
++}
++
++// What a row of the page's button guide says, nothing when it is empty (the game puts an ideographic
++// space there).
++std::u16string GuideRowWords(uint32_t row) {
++    uint32_t text = 0;
++    if (g_guide == 0 || !Read32(g_guide + kGuideWords + kGuideWordsSize * row, text) || text == 0) {
++        return {};
++    }
++    const std::u16string words = ReadWords(text);
++    return words == u"\u3000" ? std::u16string() : words;
++}
++
++// -- The mod's shapes --------------------------------------------------------------------------------
++// What the finger can press looks like it: a button that stands out, with a picture of what it does and
++// the game's word for it, which goes in under the finger (AuroraSecondScreenDrawShape draws them).
++
++// On the 640 x 448 picture.
++struct Rect {
++    float left = 0, top = 0, right = 0, bottom = 0;
++    bool Has(float x, float y, float slack = 0.0f) const {
++        return x >= left - slack && x <= right + slack && y >= top - slack && y <= bottom + slack;
++    }
++    float MiddleX() const { return (left + right) * 0.5f; }
++    float MiddleY() const { return (top + bottom) * 0.5f; }
++};
++
++// A flat box with round corners; sizes in the picture's rows. A clear face leaves only its border.
++AuroraSecondScreenShape Box(const Rect& at, float radius, uint32_t face, float border = 0.0f, uint32_t borderColour = 0) {
++    AuroraSecondScreenShape shape{};
++    shape.left = at.left / kScreenWidth;
++    shape.top = at.top / kScreenHeight;
++    shape.width = (at.right - at.left) / kScreenWidth;
++    shape.height = (at.bottom - at.top) / kScreenHeight;
++    for (float& corner : shape.radius) {
++        corner = radius / kScreenHeight;
++    }
++    shape.borderWidth = border / kScreenHeight;
++    shape.border = borderColour;
++    shape.faceTop = shape.faceBottom = face;
++    shape.front = (face & 0xFFu) == 0xFFu ? face : 0;
++    shape.opacity = 1.0f;
++    return shape;
++}
++
++// The menu's own colours: its boxes' green, their dark edge and their pale page.
++constexpr uint32_t kPageGreen = 0xAFD400FFu;
++constexpr uint32_t kPageEdge = 0x48562FFFu;
++constexpr uint32_t kPagePale = 0xEDF6B2FFu;
++constexpr float kPageEdgeWidth = 1.8f;
++
++struct Look {
++    uint32_t top, bottom, front, border;
++};
++constexpr Look kGreenLook{0x96D23EFFu, 0x529C1EFFu, 0x2E6610FFu, 0x26400EFFu};
++constexpr Look kRedLook{0xF07054FFu, 0xCC3A28FFu, 0x8A1E14FFu, 0x541810FFu};
++constexpr Look kBlueLook{0x70BCE4FFu, 0x3282BEFFu, 0x1A5486FFu, 0x103252FFu};
++constexpr Look kOrangeLook{0xFFC84CFFu, 0xF0961CFFu, 0xAE600AFFu, 0x603608FFu};
++constexpr Look kGreyLook{0xD2D0BCFFu, 0xA8A690FFu, 0x7C7A68FFu, 0x5A584AFFu};  // nothing to do now
++
++enum class Do { Press, Hold, PutAway, ThrowAway, Answer, Zoom };
++
++struct Button {
++    Rect at;
++    Do what = Do::Press;
++    uint64_t action = 0;  // Press and Zoom: the game's button; Answer: which one
++    const Look* look = &kGreenLook;
++    AuroraSecondScreenIcon icon = AURORA_SECOND_SCREEN_ICON_NONE;
++    std::u16string words;
++    uint32_t layer = 1;
++    bool on = true;       // there is something for it to do
++    bool refused = false; // it can be touched, but the game will only say that it cannot be done
++    bool repeats = false; // held down, it goes on
++    bool Is(const Button& other) const {
++        return what == other.what && action == other.action && layer == other.layer;
++    }
++};
++// This frame's, as they were drawn.
++std::vector<Button> g_buttons;
++
++// The button under the finger since it went down, and one that a quick touch let go of, which stays in a
++// moment longer so that it is seen.
++Button g_held;
++bool g_holding = false;
++bool g_heldInside = false;
++Button g_let;
++int g_letFrames = 0;
++constexpr int kLetFrames = 5;
++constexpr float kButtonSlack = 6.0f;  // a finger is wider than what it means to touch
++
++bool PressedIn(const Button& button) {
++    return button.on && ((g_holding && g_heldInside && button.Is(g_held)) || (g_letFrames > 0 && button.Is(g_let)));
++}
++
++constexpr float kButtonRadius = 11.0f;
++constexpr float kButtonBorder = 1.7f;
++constexpr float kButtonFront = 4.0f;    // how far it stands out, and goes in when it is touched
++constexpr float kButtonIcon = 22.0f;
++constexpr float kButtonGap = 8.0f;      // between its picture and its words
++constexpr float kButtonMargin = 10.0f;  // at its ends
++
++// Draws it (its words too, in its layer), and makes it one to touch.
++void AddButton(CpuContext* ctx, const Button& button, float shown) {
++    if (shown <= 0.0f) {
++        return;
++    }
++    const bool in = PressedIn(button);
++    const Look& look = button.on && !button.refused ? *button.look : kGreyLook;
++    Rect at = button.at;
++    at.top += in ? kButtonFront - 1.0f : 0.0f;
++    AuroraSecondScreenShape shape = Box(at, kButtonRadius, look.top, kButtonBorder, look.border);
++    auto darker = [](uint32_t colour) {
++        uint32_t dark = colour & 0xFFu;
++        for (int shift : {8, 16, 24}) {
++            dark |= ((colour >> shift & 0xFFu) * 4 / 5) << shift;
++        }
++        return dark;
++    };
++    shape.faceTop = in ? darker(look.top) : look.top;
++    shape.faceBottom = in ? darker(look.bottom) : look.bottom;
++    shape.front = look.front;
++    if (!in) {
++        shape.frontHeight = kButtonFront / kScreenHeight;
++        shape.shine = 0.5f;
++        shape.shadow = 0.36f;
++        shape.shadowDrop = 2.4f / kScreenHeight;
++        shape.shadowBlur = 3.4f / kScreenHeight;
++    }
++    shape.opacity = shown;
++
++    // Its picture and its words side by side in its middle, the words smaller when they are too long.
++    const float middleY = at.MiddleY() - (in ? 0.0f : kButtonFront * 0.5f);
++    const float icon = button.icon == AURORA_SECOND_SCREEN_ICON_NONE ? 0.0f
++                       : button.words.empty()                         ? std::min((button.at.bottom - button.at.top) * 0.7f, 32.0f)
++                                                                      : kButtonIcon;
++    const float gap = icon > 0.0f && !button.words.empty() ? kButtonGap : 0.0f;
++    int letter = kLetterWidth;
++    float width = button.words.empty() ? 0.0f : WordsWidth(ctx, button.words, letter);
++    while (letter > 11 && width > at.right - at.left - 2.0f * kButtonMargin - icon - gap) {
++        width = WordsWidth(ctx, button.words, --letter);
++    }
++    const float left = at.MiddleX() - (icon + gap + width) * 0.5f;
++    shape.icon = button.icon;
++    shape.iconX = (left + icon * 0.5f) / kScreenWidth;
++    shape.iconY = middleY / kScreenHeight;
++    shape.iconSize = icon / kScreenHeight;
++    shape.iconBorder = 1.5f / kScreenHeight;
++    g_drawn.shapes[button.layer].push_back(shape);
++    if (!button.words.empty()) {
++        AddWords(ctx, button.layer, left + icon + gap, middleY, button.words, letter, Faded(kWhite, shown),
++                 Faded(look.border, shown));
++    }
++    g_buttons.push_back(button);
++}
++
++// -- What the menu asks --------------------------------------------------------------------------------
++// The menu asks in the talks' question window, an object of its own: its state (0 closed, 1 opening, 2
++// and 3 waiting for an answer, 4 closing), the choice its cursor is on, how many there are, and a word
++// that makes it take that choice as A does. While it was the mod's menu that asked, it is drawn on the
++// second screen, its choices as buttons, and not on the main one. The controller can answer it too.
++constexpr uint32_t kQuestion = 0x805B8E4Cu;
++constexpr uint32_t kQuestionChoicesText = kQuestion + 0x114u;  // the message with the choices, one a line
++constexpr uint32_t kQuestionWindow = kQuestion + 0x85ECu;
++constexpr uint32_t kQuestionWords = kQuestion + 0x86C4u;
++constexpr uint32_t kQuestionCount = kQuestion + 0x10CB4u;
++constexpr uint32_t kQuestionChoice = kQuestion + 0x10CB8u;
++constexpr uint32_t kQuestionState = kQuestion + 0x10CBCu;
++constexpr uint32_t kQuestionTaken = kQuestion + 0x10CD0u;
++constexpr uint32_t kDrawTalkWindow = 0x801BAF44u;  // (window, layer)
++constexpr uint32_t kDrawTalkWords = 0x801CF06Cu;   // (words)
++constexpr uint32_t kQuestionLayer = 3;
++constexpr uint32_t kMessageMagic = 0x4D534742u;    // "MSGB": its words from +0x18 on, their bytes at +0x1C
++constexpr uint32_t kDecideSound = 13;
++bool g_questionOurs = false;  // the question window was made by the mod's menu
++int g_answer = -1;            // the choice touched
++
++bool Asking() {
++    uint32_t state = 0;
++    return g_questionOurs && Read32(kQuestionState, state) && state != 0;
++}
++
++bool WaitingForAnswer() {
++    uint32_t state = 0;
++    return g_questionOurs && Read32(kQuestionState, state) && (state == 2 || state == 3);
++}
++
++std::vector<std::u16string> QuestionChoices() {
++    std::vector<std::u16string> choices;
++    uint32_t message = 0, magic = 0, first = 0, bytes = 0;
++    if (!Read32(kQuestionChoicesText, message) || !Read32(message, magic) || magic != kMessageMagic ||
++        !Read32(message + 0x18, first) || !Read32(message + 0x1C, bytes)) {
++        return choices;
++    }
++    uint32_t at = message + first;
++    const uint32_t end = at + std::min(bytes, 256u);
++    while (at < end && choices.size() < 5) {
++        const std::u16string words = ReadWords(at, (end - at) / 2);
++        at += 2 * static_cast<uint32_t>(words.size() + 1);
++        if (!words.empty()) {
++            choices.push_back(words);
++        }
++    }
++    return choices;
++}
++
++// The player is in the middle of something that takes a while, or the game itself asks something (to eat
++// what is in the hand or to put it down): the page is there but cannot be used, and shows it in grey.
++bool Busy() {
++    uint32_t state = 0;
++    return g_busyFrames > kBusyFrames || (!g_questionOurs && Read32(kQuestionState, state) && state != 0);
++}
++
++void TakeChoice(uint32_t choice) {
++    Memory::Write32(kQuestionChoice, choice);
++    Memory::Write32(kQuestionTaken, 1);
++}
++
++// The menu goes with its question still up (a talk or an event starts): the last choice (No) is taken
++// for it, and the window closes by itself.
++void CloseQuestion() {
++    uint32_t choices = 0;
++    if (Asking() && Read32(kQuestionCount, choices)) {
++        TakeChoice(choices > 0 ? choices - 1 : 0);
++    }
++    g_answer = -1;
++}
++
++// Once a frame: the choice touched.
++void AnswerStep(CpuContext* ctx) {
++    if (g_answer >= 0 && WaitingForAnswer()) {
++        TakeChoice(static_cast<uint32_t>(g_answer));
++        CallGame(ctx, kPlayMenuSound, kDecideSound);
++    }
++    g_answer = -1;
++}
++
++// -- The rucksack --------------------------------------------------------------------------------------
++// The rucksack's slots are in the game's data (r13 - 27296) at +0x55D5C, 4 bytes each (the item in the
++// top 16 bits, -1 for none), in the order of the page's grid (MAIN_000_p: 10 x 3 cells of 48). What the
++// player holds is one of them, its number at +0x55D58 (-1 none). The tool ring (D-pad down) puts one in
++// the hand as the mod does: 0x8011203C(slot), then the player's (0x800F416C) virtual +0x54 with the item
++// (0x80107B4C's top 16 bits), 1, 1, 1; -1, 0, 1, 1 empties the hand (0x8016A500). On the rucksack's page
++// the hand is a cell of its own above the grid.
++constexpr uint32_t kGameData = 27296;
++constexpr uint32_t kHandSlot = 0x55D58u;
++constexpr uint32_t kRucksack = 0x55D5Cu;
++constexpr int kRucksackSlots = 30;
++constexpr uint32_t kSlotsOwned = 0x8010EF78u;  // () -> how many slots the rucksack has
++constexpr uint32_t kSetHandSlot = 0x8011203Cu;
++constexpr uint32_t kCanThrowAway = 0x80156C0Cu;  // (item)
++constexpr uint32_t kHandItem = 0x80107B4Cu;
++constexpr uint32_t kPlayerObject = 0x800F416Cu;
++constexpr uint32_t kPlayerHold = 0x54u;
++// The grid and the hand's cell, in the layouts' units.
++constexpr float kGridLeft = 80.0f;
++constexpr float kGridTop = 135.0f;
++constexpr float kCell = 48.0f;
++constexpr int kGridColumns = 10;
++constexpr float kHandLeft = 541.0f;
++constexpr float kHandTop = 39.0f;
++constexpr int kNoChange = -2;
++uint32_t g_gameData = 0;       // r13 - 27296 holds it
++int g_slots = kRucksackSlots;  // how many the rucksack has
++int g_handWanted = kNoChange;  // a slot to hold, -1 an empty hand
++// The page's object in the menu's: its state machine (table 0x804A7448), where the item taken up came
++// from and its cursor (the column and the row, both).
++constexpr uint32_t kBagPage = 0x32Cu;
++constexpr uint32_t kBagState = kBagPage + 0x08u;
++constexpr uint32_t kBagNextState = kBagPage + 0x0Cu;  // the one it is to go to, -1 none
++constexpr uint32_t kBagFrom = kBagPage + 0x38u;
++constexpr uint32_t kBagCursor = kBagPage + 0x150u;
++constexpr uint32_t kBagChoosing = 4;      // nothing taken up: the only one that reads "Throw Away"
++constexpr uint32_t kBagMoving = 5;        // an item taken up
++constexpr uint32_t kBagHowMany = 6;       // how many of a stack: a counter under it, with left and right
++constexpr uint32_t kBagMovingPart = 7;    // that many of them taken up
++
++bool OnBagPage() {
++    return ShownTab() == 0;
++}
++
++int BagSlotAt(uint32_t at) {
++    uint32_t column = 0, row = 0;
++    if (!OnBagPage() || !Read32(g_menu + at, column) || !Read32(g_menu + at + 4, row) || column >= kGridColumns ||
++        row >= kRucksackSlots / kGridColumns) {
++        return -1;
++    }
++    return static_cast<int>(row * kGridColumns + column);
++}
++
++int CursorSlot() {
++    return BagSlotAt(kBagCursor);
++}
++
++// The slot of the item taken up, -1 when none is.
++int LiftedSlot() {
++    uint32_t state = 0;
++    if (!OnBagPage() || !Read32(g_menu + kBagState, state) || state < kBagMoving || state > kBagMovingPart) {
++        return -1;
++    }
++    return BagSlotAt(kBagFrom);
++}
++
++bool ChoosingHowMany() {
++    uint32_t state = 0;
++    return OnBagPage() && Read32(g_menu + kBagState, state) && state == kBagHowMany;
++}
++
++// The page's cursor goes to a slot at once, rather than step by step as the D-pad takes it. The page
++// writes what is under its cursor as it comes into its choosing state, so it comes into it again.
++void PlaceCursor(int slot) {
++    uint32_t state = 0, next = 0;
++    if (slot < 0 || slot >= kRucksackSlots || slot == CursorSlot() || !OnBagPage() || !Read32(g_menu + kBagState, state) ||
++        !Read32(g_menu + kBagNextState, next)) {
++        return;
++    }
++    Memory::Write32(g_menu + kBagCursor, static_cast<uint32_t>(slot % kGridColumns));
++    Memory::Write32(g_menu + kBagCursor + 4, static_cast<uint32_t>(slot / kGridColumns));
++    if (state == kBagChoosing && next == UINT32_MAX) {
++        Memory::Write32(g_menu + kBagNextState, kBagChoosing);
++    }
++}
++
++int SlotItem(int slot) {
++    uint32_t value = 0;
++    if (g_gameData == 0 || slot < 0 || slot >= kRucksackSlots || !Read32(g_gameData + kRucksack + 4 * slot, value)) {
++        return -1;
++    }
++    return static_cast<int16_t>(value >> 16);
++}
++
++int HandSlot() {
++    uint32_t slot = 0;
++    return g_gameData != 0 && Read32(g_gameData + kHandSlot, slot) ? static_cast<int32_t>(slot) : -1;
++}
++
++// The slot the page's buttons are for: the item taken up, or the one the cursor is on; -1 for none.
++int ChosenSlot() {
++    const int lifted = LiftedSlot();
++    const int slot = lifted >= 0 ? lifted : CursorSlot();
++    return SlotItem(slot) >= 0 ? slot : -1;
++}
++
++// Once a frame: the cursor back where it was, on a page made again.
++void ResumeSlotStep() {
++    uint32_t state = 0;
++    if (g_resumeSlot < 0 || !OnBagPage() || !Read32(g_menu + kBagState, state) || state < kBagChoosing) {
++        return;
++    }
++    if (g_resumeSlot < g_slots && state == kBagChoosing) {
++        PlaceCursor(g_resumeSlot);
++    }
++    g_resumeSlot = -1;
++}
++
++// The grid's cell under (x, y) on the picture, -1 none.
++int CellAt(float x, float y) {
++    const int column = static_cast<int>(std::floor((x - kGridLeft) / kCell));
++    const int row = static_cast<int>(std::floor((LayoutY(y) - kGridTop) / kCell));
++    const int slot = row * kGridColumns + column;
++    return column >= 0 && column < kGridColumns && row >= 0 && slot < g_slots ? slot : -1;
++}
++
++Rect CellRect(int slot) {
++    const float left = kGridLeft + kCell * static_cast<float>(slot % kGridColumns);
++    const float top = kGridTop + kCell * static_cast<float>(slot / kGridColumns);
++    return {left, PictureY(top), left + kCell, PictureY(top + kCell)};
++}
++
++Rect HandCell() {
++    return {kHandLeft, PictureY(kHandTop), kHandLeft + kCell, PictureY(kHandTop + kCell)};
++}
++
++// The hand's cell and its name, where an item is let go of to hold it.
++Rect g_hand{};
++
++bool InHand(float x, float y) {
++    return g_hand.Has(x, y, 8.0f);
++}
++
++// Once a frame: what is to be in the hand goes in it, as the tool ring does it.
++void HandStep(CpuContext* ctx) {
++    g_gameData = Memory::Read32(ctx->gpr[13] - kGameData);
++    if (g_page == Page::Menu) {
++        g_slots = std::clamp(static_cast<int>(CallGame(ctx, kSlotsOwned, 0)), 1, kRucksackSlots);
++    }
++    if (g_handWanted == kNoChange || !PlayerFree()) {
++        return;
++    }
++    const int slot = g_handWanted;
++    g_handWanted = kNoChange;
++    if (slot >= 0 && SlotItem(slot) < 0) {
++        return;
++    }
++    CallGame(ctx, kPlayMenuSound, kDecideSound);
++    CallGame(ctx, kSetHandSlot, static_cast<uint32_t>(slot), 0, nullptr, 0, 0.0, 0, 0, false);
++    const uint32_t player = CallGame(ctx, kPlayerObject, 0);
++    uint32_t table = 0, hold = 0;
++    if (player == 0 || !Read32(player, table) || !Read32(table + kPlayerHold, hold) || hold == 0) {
++        return;
++    }
++    if (slot >= 0) {
++        const int item = static_cast<int16_t>(CallGame(ctx, kHandItem, 0) >> 16);
++        CallGame(ctx, hold, player, static_cast<uint32_t>(item), nullptr, 1, 0.0, 1, 1, false);
++    } else {
++        CallGame(ctx, hold, player, UINT32_MAX, nullptr, 0, 0.0, 1, 1, false);
++    }
++}
++
++// -- Presses -------------------------------------------------------------------------------------------
++
+ // The presses the touches make, one at a time with a few frames between them (the menu wants each
+ // press to be new).
+ struct Press {
+-    uint64_t action;
++    uint64_t action;    // 0 for none: only the cursor's place
+     int framesAfter;
++    int slot = -1;      // where the rucksack's cursor is put first, -1 where it is
++    int backOuts = 0;   // how many times B may be pressed to come to where the page takes it
+ };
+ std::vector<Press> g_presses;
+ uint64_t g_pressedNow = 0;  // what the buttons say during this frame's update
+-// What the page asked the buttons for in its last update (and in this one, so far). A list with
+-// rows (Friends, Farm's) reads up and down only once it is gone into with A; till then the page
+-// reads the sub-tabs' left and right.
++// What the page asked the buttons for in its last update (and in this one, so far). Where it goes from
++// one thing to another it asks for none. A list with rows (Friends) reads up and down only once it is
++// gone into with A; till then the page reads the sub-tabs' left and right.
+ uint64_t g_readLast = 0;
+ uint64_t g_readNow = 0;
++uint64_t g_reads = 0;       // the last it asked for that was not nothing
++int g_unread = 0;           // frames the press waiting was not taken
+ int g_wait = 0;
++// The press made for this frame's update, which goes back to waiting when the page did not ask for it
++// (it asks for the tabs, say, only on a few of the frames in which it turns).
++Press g_made{};
++enum class Made { Nothing, Press, BackOut };
++Made g_madeNow = Made::Nothing;
++bool g_madeRead = false;
++// Turns of the page asked for while it was going to or from the map, made once it is there: next ones
++// positive, previous ones negative.
++int g_turnsAhead = 0;
++constexpr int kUnreadFrames = 120;
++constexpr int kBackOuts = 3;
++
++// A press the mod makes for itself (turning the menu to a tab, the map's zoom): it never turns the
++// page.
++constexpr uint64_t kOwnPress = 1ull << 63;
++
++void Queue(uint64_t action, int framesAfter = 4, int backOuts = 0) {
++    if (g_presses.size() < 16) {
++        g_presses.push_back({action, framesAfter, -1, backOuts});
++    }
++}
++
++void QueueAt(int slot, uint64_t action, int framesAfter = 4) {
++    if (g_presses.size() < 16) {
++        g_presses.push_back({action, framesAfter, slot, 0});
++    }
++}
++
++// Whether the page goes back within itself with B: it is in a list, a person's card or an item is taken
++// up. Where it is not, B closes the menu, which the mod would only make again. There a page reads the
++// menu's tabs (not yet on the first frame it is up) and left and right for its own.
++bool CanGoBack() {
++    if (g_page == Page::Map) {
++        return true;
++    }
++    const bool tabs = (g_reads & (kNextTab | kPreviousTab)) != 0;
++    const bool ownTabs = (g_reads & (g_direction[kLeft] | g_direction[kRight])) != 0 &&
++                         (g_reads & (g_direction[kUp] | g_direction[kDown])) == 0;
++    return (g_reads & kCancel) != 0 && !tabs && !ownTabs;
++}
+ 
+ // A tap being walked to.
+ struct Walk {
+     bool active = false;
+-    float x = 0, y = 0;
++    bool decide = true;      // A once there
++    float x = 0, y = 0;      // in the layouts' units
+     int steps = 0;
+     int lastDirection = -1;
+     float lastX = 0, lastY = 0;
+@@ -1144,123 +1578,407 @@ struct Finger {
+     std::chrono::steady_clock::time_point at;
+     bool moved = false;
+     bool longDone = false;
++    bool repeated = false;   // the button under it has already done it, held down
+     bool scrolling = false;  // dragged up or down over a list: it scrolls
+     float scrollY = 0;       // where the finger was at the last row it scrolled
+ };
+ Finger g_finger;
++int g_scrollRows = 0;  // how many rows the finger is ahead of the list, down it when positive
++int g_scrollTries = 0;
++constexpr int kDragHand = 100;  // what is dragged: a slot, or the hand
++int g_drag = -1;                // what the finger drags, -1 nothing
+ 
+-// The button of the bag's guide touched, till the bag can take it (GuideStep); 0 when none.
+-uint64_t g_guideWanted = 0;
+-int g_guideTries = 0;
++// -- What the mod draws of its own on each page --------------------------------------------------------
+ 
+-// A press the mod makes for itself (turning the menu to a tab, the map's guide): it never turns the
+-// page.
+-constexpr uint64_t kOwnPress = 1ull << 63;
++Rect Grown(const Rect& at, float by) {
++    return {at.left - by, at.top - by, at.right + by, at.bottom + by};
++}
+ 
+-void Queue(uint64_t action, int framesAfter = 4) {
+-    if (g_presses.size() < 16) {
+-        g_presses.push_back({action, framesAfter});
+-    }
+-}
+-
+-// The menu guide's rows left to touch (+ and -), as the menu drew them: a row shows when its words
+-// are there (each drawn five times, the last in white: the rest are its outline); an empty row's
+-// words are an ideographic space (U+3000), drawn as nothing. The rows sit
+-// 112 points apart from x 76, their button just left of their words, on the line at y 422.
+-constexpr float kGuideFirstX = 76.0f;
+-constexpr float kGuideStep = 112.0f;
+-constexpr float kGuideLineY = 423.0f;
+-constexpr uint32_t kWordX = 0x14u;
+-constexpr uint32_t kWordY = 0x18u;
+-constexpr uint32_t kWordEntryColour = 0x04u;
+-constexpr uint32_t kWordText = 0x24u;        // where its letters start in the frame's letters
+-constexpr uint32_t kWordLetters = 0x805EB688u;  // the frame's letters (UTF-16), as 0x8022304C keeps them
+-constexpr std::array<uint64_t, 2> kGuideRowButtons = {0x100, 0x4000};  // + (Change...), - (Throw Away...)
+-std::array<bool, 2> g_guideRowShown{};
+-
+-void ReadGuideRows(uint32_t first, uint32_t end) {
+-    g_guideRowShown = {};
+-    for (uint32_t w = first; w < end; ++w) {
+-        const uint32_t entry = kWords + kWordSize * w;
+-        const float x = static_cast<float>(static_cast<int32_t>(Memory::Read32(entry + kWordX)));
+-        const float y = static_cast<float>(static_cast<int32_t>(Memory::Read32(entry + kWordY)));
+-        if (Memory::Read32(entry + kWordEntryColour) != 0xFFFFFFFFu || std::fabs(y - kGuideLineY) > 4.0f) {
+-            continue;
+-        }
+-        const uint16_t letter = Memory::Read16(kWordLetters + 2 * Memory::Read32(entry + kWordText));
+-        if (letter == 0 || letter == 0x20 || letter == 0x3000) {
+-            continue;
+-        }
+-        for (size_t row = 0; row < g_guideRowShown.size(); ++row) {
+-            if (std::fabs(x - (kGuideFirstX + kGuideStep * row)) <= 4.0f) {
+-                g_guideRowShown[row] = true;
++// A cell of the mod's: a frame like the menu's boxes, and round corners over the square ones of what is
++// drawn in it (after it, the second one over it).
++constexpr float kSlotEdge = 3.0f;
++AuroraSecondScreenShape SlotUnder(const Rect& cell) {
++    return Box(Grown(cell, kSlotEdge), 7.0f, kPagePale, 1.6f, kPageEdge);
++}
++AuroraSecondScreenShape SlotOver(const Rect& cell) {
++    return Box(Grown(cell, 1.5f), 5.0f, 0, 1.6f, kPagePale);
++}
++AuroraSecondScreenShape Marked(const Rect& at, float radius) {
++    return Box(Grown(at, 2.6f), radius + 2.6f, 0, 2.6f, 0xFF9A1EFFu);
++}
++
++constexpr uint32_t kOkWords = 215;    // the game's messages
++constexpr uint32_t kBackWords = 216;
++
++// The D-pad's right and left: a page's own tabs, more and less.
++constexpr uint64_t kNextSubTab = 0x80000;
++constexpr uint64_t kPreviousSubTab = 0x40000;
++
++// The row of buttons under the page's boxes.
++constexpr float kPageLeft = 40.0f;
++constexpr float kPageRight = 599.6f;
++constexpr float kButtonsTop = 396.0f;
++constexpr float kButtonsBottom = 434.0f;
++
++Rect ButtonPlace(int number, int count, float width) {
++    const float step = count > 1 ? (kPageRight - kPageLeft - width) / static_cast<float>(count - 1) : 0.0f;
++    const float left = kPageLeft + step * static_cast<float>(number);
++    return {left, kButtonsTop, left + width, kButtonsBottom};
++}
++
++const Button* BinUnder(float x, float y) {
++    for (const Button& button : g_buttons) {
++        if (button.what == Do::ThrowAway && button.at.Has(x, y, kButtonSlack)) {
++            return &button;
++        }
++    }
++    return nullptr;
++}
++
++// The rucksack: the hand's cell, on a tab raised from the page's box as the other pages' own tabs are,
++// and what can be done with the item chosen. While an item is dragged, where it can be let go of lights
++// up.
++void AddBag(CpuContext* ctx, float shown) {
++    constexpr std::array<const char16_t*, 5> kInHand = {u"In hand", u"En la mano", u"En main", u"In der Hand", u"In mano"};
++    constexpr std::array<const char16_t*, 5> kHold = {u"Hold", u"Sostener", u"Tenir", u"Halten", u"Impugna"};
++    constexpr std::array<const char16_t*, 5> kPutAway = {u"Put Away", u"Guardar", u"Ranger", u"Weglegen", u"Riponi"};
++    constexpr int kNameLetter = 15;
++    constexpr float kTabTop = 43.5f;
++    constexpr float kTabRadius = 9.0f;
++    constexpr float kBoxEdgeBottom = 67.0f;  // of the page's box's top edge
++    constexpr float kTabGap = 11.0f;
++    const int language = Language(ctx);
++    const std::u16string name = kInHand[language];
++    const Rect cell = HandCell();
++    const float width = WordsWidth(ctx, name, kNameLetter);
++    const float nameLeft = cell.left - kSlotEdge - kTabGap - width;
++    g_hand = {nameLeft - kTabGap, kTabTop, kPageRight, cell.bottom + kSlotEdge};
++
++    auto& shapes = g_drawn.shapes[1];
++    const size_t first = shapes.size();
++    auto topOnly = [](AuroraSecondScreenShape shape, bool left) {
++        shape.radius[0] = left ? shape.radius[0] : 0.0f;
++        shape.radius[2] = shape.radius[3] = 0.0f;
++        return shape;
++    };
++    // The tab, its right side down to under the box's round corner, and the box's green over the edges
++    // left inside.
++    const Rect tab{g_hand.left, kTabTop, kPageRight, kBoxEdgeBottom};
++    const Rect side{kPageRight - 30.0f, kTabTop, kPageRight, kBoxEdgeBottom + 16.0f};
++    const Rect inside{tab.left + kPageEdgeWidth, kTabTop + kPageEdgeWidth, kPageRight - kPageEdgeWidth,
++                      kBoxEdgeBottom + 22.0f};
++    shapes.push_back(topOnly(Box(tab, kTabRadius, kPageGreen, kPageEdgeWidth, kPageEdge), true));
++    shapes.push_back(topOnly(Box(side, kTabRadius, kPageGreen, kPageEdgeWidth, kPageEdge), false));
++    shapes.push_back(topOnly(Box(inside, kTabRadius - kPageEdgeWidth, kPageGreen), true));
++    const bool dragging = g_drag >= 0 && g_finger.down;
++    if (dragging && g_drag != kDragHand) {
++        shapes.push_back(Marked(Grown(cell, kSlotEdge), 7.0f));
++    }
++    shapes.push_back(SlotUnder(cell));
++    g_drawn.shapes[2].push_back(SlotOver(cell));
++    AddWords(ctx, 1, nameLeft, (kTabTop + cell.bottom + kSlotEdge) * 0.5f, name, kNameLetter, Faded(kBrown, shown), 0);
++    for (size_t i = first; i < shapes.size(); ++i) {
++        shapes[i].opacity = shown;
++    }
++    g_drawn.shapes[2].back().opacity = shown;
++
++    // How many of a stack: less, as many as the counter says, more.
++    if (ChoosingHowMany()) {
++        constexpr float kWidth = 176.0f;
++        const std::array<std::tuple<uint64_t, AuroraSecondScreenIcon, const Look*>, 3> kChoices = {{
++            {kPreviousSubTab, AURORA_SECOND_SCREEN_ICON_MINUS, &kOrangeLook},
++            {kDecide, AURORA_SECOND_SCREEN_ICON_YES, &kGreenLook},
++            {kNextSubTab, AURORA_SECOND_SCREEN_ICON_PLUS, &kOrangeLook},
++        }};
++        for (int i = 0; i < 3; ++i) {
++            Button choice;
++            choice.at = ButtonPlace(i, 3, kWidth);
++            std::tie(choice.action, choice.icon, choice.look) = kChoices[i];
++            choice.repeats = i != 1;
++            if (i == 1) {
++                choice.words = GameWords(ctx, kOkWords);
+             }
++            AddButton(ctx, choice, shown);
+         }
++        return;
+     }
+-}
+ 
+-// The button of the menu guide's row under (x, y) (on the layout), 0 when none.
+-uint64_t MenuGuideAt(float x, float y) {
+-    if (std::fabs(y - kGuideLineY) > 18.0f) {
+-        return 0;
+-    }
+-    for (size_t row = 0; row < g_guideRowShown.size(); ++row) {
+-        const float left = kGuideFirstX + kGuideStep * row;
+-        if (g_guideRowShown[row] && x >= left - 30.0f && x <= left + kGuideStep - 30.0f) {
+-            return kGuideRowButtons[row];
+-        }
++    const int chosen = ChosenSlot();
++    const bool held = chosen >= 0 && chosen == HandSlot();
++    constexpr float kWidth = 190.0f;
++    Button hold;
++    hold.at = ButtonPlace(0, 2, kWidth);
++    hold.what = held ? Do::PutAway : Do::Hold;
++    hold.icon = held ? AURORA_SECOND_SCREEN_ICON_PUT_AWAY : AURORA_SECOND_SCREEN_ICON_HAND;
++    hold.look = held ? &kOrangeLook : &kGreenLook;
++    hold.words = held ? kPutAway[language] : kHold[language];
++    hold.on = chosen >= 0;
++    AddButton(ctx, hold, shown);
++    Button bin;
++    bin.at = ButtonPlace(1, 2, kWidth);
++    bin.what = Do::ThrowAway;
++    bin.icon = AURORA_SECOND_SCREEN_ICON_BIN;
++    bin.look = &kRedLook;
++    bin.words = GuideRowWords(kGuideMinusRow);
++    bin.on = chosen >= 0 || dragging;
++    const int item = SlotItem(dragging ? (g_drag == kDragHand ? HandSlot() : g_drag) : chosen);
++    bin.refused = item >= 0 && CallGame(ctx, kCanThrowAway, static_cast<uint32_t>(item)) == 0;
++    AddButton(ctx, bin, shown);
++
++    if (dragging) {
++        // Where it would go, and the item under the finger, lifted off the page.
++        const int over = CellAt(g_finger.x, g_finger.y);
++        if (over >= 0 && over != g_drag && g_drag != kDragHand) {
++            shapes.push_back(Marked(Grown(CellRect(over), -2.6f), 3.0f));
++        } else if (BinUnder(g_finger.x, g_finger.y) != nullptr) {
++            shapes.push_back(Marked(bin.at, kButtonRadius));
++        }
++        const float half = kCell * 0.5f;
++        const float down = half * kLayoutToPicture;
++        const Rect under{g_finger.x - half, g_finger.y - down, g_finger.x + half, g_finger.y + down};
++        AuroraSecondScreenShape lifted = SlotUnder(under);
++        lifted.shadow = 0.45f;
++        lifted.shadowDrop = 4.0f / kScreenHeight;
++        lifted.shadowBlur = 5.0f / kScreenHeight;
++        g_drawn.underDragged = {lifted};
++        g_drawn.overDragged = {SlotOver(under)};
++        if (g_drag != kDragHand) {
++            g_drawn.shapes[2].push_back(Box(CellRect(g_drag), 0.0f, kPagePale & 0xFFFFFFA8u));  // it has left its cell
++        }
++    }
++}
++
++// The pages with a guide of their own (Friends): what its rows say that a finger cannot do by touching
++// the page itself. Only what the page takes where it is: with nobody chosen there is no Information.
++void AddGuide(CpuContext* ctx, float shown) {
++    constexpr float kWidth = 176.0f;
++    const bool inside = CanGoBack();
++    if (inside) {
++        Button back;
++        back.at = ButtonPlace(0, 3, kWidth);
++        back.action = kCancel;
++        back.icon = AURORA_SECOND_SCREEN_ICON_BACK;
++        back.look = &kOrangeLook;
++        back.words = GameWords(ctx, kBackWords);
++        AddButton(ctx, back, shown);
++    }
++    const std::u16string minus = GuideRowWords(kGuideMinusRow);
++    if (!minus.empty() && (g_reads & kMinus) != 0) {
++        Button information;
++        information.at = ButtonPlace(1, 3, kWidth);
++        information.action = kMinus;
++        information.icon = AURORA_SECOND_SCREEN_ICON_INFORMATION;
++        information.look = &kBlueLook;
++        information.words = minus;
++        AddButton(ctx, information, shown);
++    }
++    const std::u16string decide = GuideRowWords(kGuideDecideRow);
++    if (inside && !decide.empty() && decide != GameWords(ctx, kOkWords)) {
++        Button track;
++        track.at = ButtonPlace(2, 3, kWidth);
++        track.action = kDecide;
++        track.icon = AURORA_SECOND_SCREEN_ICON_SEARCH;
++        track.look = &kGreenLook;
++        track.words = decide;
++        AddButton(ctx, track, shown);
++    }
++}
++
++// A person's or an animal's card, over the page, has a place for the controller's A to close it with: a
++// button there. A touch anywhere closes it too.
++const Pane* CardPrompt() {
++    return PaneNamed("abutton");
++}
++
++void AddCard(CpuContext* ctx, float shown) {
++    const Pane* prompt = CardPrompt();
++    if (prompt == nullptr) {
++        return;
+     }
+-    return 0;
++    g_buttons.clear();  // the page's, which the card's shade covers
++    const float x = (prompt->left + prompt->right) * 0.5f;
++    const float y = PictureY((prompt->top + prompt->bottom) * 0.5f);
++    Button close;
++    close.at = {x - 66.0f, y - 14.5f, x + 66.0f, y + 14.5f};
++    close.action = kDecide;
++    close.icon = AURORA_SECOND_SCREEN_ICON_YES;
++    close.words = GameWords(ctx, kOkWords);
++    close.layer = 2;
++    AddButton(ctx, close, shown);
+ }
+ 
+-// The zoom button under (x, y) on the map's picture, 0 when none; the one touched shows it.
+-uint64_t MapGuideAt(float x, float y) {
+-    if (!g_mapButtonsOn) {
+-        return 0;
++// The map's cursor (+616, +620) in the map's own units, and what of the map is in view: its middle
++// (+48, +52) and its size (+40, +44), drawn on 640 x 480 (the top 16 above the screen). The whole map is
++// kMapWhole; Z and C take 5% more or less of it each frame they are held (0x8017B314), from all of it
++// to a third.
++constexpr uint32_t kMapCursor = 616;
++constexpr uint32_t kMapViewMiddle = 48;
++constexpr uint32_t kMapViewSize = 40;
++constexpr float kMapWhole[2] = {842.1052f, 631.5789f};
++constexpr float kMapNearest = 280.7018f;
++constexpr int kZoomFrames = 7;  // a touch: three of them go from the whole map to its nearest
++uint64_t g_zoom = 0;            // Z or C, held for so many frames more
++int g_zoomFrames = 0;
++
++bool CanZoom(uint64_t action) {
++    const float width = ReadFloat(g_menu + kMapViewSize);
++    return action == kZoomIn ? width > kMapNearest + 1.0f : width < kMapWhole[0] - 1.0f;
++}
++
++// The window about a place, over the map: a touch anywhere closes it.
++bool PlaceWindow() {
++    return PaneNamed("txtt_00_bldname") != nullptr;
++}
++
++// The map: the frame it is in, and its zoom beside it (or, with the window about a place open, the way
++// back from it).
++void AddMap(CpuContext* ctx, float shown) {
++    constexpr float kFrame = 9.0f;
++    const float left = kMapInset[0] * kScreenWidth;
++    const float top = kMapInset[1] * kScreenHeight;
++    const Rect map{left, top, left + kMapInset[2] * kScreenWidth, top + kMapInset[3] * kScreenHeight};
++    AuroraSecondScreenShape frame = Box(Grown(map, kFrame), 10.0f, kPageGreen, kPageEdgeWidth, kPageEdge);
++    g_drawn.underMap = {frame, Box(Grown(map, 1.5f), 2.0f, 0x6F8A1CFFu)};
++    constexpr float kZoomHeight = 64.0f;
++    constexpr float kZoomGap = 14.0f;
++    constexpr float kBackHeight = 40.0f;
++    const float right = map.right + kFrame;
++    if (PlaceWindow()) {
++        Button back;
++        back.at = {right + 16.0f, map.MiddleY() - kBackHeight * 0.5f, kPageRight, map.MiddleY() + kBackHeight * 0.5f};
++        back.action = kCancel;
++        back.icon = AURORA_SECOND_SCREEN_ICON_BACK;
++        back.look = &kOrangeLook;
++        back.words = GameWords(ctx, kBackWords);
++        back.layer = 2;
++        AddButton(ctx, back, shown);
++        return;
++    }
++    float at = map.MiddleY() - kZoomGap * 0.5f - kZoomHeight;
++    const std::array<std::pair<uint64_t, AuroraSecondScreenIcon>, 2> kZooms = {{
++        {kZoomIn, AURORA_SECOND_SCREEN_ICON_PLUS}, {kZoomOut, AURORA_SECOND_SCREEN_ICON_MINUS}}};
++    for (const auto& [action, icon] : kZooms) {
++        Button zoom;
++        zoom.at = {right + 16.0f, at, kPageRight, at + kZoomHeight};
++        zoom.what = Do::Zoom;
++        zoom.action = action;
++        zoom.icon = icon;
++        zoom.look = &kOrangeLook;
++        zoom.layer = 2;
++        zoom.on = CanZoom(action);
++        AddButton(ctx, zoom, shown);
++        at += kZoomHeight + kZoomGap;
++    }
++}
++
++// The question over the page: the page darker, and its choices as buttons under the game's window, the
++// one the controller's cursor is on marked.
++void AddQuestion(CpuContext* ctx) {
++    g_buttons.clear();  // the page's wait for the answer
++    g_drawn.underQuestion = {Box({-8.0f, -8.0f, kScreenWidth + 8.0f, kScreenHeight + 8.0f}, 0.0f, 0x00000080u)};
++    if (!WaitingForAnswer()) {
++        return;
+     }
+-    y = LayoutY(y);
+-    constexpr float kSlack = 4.0f;
+-    for (int i = 0; i < 2; ++i) {
+-        const Rect& r = g_mapButtons[i];
+-        if (x >= r.left - kSlack && x <= r.right + kSlack && y >= r.top - kSlack && y <= r.bottom + kSlack) {
+-            g_pressedButton = i;
+-            g_pressedFrames = kPressedFrames;
+-            return i == 0 ? kZoomOut : kZoomIn;
++    std::vector<std::u16string> choices = QuestionChoices();
++    if (choices.empty()) {
++        choices.push_back(GameWords(ctx, kOkWords));
++    }
++    const int count = static_cast<int>(choices.size());
++    const bool pair = count == 2;
++    constexpr float kGap = 22.0f;
++    // Under the window, which grows with its lines: two of them leave the buttons where they are.
++    float under = 214.0f;
++    const size_t panes = g_panes.size();
++    for (uint32_t entry : g_drawn.question) {
++        uint32_t layout = 0, root = 0;
++        int budget = 100;
++        if (Read32(entry + kLayoutOfEntry, layout) && layout != 0 && Read32(layout + kLayoutRootPane, root)) {
++            ReadPanes(root, 0, budget);
++        }
++    }
++    for (size_t i = panes; i < g_panes.size(); ++i) {
++        under = g_panes[i].name == "SUB_005_freeW" ? std::max(under, PictureY(g_panes[i].bottom) - 2.0f) : under;
++    }
++    g_panes.resize(panes);
++    const float width = pair ? 156.0f : 240.0f;
++    const float height = pair ? 48.0f : 38.0f;
++    uint32_t chosen = 0;
++    Read32(kQuestionChoice, chosen);
++    for (int i = 0; i < count; ++i) {
++        const float side = i == 0 ? -kGap * 0.5f - width : kGap * 0.5f;  // of the middle, one each
++        const float left = kScreenWidth * 0.5f + (pair ? side : -width * 0.5f);
++        const float top = pair ? under : under + (height + 9.0f) * static_cast<float>(i);
++        const bool no = count > 1 && i == count - 1;
++        Button choice;
++        choice.at = {left, top, left + width, top + height};
++        choice.what = Do::Answer;
++        choice.action = static_cast<uint64_t>(i);
++        choice.look = no ? &kRedLook : &kGreenLook;
++        choice.icon = no                     ? AURORA_SECOND_SCREEN_ICON_NO
++                      : pair || count == 1 ? AURORA_SECOND_SCREEN_ICON_YES
++                                           : AURORA_SECOND_SCREEN_ICON_NONE;
++        choice.words = choices[i];
++        choice.layer = kQuestionLayer;
++        if (count > 1 && static_cast<uint32_t>(i) == chosen) {
++            AuroraSecondScreenShape mark = Box(Grown(choice.at, 3.2f), kButtonRadius + 3.2f, 0, 3.0f, 0xFFF4B0FFu);
++            g_drawn.shapes[kQuestionLayer].push_back(mark);
++        }
++        AddButton(ctx, choice, 1.0f);
++    }
++}
++
++// Once a frame, after the page's drawing: everything of the mod's for it.
++void AddMine(CpuContext* ctx) {
++    g_buttons.clear();
++    g_hand = {};
++    const float shown = PageShown();
++    if (g_page == Page::Map) {
++        if (MapInset()) {
++            AddMap(ctx, shown);
+         }
++    } else if (OnBagPage()) {
++        AddBag(ctx, shown);
++    } else {
++        AddGuide(ctx, shown);
++        AddCard(ctx, shown);
++    }
++    if (Asking()) {
++        AddQuestion(ctx);
++    }
++    if (g_letFrames > 0) {
++        --g_letFrames;
+     }
+-    return 0;
+ }
+ 
+-// On the map a finger dragged from where it went down is the stick, pushed as far as it went (a
+-// full push at 64 points): the map's cursor moves while it is held.
+-float MapStick(bool vertical) {
+-    if (g_page != Page::Map || !g_finger.down || !g_finger.moved) {
+-        return 0.0f;
++// -- Touches ---------------------------------------------------------------------------------------------
++
++// The map moved by the finger, so far on the picture: what is under the finger goes with it, and so
++// does the map's cursor.
++void MoveMap(float dx, float dy) {
++    if (g_menu == 0 || g_step != 2 || PlaceWindow()) {
++        return;
+     }
+-    float d = vertical ? g_finger.startY - g_finger.y : g_finger.x - g_finger.startX;
+     if (MapInset()) {
+-        d /= kMapInset[vertical ? 3 : 2];
+-    }
+-    constexpr float kDead = 8.0f;
+-    constexpr float kFull = 64.0f;
+-    if (std::fabs(d) < kDead) {
+-        return 0.0f;
+-    }
+-    return std::clamp((d - std::copysign(kDead, d)) / (kFull - kDead), -1.0f, 1.0f);
++        dx /= kMapInset[2];
++        dy /= kMapInset[3];
++    }
++    auto move = [](uint32_t axis, float by, float drawn) {
++        const float size = ReadFloat(g_menu + kMapViewSize + 4 * axis);
++        const float middle = ReadFloat(g_menu + kMapViewMiddle + 4 * axis);
++        const float to = std::max(size * 0.5f, std::min(middle - by * size / drawn, kMapWhole[axis] - size * 0.5f));
++        WriteFloat(g_menu + kMapViewMiddle + 4 * axis, to);
++        WriteFloat(g_menu + kMapCursor + 4 * axis, ReadFloat(g_menu + kMapCursor + 4 * axis) + to - middle);
++    };
++    move(0, dx, 640.0f);
++    move(1, dy, 480.0f);
+ }
+ 
+-// The map's cursor (+616, +620) in the map's own units, and what of the map is in view: its middle
+-// (+48, +52) and its size (+40, +44), drawn on 640 x 480 (the top 16 above the screen).
+-constexpr uint32_t kMapCursor = 616;
+-constexpr uint32_t kMapViewMiddle = 48;
+-constexpr uint32_t kMapViewSize = 40;
+-
+ // A tap on the map: its cursor goes there (the map takes it on to a place near it, as it does when
+ // the stick lets go), and A shows what is there.
+ void TapMap(float x, float y) {
+     const float width = ReadFloat(g_menu + kMapViewSize);
+     const float height = ReadFloat(g_menu + kMapViewSize + 4);
+-    if (!(width > 1.0f) || !(height > 1.0f)) {
++    if (!(width > 1.0f) || !(height > 1.0f) || x < 0.0f || y < 0.0f || x > kScreenWidth || y > kScreenHeight) {
+         return;
+     }
+     const float left = ReadFloat(g_menu + kMapViewMiddle) - width * 0.5f;
+@@ -1272,10 +1990,8 @@ void TapMap(float x, float y) {
+ }
+ 
+ // The tabs within a page (Farm: farm, player, skills; Friends: people and the three kinds of animal)
+-// are icons in a row at the page's top right, icon_*. The D-pad changes them, 0x80000 to the next and
+-// 0x40000 to the one before (round); tab_* is the raised tab behind the one shown.
+-constexpr uint64_t kNextSubTab = 0x80000;
+-constexpr uint64_t kPreviousSubTab = 0x40000;
++// are icons in a row at the page's top right, icon_*. The D-pad changes them (kNextSubTab,
++// kPreviousSubTab), round; tab_* is the raised tab behind the one shown.
+ 
+ // The icons' middles, left to right, the one under (x, y) (-1 none) and the one shown.
+ struct SubTabs {
+@@ -1306,7 +2022,8 @@ SubTabs ReadSubTabs(float x, float y) {
+         if (pane.name.rfind("icon_", 0) != 0) {
+             continue;
+         }
+-        if (std::none_of(tabs.middles.begin(), tabs.middles.end(), [&](float m) { return std::fabs(m - middle) < 12.0f; })) {
++        if (std::none_of(tabs.middles.begin(), tabs.middles.end(),
++                         [&](float m) { return std::fabs(m - middle) < 12.0f; })) {
+             tabs.middles.push_back(middle);
+         }
+         constexpr float kSlack = 4.0f;
+@@ -1349,69 +2066,160 @@ void SubTabStep() {
+         g_subTabGoal = -1.0f;
+         return;
+     }
+-    Queue(steps > 0 ? kNextSubTab : kPreviousSubTab, 12);
++    Queue(steps > 0 ? kNextSubTab : kPreviousSubTab, 12, kBackOuts);
+     g_subTabWait = 20;
+ }
+ 
+-bool OnBagPage();
+-
+-void Tap(float x, float y) {
+-    // On the map: the guide's zoom rows, or a place on the map.
+-    if (g_page == Page::Map) {
+-        for (const Pane& pane : g_panes) {
+-            constexpr float kSlack = 12.0f;
+-            if (IsTabArrow(pane) && x >= pane.left - kSlack && x <= pane.right + kSlack && y >= pane.top - kSlack &&
+-                y <= pane.bottom + kSlack) {
+-                Queue(pane.name == "cursorL" ? kPreviousTab : kNextTab, 12);
+-                return;
++// The tab under a tap (TxtB_0n_tab and the like), -1 when none.
++int TabAt(float x, float y) {
++    for (const Pane& pane : g_panes) {
++        if (!Contains(pane.name, "tab") || InSubTabRow(pane) || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) {
++            continue;
++        }
++        for (size_t i = 0; i < pane.name.size(); ++i) {
++            if (pane.name[i] >= '0' && pane.name[i] <= '9') {
++                const int number = std::atoi(pane.name.c_str() + i);
++                if (number >= 0 && number < 4) {
++                    return number;
++                }
++                break;
+             }
+         }
+-        ToMap(x, y);
+-        const uint64_t button = MapGuideAt(x, y);
+-        if (button != 0) {
+-            Queue(kOwnPress | button, 8);
+-        } else if (g_menu != 0) {
+-            TapMap(x, y);
++    }
++    return -1;
++}
++
++// An item taken up goes back to its place. Part of a stack goes back to being counted first.
++void PutBack() {
++    uint32_t state = 0;
++    if (LiftedSlot() < 0 || !Read32(g_menu + kBagState, state)) {
++        return;
++    }
++    Queue(kCancel);
++    if (state == kBagMovingPart) {
++        Queue(kCancel);
++    }
++}
++
++// The same item touched twice, quickly: it goes in the hand (the first touch's A, which took it up to
++// move it, is undone).
++constexpr auto kDoubleTap = std::chrono::milliseconds(450);
++constexpr int kUnliftFrames = 45;
++int g_lastTapCell = -1;
++std::chrono::steady_clock::time_point g_lastTapAt;
++int g_unlift = 0;  // frames left to undo the first tap's taking up
++
++// A tap while the page asks how many of a stack: the arrows beside its number change it, the stack takes
++// that many, another cell takes them there, and anywhere else leaves them.
++void TapHowMany(float x, float layoutY, int cell) {
++    constexpr float kSlack = 12.0f;
++    for (const auto& [name, action] : {std::pair{"updown_cursorl", kPreviousSubTab}, {"updown_cursorr", kNextSubTab}}) {
++        const Pane* arrow = PaneNamed(name);
++        if (arrow != nullptr && x >= arrow->left - kSlack && x <= arrow->right + kSlack && layoutY >= arrow->top - 4.0f &&
++            layoutY <= arrow->bottom + kSlack) {
++            Queue(action);
++            return;
+         }
++    }
++    if (cell < 0) {
++        Queue(kCancel);
+         return;
+     }
+-    y = LayoutY(y);
++    Queue(kDecide);
++    if (cell != LiftedSlot()) {
++        QueueAt(cell, kDecide);
++    }
++}
++
++// A tap on the rucksack's page. An item is taken up, as A does it: then it can be moved with a tap on
++// another cell, or put back with one off the grid, or it is what the page's buttons are for. An empty
++// cell is only pointed at.
++bool TapBag(float x, float y) {
++    if (!OnBagPage()) {
++        return false;
++    }
++    g_walk.active = false;
++    const auto now = std::chrono::steady_clock::now();
++    const int cell = CellAt(x, y);
++    if (cell >= 0 && cell == g_lastTapCell && now - g_lastTapAt < kDoubleTap && SlotItem(cell) >= 0) {
++        g_lastTapCell = -1;
++        g_presses.clear();
++        g_handWanted = cell;
++        g_unlift = kUnliftFrames;
++        return true;
++    }
++    const int lifted = LiftedSlot();
++    g_lastTapCell = lifted < 0 ? cell : -1;
++    g_lastTapAt = now;
++    if (ChoosingHowMany()) {
++        TapHowMany(x, LayoutY(y), cell);
++        return true;
++    }
++    if (lifted >= 0 && cell < 0) {
++        if (InHand(x, y)) {
++            g_handWanted = lifted;
++        }
++        PutBack();
++    } else if (cell >= 0) {
++        QueueAt(cell, lifted >= 0 || SlotItem(cell) >= 0 ? kDecide : 0);
++    } else if (InHand(x, y)) {
++        QueueAt(HandSlot(), 0);  // what is held: its page's words and buttons
++    }
++    return true;
++}
++
++// Once a frame: the first tap of a double tap took its item up: put it back.
++void UnliftStep() {
++    if (g_unlift <= 0) {
++        return;
++    }
++    --g_unlift;
++    if (LiftedSlot() >= 0) {
++        g_unlift = 0;
++        Queue(kCancel);
++    }
++}
++
++// A tap anywhere but on one of the mod's buttons, on the picture.
++void Tap(float x, float y) {
++    const float layoutY = LayoutY(y);
+     g_subTabGoal = -1.0f;
++    g_scrollRows = 0;
+     for (const Pane& pane : g_panes) {
+         constexpr float kSlack = 12.0f;
+-        if (IsTabArrow(pane) && x >= pane.left - kSlack && x <= pane.right + kSlack && y >= pane.top - kSlack &&
+-            y <= pane.bottom + kSlack) {
++        if (IsTabArrow(pane) && x >= pane.left - kSlack && x <= pane.right + kSlack && layoutY >= pane.top - kSlack &&
++            layoutY <= pane.bottom + kSlack) {
+             g_walk.active = false;
+-            Queue(pane.name == "cursorL" ? kPreviousTab : kNextTab, 12);
++            Queue(pane.name == "cursorL" ? kPreviousTab : kNextTab, 1, kBackOuts);
+             return;
+         }
+     }
+-    if (const uint64_t button = MenuGuideAt(x, y)) {
+-        g_walk.active = false;
+-        if (OnBagPage()) {
+-            g_guideWanted = button;
+-            g_guideTries = 3;
+-        } else {
+-            Queue(button, 8);
++    if (g_page == Page::Map) {
++        ToMap(x, y);
++        if (PlaceWindow()) {
++            Queue(kCancel);
++        } else if (g_menu != 0) {
++            TapMap(x, y);
+         }
+         return;
+     }
+-    if (TapBag(x, y)) {
++    if (CardPrompt() != nullptr) {
++        Queue(kDecide, 8);  // a card: closed
+         return;
+     }
+-    if (TapSubTab(x, y)) {
++    if (TapBag(x, y) || TapSubTab(x, layoutY)) {
+         return;
+     }
+-    const int tab = TabAt(x, y);
++    const int tab = TabAt(x, layoutY);
+     uint32_t current = 0;
+-    if (tab >= 0 && g_menu != 0 && g_page == Page::Menu && Read32(g_menu + kMenuTab, current) && current < 4) {
++    if (tab >= 0 && g_menu != 0 && Read32(g_menu + kMenuTab, current) && current < 4) {
+         g_walk.active = false;
+         const int ahead = (tab - static_cast<int>(current) + 4) % 4;
+         if (ahead == 3) {
+-            Queue(kPreviousTab, 12);
++            Queue(kPreviousTab, 1, kBackOuts);
+         } else {
+             for (int i = 0; i < ahead; ++i) {
+-                Queue(kNextTab, 12);
++                Queue(kNextTab, 1, kBackOuts);
+             }
+         }
+         return;
+@@ -1419,7 +2227,15 @@ void Tap(float x, float y) {
+     g_walk = Walk{};
+     g_walk.active = true;
+     g_walk.x = x;
+-    g_walk.y = y;
++    g_walk.y = layoutY;
++    // In a list a tap only chooses its row; on the row's magnifying glass (icon_tsuiseki) it is also the
++    // page's button for it (Track).
++    if (PaneNamed("scrollc") != nullptr) {
++        g_walk.decide = std::any_of(g_panes.begin(), g_panes.end(), [&](const Pane& pane) {
++            return Contains(pane.name, "tsuiseki") && x >= pane.left - 6.0f && x <= pane.right + 6.0f &&
++                   layoutY >= pane.top && layoutY <= pane.bottom;
++        });
++    }
+ }
+ 
+ // One step of a walk, when no press is waiting.
+@@ -1427,6 +2243,15 @@ void WalkStep() {
+     if (!g_walk.active) {
+         return;
+     }
++    // A list not gone into yet (it reads up and down only then): A first.
++    if (PaneNamed("scrollc") != nullptr && (g_reads & (g_direction[kUp] | g_direction[kDown])) == 0) {
++        if (++g_walk.steps > 2) {
++            g_walk.active = false;  // there is nothing in it
++            return;
++        }
++        Queue(kDecide, 8);
++        return;
++    }
+     const Pane* cursor = Cursor();
+     if (cursor == nullptr) {
+         // A menu page without a cursor: a tap there means "yes" to what it shows.
+@@ -1438,20 +2263,15 @@ void WalkStep() {
+     const float cy = (cursor->top + cursor->bottom) * 0.5f;
+     const float dx = g_walk.x - cx;
+     const float dy = g_walk.y - cy;
+-    // A list not gone into yet (it reads up and down only then): A first.
+-    if (g_walk.steps == 0 && std::fabs(dy) > 12.0f && (g_readLast & (g_direction[kUp] | g_direction[kDown])) == 0 &&
+-        std::any_of(g_panes.begin(), g_panes.end(), [](const Pane& pane) { return Contains(pane.name, "scrollc"); })) {
+-        ++g_walk.steps;
+-        Queue(kDecide, 6);
+-        return;
+-    }
+     // The cursor's frame is drawn bigger than what it frames (CMN_000_select is 88 wide around a
+     // 48-wide slot): a tap counts as on it near its middle.
+     const bool inside = std::fabs(dx) < std::max(12.0f, (cursor->right - cursor->left) * 0.3f) &&
+                         std::fabs(dy) < std::max(12.0f, (cursor->bottom - cursor->top) * 0.3f);
+     if (inside || (std::fabs(dx) < 12.0f && std::fabs(dy) < 12.0f)) {
+         g_walk.active = false;
+-        Queue(kDecide);
++        if (g_walk.decide) {
++            Queue(kDecide);
++        }
+         return;
+     }
+     // How the last step went: the cursor did not move (that way is closed), or went the other way
+@@ -1475,458 +2295,126 @@ void WalkStep() {
+     if (++g_walk.steps > 40 || (g_walk.failedAxes & 3) == 3) {
+         g_walk.active = false;
+         // Close enough to what was tapped: decide on what the cursor came to.
+-        if (std::fabs(dx) < 48.0f && std::fabs(dy) < 32.0f) {
++        if (g_walk.decide && std::fabs(dx) < 48.0f && std::fabs(dy) < 32.0f) {
+             Queue(kDecide);
+         }
+         return;
+     }
+-    const bool acrossOpen = (g_walk.failedAxes & 1) == 0 && std::fabs(dx) > std::max(12.0f, (cursor->right - cursor->left) * 0.3f);
+-    const bool upDownOpen = (g_walk.failedAxes & 2) == 0 && std::fabs(dy) > std::max(12.0f, (cursor->bottom - cursor->top) * 0.3f);
++    // The page reads only the directions its cursor has (a list's is as wide as its rows).
++    const uint64_t acrossRead = g_reads & (g_direction[kLeft] | g_direction[kRight]);
++    const uint64_t upDownRead = g_reads & (g_direction[kUp] | g_direction[kDown]);
++    const bool acrossOpen = acrossRead != 0 && (g_walk.failedAxes & 1) == 0 &&
++                            std::fabs(dx) > std::max(12.0f, (cursor->right - cursor->left) * 0.3f);
++    const bool upDownOpen = upDownRead != 0 && (g_walk.failedAxes & 2) == 0 &&
++                            std::fabs(dy) > std::max(12.0f, (cursor->bottom - cursor->top) * 0.3f);
+     int direction;
+     if (upDownOpen && (!acrossOpen || std::fabs(dy) >= std::fabs(dx))) {
+         direction = dy < 0 ? kUp : kDown;
+     } else if (acrossOpen) {
+         direction = dx < 0 ? kLeft : kRight;
+-    } else {
+-        g_walk.active = false;
+-        Queue(kDecide);
+-        return;
+-    }
+-    g_walk.lastDirection = direction;
+-    g_walk.lastX = cx;
+-    g_walk.lastY = cy;
+-    Queue(g_direction[direction], 6);
+-}
+-
+-// -- Equipping by dragging ----------------------------------------------------------------------
+-// The rucksack's 30 slots are in the game's data (r13 - 27296) at +0x55D5C, 4 bytes each (the item in
+-// the top 16 bits, -1 for none), in the order of the bag's grid (MAIN_000_p: 10 x 3 cells of 48). What
+-// the player holds is one of them, its number at +0x55D58 (-1 none). The tool ring (D-pad down) puts
+-// one in the hand as the mod does: 0x8011203C(slot), then the player's (0x800F416C) virtual +0x54
+-// with the item (0x80107B4C's top 16 bits), 1, 1, 1; -1, 0, 1, 1 empties the hand (0x8016A500).
+-// On the bag's page the hand is a cell of its own above the grid: dragging an item there holds it,
+-// dragging the hand's item out of it empties the hand.
+-constexpr uint32_t kGameData = 27296;
+-constexpr uint32_t kHandSlot = 0x55D58u;
+-constexpr uint32_t kRucksack = 0x55D5Cu;
+-constexpr int kRucksackSlots = 30;
+-constexpr uint32_t kSetHandSlot = 0x8011203Cu;
+-constexpr uint32_t kHandItem = 0x80107B4Cu;
+-constexpr uint32_t kPlayerObject = 0x800F416Cu;
+-constexpr uint32_t kPlayerHold = 0x54u;
+-constexpr uint32_t kModelListContents = 4;  // a model list's: what it draws, 0 once drawn
+-constexpr float kGridLeft = 80.0f;
+-constexpr float kGridTop = 135.0f;
+-constexpr float kCell = 48.0f;
+-constexpr int kGridColumns = 10;
+-constexpr float kHandLeft = 528.0f;  // the hand's cell, at the page's top right (where pages have
+-constexpr float kHandTop = 38.0f;    // their tabs)
+-constexpr int kDragHand = 100;       // what is dragged: a slot, or the hand
+-constexpr int kNoChange = -2;
+-uint32_t g_gameData = 0;             // r13 - 27296 holds it
+-int g_drag = -1;                     // what the finger drags, -1 nothing
+-int g_handWanted = kNoChange;        // a slot to hold, -1 an empty hand
+-
+-bool OnBagPage() {
+-    uint32_t tab = 0;
+-    return g_page == Page::Menu && g_menu != 0 && g_step == 2 && Read32(g_menu + kMenuTab, tab) && tab == 0;
+-}
+-
+-// What the bag's page is doing: the state machine at its +0xC (table 0x804A7448), the state it is in
+-// and the one it goes to in its next update (-1 when it stays).
+-constexpr uint32_t kBagState = 0x334u;
+-constexpr uint32_t kBagChoosing = 4;  // nothing taken up: the only one that reads "Throw Away"
+-constexpr uint32_t kBagAsking = 8;    // "throw it away?", in the talks' window
+-
+-bool BagIn(uint32_t state) {
+-    uint32_t now = 0;
+-    return OnBagPage() && Read32(g_menu + kBagState, now) && now == state;
+-}
+-
+-bool BagAsking() {
+-    uint32_t next = 0;
+-    return BagIn(kBagAsking) || (OnBagPage() && Read32(g_menu + kBagState + 4, next) && next == kBagAsking);
+-}
+-
+-int SlotItem(int slot) {
+-    uint32_t value = 0;
+-    if (g_gameData == 0 || slot < 0 || slot >= kRucksackSlots || !Read32(g_gameData + kRucksack + 4 * slot, value)) {
+-        return -1;
+-    }
+-    return static_cast<int16_t>(value >> 16);
+-}
+-
+-int HandSlot() {
+-    uint32_t slot = 0;
+-    return g_gameData != 0 && Read32(g_gameData + kHandSlot, slot) ? static_cast<int32_t>(slot) : -1;
+-}
+-
+-// The grid's cell under (x, y), -1 none.
+-int CellAt(float x, float y) {
+-    const int column = static_cast<int>(std::floor((x - kGridLeft) / kCell));
+-    const int row = static_cast<int>(std::floor((y - kGridTop) / kCell));
+-    return column >= 0 && column < kGridColumns && row >= 0 && row < kRucksackSlots / kGridColumns
+-               ? row * kGridColumns + column
+-               : -1;
+-}
+-
+-float g_handWindowLeft = kHandLeft;  // where the hand's label starts, left of its window
+-
+-// On the hand's cell or its label.
+-bool InHand(float x, float y) {
+-    constexpr float kSlack = 8.0f;
+-    return x >= g_handWindowLeft - kSlack && x <= kHandLeft + kCell + kSlack && y >= kHandTop - kSlack &&
+-           y <= kHandTop + kCell + kSlack;
+-}
+-
+-// A finger moving from where it went down on the bag's page: an item (or the hand's) is picked up.
+-void StartDrag() {
+-    if (g_drag >= 0 || !OnBagPage()) {
+-        return;
+-    }
+-    const float x = g_finger.startX;
+-    const float y = LayoutY(g_finger.startY);
+-    const int cell = CellAt(x, y);
+-    if (cell >= 0 && SlotItem(cell) >= 0) {
+-        g_drag = cell;
+-        g_walk.active = false;
+-    } else if (InHand(x, y) && SlotItem(HandSlot()) >= 0) {
+-        g_drag = kDragHand;
+-        g_walk.active = false;
+-    }
+-}
+-
+-// The finger let go of what it dragged at (x, y).
+-void Drop(float x, float y) {
+-    y = LayoutY(y);
+-    if (g_drag == kDragHand) {
+-        if (!InHand(x, y)) {
+-            g_handWanted = -1;
+-        }
+-    } else if (g_drag >= 0 && InHand(x, y)) {
+-        g_handWanted = g_drag;
+-    }
+-    g_drag = -1;
+-}
+-
+-// Once a frame: what was dropped on the hand goes in it, as the tool ring does it.
+-void HandStep(CpuContext* ctx) {
+-    g_gameData = Memory::Read32(ctx->gpr[13] - kGameData);
+-    if (g_handWanted == kNoChange || !PlayerFree()) {
+-        return;
+-    }
+-    const int slot = g_handWanted;
+-    g_handWanted = kNoChange;
+-    if (slot >= 0 && SlotItem(slot) < 0) {
+-        return;
+-    }
+-    CallGame(ctx, kSetHandSlot, static_cast<uint32_t>(slot), 0, nullptr, 0, 0.0, 0, 0, false);
+-    const uint32_t player = CallGame(ctx, kPlayerObject, 0);
+-    uint32_t table = 0, hold = 0;
+-    if (player == 0 || !Read32(player, table) || !Read32(table + kPlayerHold, hold) || hold == 0) {
+-        return;
+-    }
+-    if (slot >= 0) {
+-        const int item = static_cast<int16_t>(CallGame(ctx, kHandItem, 0) >> 16);
+-        CallGame(ctx, hold, player, static_cast<uint32_t>(item), nullptr, 1, 0.0, 1, 1, false);
+-    } else {
+-        CallGame(ctx, hold, player, UINT32_MAX, nullptr, 0, 0.0, 1, 1, false);
+-    }
+-}
+-
+-// The hand's cell sits in a small window of the game's own: the menu's message window
+-// (menu_CMN_000_mesW, package 11: a green frame round a pale page, as the bag's own boxes), a window
+-// pane that keeps its corners at any size, made the size of a cell and its border. The menu has the
+-// package loaded already; loading it again only counts one more user.
+-constexpr uint32_t kWindowPackage = 11;
+-constexpr uint32_t kWindowHolderSize = 160;
+-constexpr uint32_t kHandLabel = kWindowHolderSize;  // the label's words, 16-bit characters
+-constexpr uint32_t kHandLabelLength = 16;
+-constexpr uint32_t kWindowBlockSize = kHandLabel + 2 * kHandLabelLength;
+-constexpr float kHandBorder = 8.0f;
+-uint32_t g_window = 0;   // the holder, 0 when there is none
+-int g_windowState = 0;   // 0 none, 1 loading, 2 made, 3 not to be made
+-
+-void FreeWindow(CpuContext* ctx) {
+-    if (g_windowState == 2 && g_window != 0) {
+-        CallGame(ctx, kHolderFree, g_window);
+-        CallGame(ctx, kGameDelete, g_window);
+-    }
+-    if (g_windowState == 1 || g_windowState == 2) {
+-        std::array<uint32_t, 4> list = {kWindowPackage, 0, 0, 0};
+-        CallGame(ctx, kFreePackages, UINT32_MAX, 1, &list);
+-    }
+-    g_window = 0;
+-    g_windowState = 0;
+-}
+-
+-// The hand's label, left of its window, in white with a dark edge like the game's titles: the game
+-// draws such words four times dark, one pixel off each way, and once white on top. 0x8022304C(layer, x, y, text, width,
+-// height) adds a word to the frame's list in the style at 0x805F1688 (its colour at +4), which it
+-// puts back to white after. Words are placed on a 640 x 480 picture from its top left: 16 below the
+-// layouts' units.
+-constexpr uint32_t kAddWord = 0x8022304Cu;
+-constexpr uint32_t kWordColour = 0x805F168Cu;
+-constexpr uint32_t kLabelEdge = 0x302020FFu;
+-constexpr uint32_t kLabelColour = 0xFFFFFFFFu;
+-constexpr int kLabelWidth = 17;   // the characters' size, as the description's
+-constexpr int kLabelHeight = 24;
+-constexpr float kLabelAdvance = 0.52f;  // about how far a character goes, as a share of its size
+-constexpr int kWordsBelowLayout = 16;
+-constexpr float kLabelGap = 6.0f;  // between the label and the window
+-
+-int HandLabelLength() {
+-    int length = 0;
+-    while (g_window != 0 && length < static_cast<int>(kHandLabelLength) && Memory::Read16(g_window + kHandLabel + 2 * length) != 0) {
+-        ++length;
+-    }
+-    return length;
+-}
+-
+-float HandLabelWidth() {
+-    return kLabelAdvance * kLabelWidth * static_cast<float>(HandLabelLength());
+-}
+-
+-void DrawHandLabel(CpuContext* ctx) {
+-    if (HandLabelLength() == 0) {
+-        return;
+-    }
+-    const int x = static_cast<int>(kHandLeft - kHandBorder - kLabelGap - HandLabelWidth() + 0.5f);
+-    const int y = static_cast<int>(kHandTop + kCell * 0.5f) + kWordsBelowLayout - kLabelHeight / 2;
+-    constexpr std::array<std::array<int, 2>, 5> kAt = {{{0, 0}, {2, 0}, {0, 2}, {2, 2}, {1, 1}}};
+-    for (size_t i = 0; i < kAt.size(); ++i) {
+-        Memory::Write32(kWordColour, i + 1 < kAt.size() ? kLabelEdge : kLabelColour);
+-        CallGame(ctx, kAddWord, 2, static_cast<uint32_t>(x + kAt[i][0]), nullptr, static_cast<uint32_t>(y + kAt[i][1]),
+-                 0.0, g_window + kHandLabel, kLabelWidth, false, kLabelHeight);
+-    }
+-}
+-
+-// Once a frame on the menu: the window made, put round the hand's cell and updated.
+-void WindowStep(CpuContext* ctx) {
+-    std::array<uint32_t, 4> list = {kWindowPackage, 0, 0, 0};
+-    if (g_windowState == 0) {
+-        CallGame(ctx, kLoadPackage, kWindowPackage);
+-        g_windowState = 1;
+-    }
+-    if (g_windowState == 1) {
+-        if (CallGame(ctx, kPackagesLoaded, UINT32_MAX, 1, &list) == 0) {
+-            return;
+-        }
+-        g_window = CallGame(ctx, kGameNew, kWindowBlockSize, kGameNewFile, nullptr, 1048);
+-        if (g_window == 0) {
+-            CallGame(ctx, kFreePackages, UINT32_MAX, 1, &list);
+-            g_windowState = 3;
+-            return;
+-        }
+-        for (uint32_t i = 0; i < kWindowBlockSize; i += 4) {
+-            Memory::Write32(g_window + i, 0);
+-        }
+-        constexpr std::array<const char*, 5> kLabels = {"In hand", "En la mano", "En main", "In der Hand", "In mano"};
+-        const char* label = kLabels[Language(ctx)];
+-        for (uint32_t i = 0; i + 1 < kHandLabelLength && label[i] != 0; ++i) {
+-            Memory::Write16(g_window + kHandLabel + 2 * i, static_cast<uint16_t>(static_cast<unsigned char>(label[i])));
+-        }
+-        CallGame(ctx, kHolderMake, g_window);
+-        CallGame(ctx, kHolderBuild, kWindowPackage, g_window);
+-        g_windowState = 2;
+-    }
+-    if (g_windowState != 2) {
+-        return;
+-    }
+-    // Its pane, before the update works out where it is drawn: round the cell only. A drop on the
+-    // label counts as on the hand too.
+-    const float top = kHandTop - kHandBorder;
+-    const float bottom = kHandTop + kCell + kHandBorder;
+-    g_handWindowLeft = kHandLeft - kHandBorder - kLabelGap - HandLabelWidth();
+-    PutWindow(g_window, "CMN_000_mesW", kHandLeft - kHandBorder, top, kHandLeft + kCell + kHandBorder, bottom, 1.0f, 0.0f);
+-    CallGame(ctx, kHolderUpdate, g_window);
+-}
+-
+-// An item taken up in the bag to move it (A on it): a second frame (CMN_000_select) stays on its
+-// slot while the cursor goes on. The one of the two that is not where the cursor was is the cursor.
+-bool g_lifted = false;
+-float g_liftX = 0, g_liftY = 0;      // the lifted slot's frame's middle
+-float g_cursorX = -1, g_cursorY = -1;  // the cursor's middle while there was only one frame
+-
+-void ForgetLift() {
+-    g_lifted = false;
+-    g_cursorX = g_cursorY = -1;
+-}
+-
+-void TrackLift() {
+-    std::vector<const Pane*> frames;
+-    for (const Pane& pane : g_panes) {
+-        if (Contains(pane.name, "select")) {
+-            frames.push_back(&pane);
+-        }
+-    }
+-    auto middle = [](const Pane* pane) {
+-        return std::pair<float, float>{(pane->left + pane->right) * 0.5f, (pane->top + pane->bottom) * 0.5f};
+-    };
+-    if (!OnBagPage() || frames.size() < 2) {
+-        g_lifted = false;
+-        if (frames.size() == 1) {
+-            std::tie(g_cursorX, g_cursorY) = middle(frames[0]);
+-        }
+-        return;
+-    }
+-    if (!g_lifted) {
+-        // Just taken up: the frame nearest to where the cursor was.
+-        const Pane* nearest = frames[0];
+-        float best = 1e9f;
+-        for (const Pane* frame : frames) {
+-            const auto [x, y] = middle(frame);
+-            const float d = std::hypot(x - g_cursorX, y - g_cursorY);
+-            if (d < best) {
+-                best = d;
+-                nearest = frame;
+-            }
+-        }
+-        std::tie(g_liftX, g_liftY) = middle(nearest);
+-        g_lifted = true;
+-    }
+-}
+-
+-bool LiftedCursor(const Pane*& cursor) {
+-    if (!g_lifted) {
+-        return false;
+-    }
+-    float farthest = -1.0f;
+-    for (const Pane& pane : g_panes) {
+-        if (!Contains(pane.name, "select")) {
+-            continue;
+-        }
+-        const float d = std::hypot((pane.left + pane.right) * 0.5f - g_liftX, (pane.top + pane.bottom) * 0.5f - g_liftY);
+-        if (d > farthest) {
+-            farthest = d;
+-            cursor = &pane;
+-        }
+-    }
+-    return cursor != nullptr;
+-}
+-
+-int LiftedSlot() {
+-    return g_lifted ? CellAt(g_liftX, g_liftY) : -1;
+-}
+-
+-// Taps on the bag's page that are not the cursor's:
+-// - the same item twice, quickly: it goes in the hand (the first tap's A, which took it up to move
+-//   it, is undone);
+-// - with an item taken up: a tap on the hand puts it in the hand, a tap off the grid puts it back
+-//   (as B);
+-// - the hand's cell, with nothing taken up: nothing (dragging its item out empties the hand).
+-constexpr auto kDoubleTap = std::chrono::milliseconds(450);
+-constexpr int kUnliftFrames = 45;
+-int g_lastTapCell = -1;
+-std::chrono::steady_clock::time_point g_lastTapAt;
+-int g_unlift = 0;  // frames left to undo the first tap's taking up
+-
+-bool TapBag(float x, float y) {
+-    if (!OnBagPage()) {
+-        return false;
+-    }
+-    const auto now = std::chrono::steady_clock::now();
+-    const int cell = CellAt(x, y);
+-    if (cell >= 0 && cell == g_lastTapCell && now - g_lastTapAt < kDoubleTap && SlotItem(cell) >= 0) {
+-        g_lastTapCell = -1;
++    } else {
+         g_walk.active = false;
+-        g_presses.clear();
+-        g_handWanted = cell;
+-        g_unlift = kUnliftFrames;
+-        return true;
+-    }
+-    const int lifted = LiftedSlot();
+-    g_lastTapCell = lifted < 0 ? cell : -1;
+-    g_lastTapAt = now;
+-    if (lifted >= 0) {
+-        if (InHand(x, y) || cell < 0) {
+-            if (InHand(x, y)) {
+-                g_handWanted = lifted;
+-            }
+-            g_walk.active = false;
+-            Queue(kCancel);
+-            return true;
++        if (g_walk.decide) {
++            Queue(kDecide);
+         }
+-        return false;
++        return;
+     }
+-    return InHand(x, y);
++    g_walk.lastDirection = direction;
++    g_walk.lastX = cx;
++    g_walk.lastY = cy;
++    Queue(g_direction[direction], 6);
+ }
+ 
+-// Once a frame: the first tap of a double tap took its item up: put it back.
+-void UnliftStep() {
+-    if (g_unlift <= 0) {
++// A finger moving from where it went down on the rucksack's page: an item (or the hand's) is picked up.
++void StartDrag() {
++    if (g_drag >= 0 || !OnBagPage()) {
+         return;
+     }
+-    --g_unlift;
+-    if (LiftedSlot() >= 0) {
+-        g_unlift = 0;
+-        Queue(kCancel);
++    const int cell = CellAt(g_finger.startX, g_finger.startY);
++    if (cell >= 0 && SlotItem(cell) >= 0) {
++        g_drag = cell;
++    } else if (HandCell().Has(g_finger.startX, g_finger.startY, 8.0f) && SlotItem(HandSlot()) >= 0) {
++        g_drag = kDragHand;
++    } else {
++        return;
+     }
++    // The page's cursor goes with it: what the page says is about what is dragged.
++    g_walk.active = false;
++    PutBack();
++    QueueAt(g_drag == kDragHand ? HandSlot() : cell, 0);
+ }
+ 
+-// Once a frame: a button of the bag's guide touched. A tap takes an item up, and the bag does not read
+-// "Throw Away" with one taken up: it is put back first (B, once more when only part of a stack was
+-// taken), which leaves the cursor on it.
+-void GuideStep() {
+-    if (g_guideWanted == 0 || !g_presses.empty() || g_wait > 0) {
+-        return;
+-    }
+-    if (BagIn(kBagChoosing)) {
+-        Queue(g_guideWanted, 8);
+-        g_guideWanted = 0;
+-    } else if (!OnBagPage() || BagAsking() || --g_guideTries < 0) {
+-        g_guideWanted = 0;
+-    } else {
+-        Queue(kCancel);
++// The finger let go of what it dragged at (x, y): over the hand it goes in it, over the bin it is thrown
++// away, over another cell it goes there; the hand's, let go of anywhere else, is put away.
++void Drop(float x, float y) {
++    const bool hand = g_drag == kDragHand;
++    const int from = hand ? HandSlot() : g_drag;
++    g_drag = -1;
++    if (BinUnder(x, y) != nullptr) {
++        PutBack();
++        QueueAt(from, kMinus, 8);
++    } else if (InHand(x, y)) {
++        if (!hand) {
++            g_handWanted = from;
++            PutBack();
++        }
++    } else if (hand) {
++        g_handWanted = -1;
++    } else if (const int to = CellAt(x, y); to >= 0 && to != from) {
++        PutBack();
++        QueueAt(from, kDecide);
++        QueueAt(to, kDecide);
+     }
+ }
+ 
+ // A cell of the picture drawn again somewhere else (the hand, the item under the finger): the
+ // page's layouts and models once more, moved there and kept to it.
+ struct CellCopy {
+-    float fromX, fromY;  // the cell's top left
+-    float toX, toY;      // where it goes
++    float fromX, fromY;   // the cell's top left, in the layouts' units
++    float toX, toY;       // where it goes
++    bool lifted = false;  // only the item taken up, which floats over the cursor's cell
+ };
+-std::vector<CellCopy> g_copies;
++std::vector<CellCopy> g_copies;   // the hand's
++std::vector<CellCopy> g_dragged;  // the item's under the finger
+ 
+ void MakeCopies() {
+     g_copies.clear();
++    g_dragged.clear();
+     if (!OnBagPage() || g_coverFrame > 0) {
+         return;
+     }
+-    auto cellOf = [](int slot) {
+-        return std::pair<float, float>{kGridLeft + kCell * static_cast<float>(slot % kGridColumns),
+-                                       kGridTop + kCell * static_cast<float>(slot / kGridColumns)};
++    auto copyItem = [](std::vector<CellCopy>& copies, int slot, float x, float y) {
++        auto copy = [&](int from, bool lifted) {
++            copies.push_back({kGridLeft + kCell * static_cast<float>(from % kGridColumns),
++                              kGridTop + kCell * static_cast<float>(from / kGridColumns), x, y, lifted});
++        };
++        copy(slot, false);
++        if (slot == LiftedSlot() && CursorSlot() >= 0) {
++            copy(CursorSlot(), true);
++        }
+     };
+     // The hand: its item's cell, or an empty one.
+-    int shown = SlotItem(HandSlot()) >= 0 ? HandSlot() : -1;
+-    if (g_drag == kDragHand) {
+-        shown = -1;
+-    }
+-    if (shown < 0) {
+-        for (int slot = kRucksackSlots - 1; slot >= 0 && shown < 0; --slot) {
+-            shown = SlotItem(slot) < 0 ? slot : -1;
+-        }
++    int shown = g_drag != kDragHand && SlotItem(HandSlot()) >= 0 ? HandSlot() : -1;
++    for (int slot = g_slots - 1; slot >= 0 && shown < 0; --slot) {
++        shown = SlotItem(slot) < 0 ? slot : -1;
+     }
+     if (shown >= 0) {
+-        const auto [x, y] = cellOf(shown);
+-        g_copies.push_back({x, y, kHandLeft, kHandTop});
++        copyItem(g_copies, shown, kHandLeft, kHandTop);
+     }
+     // What the finger drags, under it.
+     const int dragged = g_drag == kDragHand ? HandSlot() : g_drag;
+-    if (g_drag >= 0 && g_finger.down && dragged >= 0) {
+-        const auto [x, y] = cellOf(dragged);
+-        g_copies.push_back({x, y, g_finger.x - kCell * 0.5f, LayoutY(g_finger.y) - kCell * 0.5f});
++    if (g_finger.down && dragged >= 0) {
++        copyItem(g_dragged, dragged, g_finger.x - kCell * 0.5f, LayoutY(g_finger.y) - kCell * 0.5f);
+     }
+ }
+ 
++// A finger dragged up or down over a page's list (Friends: MAIN_006_p, rows of 48) scrolls it as a phone's
++// would: a row for each row's height it goes, the list following it. The menu scrolls a list only as its
++// cursor goes past the last row shown, so the cursor goes to that row first.
++constexpr float kListRow = 48.0f;
+ 
+-// A finger dragged up or down on a page with a list (not the bag's grid, whose items it picks up, nor
+-// the map) scrolls it as a phone's would: a row for each row's height the finger goes, the list
+-// following the finger. The menu scrolls a list when its cursor goes past the rows shown, so each row
+-// is a press of the D-pad's up or down.
+ void ScrollStep() {
+-    if (g_page == Page::Map || g_drag >= 0 || OnBagPage()) {
++    if (g_page == Page::Map || g_drag >= 0 || CardPrompt() != nullptr || PaneNamed("main_006_p") == nullptr) {
+         return;
+     }
+     const float dy = g_finger.y - g_finger.startY;
+@@ -1940,66 +2428,185 @@ void ScrollStep() {
+         g_finger.scrollY = g_finger.startY;
+         g_walk.active = false;
+         g_subTabGoal = -1.0f;
+-        const bool upDown = (g_readLast & (g_direction[kUp] | g_direction[kDown])) != 0;
+-        const bool list = std::any_of(g_panes.begin(), g_panes.end(), [](const Pane& pane) { return Contains(pane.name, "scrollc"); });
+-        if (!upDown && list) {
+-            Queue(kDecide, 6);  // into the list first
+-        }
++        g_scrollRows = g_scrollTries = 0;
+     }
+-    // A row is about the cursor's height (the picture's units), within reason.
+-    float row = 36.0f;
+-    if (const Pane* cursor = Cursor()) {
+-        row = std::clamp((cursor->bottom - cursor->top) * kLayoutToPicture, 24.0f, 48.0f);
+-    }
+-    while (std::fabs(g_finger.y - g_finger.scrollY) >= row && g_presses.size() < 4) {
++    constexpr float kRow = kListRow * kLayoutToPicture;
++    while (std::fabs(g_finger.y - g_finger.scrollY) >= kRow) {
+         // The finger going up brings the rows below into view.
+         const bool up = g_finger.y < g_finger.scrollY;
+-        Queue(g_direction[up ? kDown : kUp], 3);
+-        g_finger.scrollY += up ? -row : row;
++        g_scrollRows += up ? 1 : -1;
++        g_finger.scrollY += up ? -kRow : kRow;
++    }
++}
++
++// One press of a scroll, when none is waiting.
++void ScrollRowsStep() {
++    if (g_scrollRows == 0 || !g_presses.empty()) {
++        return;
++    }
++    const Pane* list = PaneNamed("main_006_p");
++    if (list == nullptr || CardPrompt() != nullptr) {
++        g_scrollRows = 0;
++        return;
++    }
++    if ((g_reads & (g_direction[kUp] | g_direction[kDown])) == 0) {
++        // Into the list first; an empty one is not gone into.
++        if (++g_scrollTries > 2) {
++            g_scrollRows = 0;
++        } else {
++            Queue(kDecide, 6);
++        }
++        return;
++    }
++    const Pane* cursor = Cursor();
++    if (cursor == nullptr) {
++        return;
++    }
++    const bool down = g_scrollRows > 0;
++    const float middle = (cursor->top + cursor->bottom) * 0.5f;
++    if (down ? middle + kListRow > list->bottom : middle - kListRow < list->top) {
++        // At its last row: only while its arrow says that there are more.
++        const float half = (list->top + list->bottom) * 0.5f;
++        const bool more = std::any_of(g_panes.begin(), g_panes.end(), [&](const Pane& pane) {
++            return pane.name == "CMN_000_scrollC" && (pane.top > half) == down;
++        });
++        if (!more) {
++            g_scrollRows = 0;
++            return;
++        }
++        g_scrollRows += down ? -1 : 1;
++    }
++    Queue(g_direction[down ? kDown : kUp], 3);
++}
++
++// The button of the mod's under the finger, a little outside it too; the nearest when two are.
++const Button* ButtonAt(float x, float y) {
++    const Button* best = nullptr;
++    float nearest = 1e9f;
++    for (const Button& button : g_buttons) {
++        const float d = std::hypot(x - std::clamp(x, button.at.left, button.at.right),
++                                   y - std::clamp(y, button.at.top, button.at.bottom));
++        if (d <= kButtonSlack && d < nearest) {
++            nearest = d;
++            best = &button;
++        }
++    }
++    return best;
++}
++
++void DoButton(const Button& button) {
++    g_walk.active = false;
++    g_subTabGoal = -1.0f;
++    g_scrollRows = 0;
++    switch (button.what) {
++    case Do::Press:
++        Queue(button.action, 8, kBackOuts);
++        break;
++    case Do::Hold:
++        g_handWanted = ChosenSlot() >= 0 ? ChosenSlot() : kNoChange;
++        PutBack();
++        break;
++    case Do::PutAway:
++        g_handWanted = -1;
++        PutBack();
++        break;
++    case Do::ThrowAway:
++        Queue(kMinus, 8, kBackOuts);
++        break;
++    case Do::Answer:
++        g_answer = static_cast<int>(button.action);
++        break;
++    case Do::Zoom:
++        g_zoom = button.action;
++        g_zoomFrames = kZoomFrames;
++        break;
++    }
++}
++
++void FingerDown(float x, float y) {
++    g_finger = Finger{};
++    g_finger.down = true;
++    g_finger.startX = g_finger.x = x;
++    g_finger.startY = g_finger.y = y;
++    g_finger.at = std::chrono::steady_clock::now();
++    g_drag = -1;
++    const Button* button = ButtonAt(x, y);
++    g_holding = button != nullptr;
++    g_heldInside = g_holding;
++    if (g_holding) {
++        g_held = *button;
++    }
++}
++
++void FingerMove(float x, float y) {
++    if (!g_finger.down) {
++        return;
++    }
++    const float dx = x - g_finger.x;
++    const float dy = y - g_finger.y;
++    g_finger.x = x;
++    g_finger.y = y;
++    if (g_holding) {
++        g_heldInside = g_held.at.Has(x, y, 2.0f * kButtonSlack);
++        return;
++    }
++    if (g_finger.moved && g_page == Page::Map) {
++        MoveMap(dx, dy);
++    }
++    g_finger.moved = g_finger.moved || std::hypot(x - g_finger.startX, y - g_finger.startY) > 16.0f;
++    if (g_finger.moved && !Asking()) {
++        StartDrag();
++        ScrollStep();
++    }
++}
++
++void FingerUp(float x, float y) {
++    if (!g_finger.down) {
++        return;
++    }
++    g_finger.down = false;
++    if (g_holding) {
++        // A button does what it does as the finger leaves it, not where it slid off it.
++        g_holding = false;
++        if (g_heldInside && g_held.on && !g_finger.repeated) {
++            g_let = g_held;
++            g_letFrames = kLetFrames;
++            DoButton(g_held);
++        }
++        return;
++    }
++    if (g_drag >= 0) {
++        Drop(x, y);
++        return;
++    }
++    if (g_finger.longDone || g_finger.scrolling || Asking()) {
++        return;
++    }
++    const float dx = x - g_finger.startX;
++    const float dy = y - g_finger.startY;
++    if (g_page != Page::Map && std::fabs(dx) > 96.0f && std::fabs(dx) > 2.0f * std::fabs(dy)) {
++        g_walk.active = false;
++        Queue(dx < 0 ? kNextTab : kPreviousTab, 1, kBackOuts);  // a swipe to the left brings the next one
++    } else if (!g_finger.moved && x >= 0 && y >= 0 && x <= kScreenWidth && y <= kScreenHeight) {
++        Tap(x, y);
+     }
+ }
+ 
+ void ReadTouches() {
+     std::array<AuroraSecondScreenTouch, 64> touches;
+-    uint32_t count = AuroraSecondScreenPollTouches(touches.data(), static_cast<uint32_t>(touches.size()));
+-    const auto now = std::chrono::steady_clock::now();
++    const uint32_t count = AuroraSecondScreenPollTouches(touches.data(), static_cast<uint32_t>(touches.size()));
+     for (uint32_t i = 0; i < count; ++i) {
+         const float x = touches[i].x * kScreenWidth;
+         const float y = touches[i].y * kScreenHeight;
+         switch (touches[i].phase) {
+         case AURORA_SECOND_SCREEN_DOWN:
+-            g_finger = Finger{true, x, y, x, y, now, false, false};
++            FingerDown(x, y);
+             break;
+         case AURORA_SECOND_SCREEN_MOVE:
+-            if (g_finger.down) {
+-                g_finger.x = x;
+-                g_finger.y = y;
+-                g_finger.moved = g_finger.moved || std::hypot(x - g_finger.startX, y - g_finger.startY) > 16.0f;
+-                if (g_finger.moved) {
+-                    StartDrag();
+-                    ScrollStep();
+-                }
+-            }
++            FingerMove(x, y);
+             break;
+         case AURORA_SECOND_SCREEN_UP:
+-            if (g_finger.down) {
+-                g_finger.down = false;
+-                const float dx = x - g_finger.startX;
+-                const float dy = y - g_finger.startY;
+-                if (g_finger.longDone || g_finger.scrolling) {
+-                    break;
+-                }
+-                if (g_drag >= 0) {
+-                    Drop(x, y);
+-                    break;
+-                }
+-                if (g_page != Page::Map && std::fabs(dx) > 96.0f && std::fabs(dx) > 2.0f * std::fabs(dy)) {
+-                    g_walk.active = false;
+-                    Queue(dx < 0 ? kNextTab : kPreviousTab, 12);  // a swipe to the left brings the next one
+-                } else if (!g_finger.moved && x >= 0 && y >= 0 && x <= kScreenWidth && y <= kScreenHeight) {
+-                    Tap(x, y);
+-                }
+-            }
++            FingerUp(x, y);
+             break;
+         case AURORA_SECOND_SCREEN_BACK:
+             g_walk.active = false;
+@@ -2007,7 +2614,21 @@ void ReadTouches() {
+             break;
+         }
+     }
+-    if (g_finger.down && !g_finger.moved && !g_finger.longDone && now - g_finger.at > std::chrono::milliseconds(600)) {
++    const auto held = std::chrono::steady_clock::now() - g_finger.at;
++    if (g_finger.down && g_holding && g_heldInside && g_held.what == Do::Zoom && held > std::chrono::milliseconds(250)) {
++        g_finger.repeated = true;
++        g_zoom = g_held.action;
++        g_zoomFrames = 1;
++    }
++    if (g_finger.down && g_holding && g_heldInside && g_held.on && g_held.repeats && g_presses.empty() &&
++        held > std::chrono::milliseconds(g_finger.repeated ? 0 : 400)) {
++        g_finger.repeated = true;
++        Queue(g_held.action, 3);
++    }
++    // Held still for a moment: B, where there is something to come back from.
++    const bool inside = g_page == Page::Map ? PlaceWindow() : CanGoBack();
++    if (g_finger.down && !g_finger.moved && !g_finger.longDone && !g_holding && inside && !Asking() &&
++        held > std::chrono::milliseconds(600)) {
+         g_finger.longDone = true;
+         g_walk.active = false;
+         Queue(kCancel);
+@@ -2023,11 +2644,20 @@ void CoverMenu(CpuContext* ctx, bool on) {
+     }
+ }
+ 
++// No press goes on to the page that comes, but another turn of it is for when it is there.
++void KeepTurns() {
++    for (const Press& press : g_presses) {
++        g_turnsAhead += press.action == kNextTab ? 1 : press.action == kPreviousTab ? -1 : 0;
++    }
++    g_turnsAhead = std::clamp(g_turnsAhead, -4, 4);
++    g_presses.clear();
++}
++
+ void StartCover(int turn) {
+     g_coverTurn = turn;
+     g_coverFrame = 1;
+     g_uncoverFrame = 0;
+-    g_presses.clear();
++    KeepTurns();
+     g_walk.active = false;
+ }
+ 
+@@ -2064,35 +2694,98 @@ void CoverStep(CpuContext* ctx) {
+     }
+ }
+ 
++// Whether the menu takes this press where it is. While it goes from one thing to another it reads no
++// button, and the press waits. Where it has gone into something (a list, a person's card, an item taken
++// up) it does not read what the page itself does: B comes back from there first, for the presses that
++// allow it. One it does not read at all is dropped.
++bool PressTaken(Press& press, uint64_t action) {
++    if (action == 0) {
++        return true;
++    }
++    if (++g_unread > kUnreadFrames) {
++        g_unread = 0;
++        g_presses.erase(g_presses.begin());
++        return false;
++    }
++    if ((g_readLast & action) != 0) {
++        return true;
++    }
++    if (g_readLast != 0 && g_readLast != (kNextTab | kPreviousTab)) {
++        if (press.backOuts <= 0) {
++            g_unread = 0;
++            g_presses.erase(g_presses.begin());
++        } else {
++            g_made = press;
++            g_madeNow = Made::BackOut;
++            --press.backOuts;
++            g_pressedNow = kCancel;
++            g_wait = 6;
++        }
++    }
++    return false;
++}
++
++// After the menu's update: a press it did not ask for this frame waits for the next.
++void PressAgain() {
++    if (g_madeNow != Made::Nothing && !g_madeRead) {
++        if (g_madeNow == Made::Press) {
++            g_presses.insert(g_presses.begin(), g_made);
++        } else if (!g_presses.empty()) {
++            g_presses.front() = g_made;
++        }
++        g_wait = 0;
++    } else if (g_madeNow != Made::Nothing) {
++        g_unread = 0;
++    }
++    g_madeNow = Made::Nothing;
++}
++
+ // What the buttons say for this frame's update of the menu. A press for the next tab on the menu's
+ // last tab, or for the previous one on its first, turns to the map; on the map, either goes back to
+ // the menu (the next to its first tab, the previous to its last).
+ void NextPress() {
+     g_pressedNow = 0;
+-    if (g_coverFrame > 0) {
+-        g_presses.clear();  // nothing else while the page goes
++    g_madeNow = Made::Nothing;
++    g_madeRead = false;
++    if (g_coverFrame > 0 || g_uncoverFrame > 0 || g_step < 2) {
++        KeepTurns();  // while the page goes or comes
+         return;
+     }
++    if (g_turnsAhead != 0 && g_presses.empty() && g_wantedTab < 0) {
++        const bool next = g_turnsAhead > 0;
++        g_turnsAhead += next ? -1 : 1;
++        Queue(next ? kNextTab : kPreviousTab, 1, kBackOuts);
++    }
+     if (g_wait > 0) {
+         --g_wait;
+         return;
+     }
++    ScrollRowsStep();
+     if (g_presses.empty()) {
+         WalkStep();
+     }
+     if (g_presses.empty()) {
+         return;
+     }
+-    uint64_t action = g_presses.front().action;
+-    g_wait = g_presses.front().framesAfter;
++    const bool own = (g_presses.front().action & kOwnPress) != 0;
++    uint64_t action = g_presses.front().action & ~kOwnPress;
++    if (g_page == Page::Menu) {
++        if (action == kCancel && !CanGoBack()) {
++            g_presses.erase(g_presses.begin());
++            return;
++        }
++        if (!PressTaken(g_presses.front(), action)) {
++            return;
++        }
++    }
++    g_made = g_presses.front();
++    g_wait = g_made.framesAfter;
++    PlaceCursor(g_made.slot);
+     g_presses.erase(g_presses.begin());
+-    const bool own = (action & kOwnPress) != 0;
+-    action &= ~kOwnPress;
+     // Back on the map, with no window about a place open, goes back to the menu's last tab as the
+     // left arrow does (the ring turning, the page fading), rather than the map closing itself and the
+     // menu being made afterwards.
+-    if (!own && action == kCancel && g_page == Page::Map && g_step == 2 &&
+-        std::none_of(g_panes.begin(), g_panes.end(), [](const Pane& pane) { return Contains(pane.name, "txtt_00_bldname"); })) {
++    if (!own && action == kCancel && g_page == Page::Map && g_step == 2 && !PlaceWindow()) {
+         action = kPreviousTab;
+     }
+     if (!own && (action == kNextTab || action == kPreviousTab)) {
+@@ -2108,14 +2801,22 @@ void NextPress() {
+         }
+     }
+     g_pressedNow = action;
++    if (g_page == Page::Menu && action != 0) {
++        g_madeNow = Made::Press;
++    }
+ }
+ 
+ void ForgetTouches() {
+     g_presses.clear();
+-    g_guideWanted = 0;
+     g_walk.active = false;
+     g_pressedNow = 0;
++    g_reads = 0;
++    g_unread = 0;
+     g_wait = 0;
++    g_answer = -1;
++    g_holding = false;
++    g_letFrames = 0;
++    g_scrollRows = 0;
+ }
+ 
+ // -- Once a frame ----------------------------------------------------------------------------------
+@@ -2163,6 +2864,7 @@ void Tick(CpuContext* ctx) {
+         g_page = g_wantedPage = g_resumePage;
+         g_wantedTab = g_resumeTab;
+         g_subTabGoal = -1;
++        g_turnsAhead = 0;
+         g_freeFrames = 0;
+         ForgetTouches();
+         AuroraSecondScreenPollTouches(nullptr, 1024);
+@@ -2219,6 +2921,14 @@ void Tick(CpuContext* ctx) {
+             return;
+         }
+     }
++    g_busyFrames = PlayerFree() ? 0 : g_busyFrames + 1;
++    if (g_step == 2 && Busy()) {
++        ForgetTouches();
++        g_finger = Finger{};
++        g_drag = -1;
++        AuroraSecondScreenPollTouches(nullptr, 1024);
++        return;
++    }
+     // The menu turns to the tab it was asked for (coming back from the map), a press at a time.
+     uint32_t tab = 0;
+     if (g_page == Page::Menu && g_wantedTab >= 0 && g_step == 2 && g_presses.empty() &&
+@@ -2226,29 +2936,33 @@ void Tick(CpuContext* ctx) {
+         if (static_cast<int>(tab) == g_wantedTab) {
+             g_wantedTab = -1;
+         } else {
+-            Queue(kOwnPress | (static_cast<int>(tab) == (g_wantedTab + 1) % 4 ? kPreviousTab : kNextTab), 12);
++            Queue(kOwnPress | (static_cast<int>(tab) == (g_wantedTab + 1) % 4 ? kPreviousTab : kNextTab), 1);
+         }
+     }
+     if (g_page == Page::Menu && g_wantedTab < 0) {
+         SubTabStep();
+     }
+     ReadTouches();
++    AnswerStep(ctx);
+     HandStep(ctx);
++    ResumeSlotStep();
+     UnliftStep();
+-    GuideStep();
+     // The menu takes presses only while the player could open it: mid-action, the bag's items stay
+     // where they are.
+     if (PlayerFree()) {
+         NextPress();
+     } else {
+         g_pressedNow = 0;
++        g_madeNow = Made::Nothing;
++    }
++    if (g_zoomFrames > 0) {
++        --g_zoomFrames;
++        g_pressedNow |= g_page == Page::Map && g_step == 2 && CanZoom(g_zoom) ? g_zoom : 0;
+     }
+     g_modelsBeforeUpdate = ReadModelCounts();
+     g_readNow = 0;
+     g_updating = true;
+-    if (g_page == Page::Map) {
+-        SetGuideButtons();
+-    } else {
++    if (g_page == Page::Menu) {
+         // Before the update, so the covers' alpha is the frame's.
+         KeptRingStep(ctx);
+         if (g_uncoverFrame > 0) {
+@@ -2260,20 +2974,16 @@ void Tick(CpuContext* ctx) {
+         }
+     }
+     CallGame(ctx, g_page == Page::Map ? kMapUpdate : kMenuUpdate, g_menu);
+-    if (g_page == Page::Map) {
+-        PutBackGuideButtons();
+-        if (g_step == 2 || g_ringState == 2) {
+-            RingStep(ctx);
+-        }
+-    } else {
++    PressAgain();
++    if (g_page == Page::Menu) {
+         MenuRollStep(ctx);
+-        if (g_step == 2) {
+-            WindowStep(ctx);
+-        }
++    } else if (g_step == 2 || g_ringState == 2) {
++        RingStep(ctx);
+     }
+     CoverStep(ctx);
+     g_updating = false;
+     g_readLast = g_readNow;
++    g_reads = g_readNow != 0 ? g_readNow : g_reads;
+     g_pressedNow = 0;
+     g_modelsAfterUpdate = ReadModelCounts();
+     g_updatedThisFrame = true;
+@@ -2327,99 +3037,27 @@ void WriteFloat(uint32_t address, float value) {
+     Memory::Write32(address, bits);
+ }
+ 
+-// The map's button guide, made for touch: no Move (the finger moves the map's cursor), Info (a tap
+-// on the map) or Back (the ring of tabs), and the zoom rows show the game's - and + buttons. Each
+-// row's button is a small layout of the map's (at +1024, 148 bytes each), which the map's drawing
+-// leaves out while its first word is 0; its words are left out after the drawing
+-// (LeaveOutGuideWords). Which button a row shows the map reads from a table of the game's (each
+-// row: its pane's name, then the button for each kind of controller), when it makes its guide.
+-constexpr uint32_t kMapGuideButtons = 1024;
+-constexpr uint32_t kMapGuideButtonSize = 148;
+-constexpr uint32_t kGuideButtonTable = 0x803F2D10u;  // 5 rows of 12 bytes
+-constexpr uint32_t kGuideRowSize = 12;
+-// The buttons, numbered as the game's picture of them (11 in a row: the remote and nunchuk's from 11,
+-// the classic controller's from 22).
+-constexpr std::array<uint32_t, 2> kButtonMinus = {14, 25};
+-constexpr std::array<uint32_t, 2> kButtonPlus = {15, 26};
+-constexpr float kGuideKeptTop = 190.0f;
++// The box the map's button guide is in is not one of the rows the game leaves out (kHideGuides).
+ constexpr uint32_t kPaneAlpha = 0xB8u;
+-std::array<uint32_t, 3> g_hiddenButtons{};
+-
+-
+-// The zoom rows' buttons in the game's table while the map makes its guide, put back after.
+-std::array<uint32_t, 10> g_savedGuideButtons{};
+-void SetGuideButtons() {
+-    for (uint32_t row = 0; row < 5; ++row) {
+-        for (uint32_t kind = 0; kind < 2; ++kind) {
+-            g_savedGuideButtons[row * 2 + kind] = Memory::Read32(kGuideButtonTable + kGuideRowSize * row + 4 + 4 * kind);
+-        }
+-    }
+-    for (uint32_t kind = 0; kind < 2; ++kind) {
+-        Memory::Write32(kGuideButtonTable + kGuideRowSize * 3 + 4 + 4 * kind, kButtonMinus[kind]);
+-        Memory::Write32(kGuideButtonTable + kGuideRowSize * 4 + 4 + 4 * kind, kButtonPlus[kind]);
+-    }
+-}
+-
+-void PutBackGuideButtons() {
+-    for (uint32_t row = 0; row < 5; ++row) {
+-        for (uint32_t kind = 0; kind < 2; ++kind) {
+-            Memory::Write32(kGuideButtonTable + kGuideRowSize * row + 4 + 4 * kind, g_savedGuideButtons[row * 2 + kind]);
+-        }
+-    }
+-}
+-
+-void MakeGuideTouch() {
+-    for (uint32_t row = 0; row < 3; ++row) {
+-        const uint32_t button = g_menu + kMapGuideButtons + kMapGuideButtonSize * row;
+-        g_hiddenButtons[row] = Memory::Read32(button);
+-        Memory::Write32(button, 0);
+-    }
+-    // The guide's frame is not drawn: the zoom rows have buttons of their own (PlaceMapButtons).
+-    if (const uint32_t frame = FindPane("MAP_000_w_help")) {
+-        Memory::Write8(frame + kPaneAlpha, 0);
++void HideMapGuide() {
++    if (const uint32_t box = FindPane("MAP_000_w_help")) {
++        Memory::Write8(box + kPaneAlpha, 0);
+     }
+ }
+ 
+-// After the drawing: the rows' buttons as they were.
+-void UndoGuideTouch() {
+-    for (uint32_t row = 0; row < 3; ++row) {
+-        Memory::Write32(g_menu + kMapGuideButtons + kMapGuideButtonSize * row, g_hiddenButtons[row]);
+-    }
+-}
+-
+-// The words of the guide's rows left out, from `first` on: the guide's right side, above the zoom rows.
+-void LeaveOutGuideWords(uint32_t first) {
+-    const uint32_t count = Memory::Read32(kWordCount);
+-    uint32_t kept = first;
+-    for (uint32_t w = first; w < count; ++w) {
+-        const uint32_t entry = kWords + kWordSize * w;
+-        const int32_t x = static_cast<int32_t>(Memory::Read32(entry + 0x14));
+-        const int32_t y = static_cast<int32_t>(Memory::Read32(entry + 0x18));
+-        if (x >= 500 && x <= 640 && y >= 90 && y < static_cast<int32_t>(kGuideKeptTop) + 12) {
+-            continue;
+-        }
+-        if (kept != w) {
+-            for (uint32_t o = 0; o < kWordSize; o += 4) {
+-                Memory::Write32(kWords + kWordSize * kept + o, Memory::Read32(entry + o));
+-            }
+-        }
+-        ++kept;
+-    }
+-    Memory::Write32(kWordCount, kept);
+-}
+-
+ void Draw(CpuContext* ctx) {
+     if (!Showing()) {
+         return;
+     }
+     g_drawn = Drawn{};
+     // The second screen keeps its last picture: while the menu is away (a talk, an event, the game's
+-    // own menus) it shows it in grey, so it is plain that it cannot be used then, and nothing else
+-    // breaks into the frame. A game menu such as the map draws its picture with copies of the frame,
+-    // which a break would spoil.
+-    const bool away = g_menu == 0 || ModeRunning();
++    // own menus) or cannot be used it shows it in grey, so that it is plain, and nothing else breaks
++    // into the frame. A game menu such as the map draws its picture with copies of the frame, which a
++    // break would spoil.
++    const bool away = g_menu == 0 || ModeRunning() || (g_step == 2 && Busy());
+     AuroraSecondScreenSetPaused(away);
+     if (away) {
++        g_buttons.clear();
+         return;
+     }
+     std::array<uint32_t, 4> lists{};
+@@ -2430,7 +3068,6 @@ void Draw(CpuContext* ctx) {
+     }
+     const ModelCounts modelsBeforeDraw = ReadModelCounts();
+     const uint32_t wordsBefore = Memory::Read32(kWordCount);
+-    const bool guide = g_page == Page::Map;
+     const bool inset = MapInset();
+     if (inset) {
+         CallGame(ctx, kHolderDraw, g_ring + kPageBackground, 1);
+@@ -2440,14 +3077,18 @@ void Draw(CpuContext* ctx) {
+         beforeMap[i] = lists[i] != 0 ? ListCount(lists[i]) : 0;
+     }
+     const uint32_t wordsBeforeMap = Memory::Read32(kWordCount);
+-    if (guide) {
+-        MakeGuideTouch();
+-    }
+     const bool kept = g_keptRing && g_page == Page::Menu;
+     if (kept) {
+         CallGame(ctx, kHolderDraw, g_ring + kPageBackground, 1);
+     }
++    if (g_page == Page::Map) {
++        HideMapGuide();
++    }
++    g_guide = 0;
++    const uint32_t hideGuides = Memory::Read32(kHideGuides);
++    Memory::Write32(kHideGuides, 1);
+     CallGame(ctx, g_page == Page::Map ? kMapDraw : kMenuDraw, g_menu);
++    Memory::Write32(kHideGuides, hideGuides);
+     if (inset && CoverAlpha() >= 128) {
+         Memory::Write32(kWordCount, wordsBeforeMap);  // the map's words go while it is mostly covered
+     }
+@@ -2455,34 +3096,11 @@ void Draw(CpuContext* ctx) {
+         CallGame(ctx, kHolderDraw, g_ring + kPageRing, kRingLayer);
+         CallGame(ctx, kTitleDraw, g_ring + kPageTitle);
+     }
+-    // Whether the page drew anything (a menu closing or being made draws nothing): the mod's own
+-    // parts drawn after (the hand's window, the map's buttons) do not count.
++    // Whether the page drew anything: a menu closing or being made draws nothing.
+     bool pageDrew = false;
+     for (uint32_t i = 0; i < 4; ++i) {
+         pageDrew = pageDrew || (lists[i] != 0 && ListCount(lists[i]) > before[i]);
+     }
+-    g_buttonEntries.clear();
+-    if (guide && inset && g_mapButtonsOn && CoverAlpha() < 128) {
+-        for (uint32_t i = 0; i < 2; ++i) {
+-            g_buttonEntries.push_back(g_ring + kPageButtons + kButtonHolderSize * i);
+-        }
+-        if (g_pressedFrames > 0) {
+-            g_buttonEntries.push_back(g_ring + kPagePressed);
+-        }
+-        for (uint32_t holder : g_buttonEntries) {
+-            CallGame(ctx, kHolderDraw, holder, static_cast<uint32_t>(g_guideLayer));
+-        }
+-    }
+-    if (OnBagPage() && g_windowState == 2 && g_coverFrame == 0 && !g_coverDone) {
+-        CallGame(ctx, kHolderDraw, g_window, 1);
+-        if (CoverAlpha() < 128) {
+-            DrawHandLabel(ctx);  // words go over the page's cover
+-        }
+-    }
+-    if (guide) {
+-        UndoGuideTouch();
+-        LeaveOutGuideWords(wordsBefore);
+-    }
+     if (inset) {
+         for (uint32_t i = 0; i < 4; ++i) {
+             const uint16_t after = lists[i] != 0 ? std::min<uint16_t>(ListCount(lists[i]), kListCapacity) : 0;
+@@ -2500,6 +3118,18 @@ void Draw(CpuContext* ctx) {
+         CallGame(ctx, kHolderDraw, g_ring + kPageRing, kRingLayer);
+         CallGame(ctx, kTitleDraw, g_ring + kPageTitle);
+     }
++    // What the menu asks: the game's window and its words; its choices are the mod's buttons.
++    if (Asking() && lists[kQuestionLayer] != 0) {
++        const uint16_t first = ListCount(lists[kQuestionLayer]);
++        CallGame(ctx, kDrawTalkWindow, kQuestionWindow, kQuestionLayer);
++        if (WaitingForAnswer()) {
++            CallGame(ctx, kDrawTalkWords, kQuestionWords);
++        }
++        const uint16_t after = std::min<uint16_t>(ListCount(lists[kQuestionLayer]), kListCapacity);
++        for (uint32_t n = first; n < after; ++n) {
++            g_drawn.question.push_back(Memory::Read32(lists[kQuestionLayer] + 4 * n));
++        }
++    }
+     // A model list the menu put its models in (while it updated or drew), with nothing of the field's
+     // in it this frame, goes to the second screen as a whole; one with the field's models in it too
+     // stays where it is.
+@@ -2534,23 +3164,20 @@ void Draw(CpuContext* ctx) {
+             g_drawn.layouts[i].push_back(Memory::Read32(lists[i] + 4 * n));
+         }
+     }
+-    g_drawn.firstWord = wordsBefore;
+-    g_drawn.endWord = Memory::Read32(kWordCount);
+     // A page being made (the menu loading its files after a talk or a change of place) or closing
+     // draws nothing: the second screen keeps its last picture, in grey, rather than being cleared to
+-    // black with only the model lists (and the hand's window) on it.
+-    const bool anything = pageDrew;
+-    if (g_page == Page::Menu) {
+-        ReadGuideRows(g_drawn.firstWord, g_drawn.endWord);
+-    }
+-    AuroraSecondScreenSetPaused(!anything);
+-    if (!anything) {
++    // black with only the model lists on it.
++    AuroraSecondScreenSetPaused(!pageDrew);
++    if (!pageDrew) {
+         g_drawn = Drawn{};
++        g_buttons.clear();
+         return;
+     }
+     g_drawn.valid = true;
+     ReadAllPanes();
+-    TrackLift();
++    AddMine(ctx);
++    g_drawn.firstWord = wordsBefore;
++    g_drawn.endWord = Memory::Read32(kWordCount);
+     MakeCopies();
+ }
+ 
+@@ -2582,6 +3209,57 @@ void OnSecondScreen(CpuContext* ctx, uint32_t function, bool inset = false, cons
+     GxWorker::Run([] { GXEndSecondScreen(); });
+ }
+ 
++// The mod's own shapes at this point of the second screen's picture.
++void DrawShapes(const std::vector<AuroraSecondScreenShape>& shapes) {
++    if (shapes.empty()) {
++        return;
++    }
++    GxWorker::Run([shapes] {
++        GXBeginSecondScreen();
++        for (const AuroraSecondScreenShape& shape : shapes) {
++            AuroraSecondScreenDrawShape(&shape);
++        }
++        GXEndSecondScreen();
++    });
++}
++
++// The model of the item taken up, from the field's corner list, once more in each of the copies.
++// Drawing a list empties it, so it is put back before each.
++void DrawLifted(CpuContext* ctx, uint32_t list, uint32_t contents, const std::vector<CellCopy>& copies) {
++    const CpuContext saved = *ctx;
++    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
++    for (const CellCopy& copy : copies) {
++        if (copy.lifted) {
++            *ctx = saved;
++            ctx->gpr[3] = list;
++            Memory::Write32(list + kModelListContents, contents);
++            OnSecondScreen(ctx, kDrawModelList, false, &copy);
++        }
++    }
++    HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::All);
++    *ctx = saved;
++}
++
++// The items' models once more in each of the copies, after their lists were drawn.
++void DrawItems(CpuContext* ctx, const std::vector<CellCopy>& copies) {
++    const CpuContext saved = *ctx;
++    for (const auto& [list, contents] : g_drawn.itemLists) {
++        for (const CellCopy& copy : copies) {
++            if (!copy.lifted) {
++                *ctx = saved;
++                ctx->gpr[3] = list;
++                Memory::Write32(list + kModelListContents, contents);
++                OnSecondScreen(ctx, kDrawModelList, false, &copy);
++            }
++        }
++    }
++    *ctx = saved;
++    uint32_t corners = 0;
++    if (g_drawn.cornerContents != 0 && Read32(kModelLists + 4 * kFieldModelList, corners) && corners != 0) {
++        DrawLifted(ctx, corners, g_drawn.cornerContents, copies);
++    }
++}
++
+ } // namespace
+ 
+ void SetEnabled(bool on) {
+@@ -2620,7 +3298,7 @@ void FieldDraw(CpuContext* ctx) {
+ void DrawLayoutList(CpuContext* ctx) {
+     const uint32_t list = ctx->gpr[3];
+     const int layer = g_drawn.valid ? LayerOf(list) : -1;
+-    if (layer < 0 || g_drawn.layouts[layer].empty()) {
++    if (layer < 0 || (g_drawn.layouts[layer].empty() && g_drawn.shapes[layer].empty())) {
+         GuestFunctions::BaseTranslation(kDrawLayoutList)(ctx);
+         return;
+     }
+@@ -2628,10 +3306,21 @@ void DrawLayoutList(CpuContext* ctx) {
+     const uint16_t count = std::min<uint16_t>(ListCount(list), kListCapacity);
+     std::vector<uint32_t> all(count);
+     std::vector<uint32_t> others;
+-    std::vector<uint32_t> menu;
++    std::vector<uint32_t> page;
++    std::vector<uint32_t> cells;     // the page's without its cursor: what a cell's copy shows
++    std::vector<uint32_t> question;  // over the page, with the mod's shapes for it
+     for (uint32_t i = 0; i < count; ++i) {
+         all[i] = Memory::Read32(list + 4 * i);
+-        (std::find(mine.begin(), mine.end(), all[i]) != mine.end() ? menu : others).push_back(all[i]);
++        if (!Among(mine, all[i])) {
++            others.push_back(all[i]);
++        } else if (Among(g_drawn.question, all[i])) {
++            question.push_back(all[i]);
++        } else {
++            page.push_back(all[i]);
++            if (!Among(g_drawn.cursors, all[i])) {
++                cells.push_back(all[i]);
++            }
++        }
+     }
+     const CpuContext saved = *ctx;
+     auto drawOnly = [&](const std::vector<uint32_t>& entries, bool second, bool inset, const CellCopy* copy = nullptr) {
+@@ -2647,41 +3336,52 @@ void DrawLayoutList(CpuContext* ctx) {
+         }
+     };
+     drawOnly(others, false, false);
+-    // The zoom buttons go under the guide's layout (its rows' buttons and words on top of them).
+-    if (layer == g_guideLayer && g_guideEntry != 0 && !g_buttonEntries.empty()) {
+-        std::vector<uint32_t> ordered;
+-        for (uint32_t entry : menu) {
+-            if (std::find(g_buttonEntries.begin(), g_buttonEntries.end(), entry) != g_buttonEntries.end()) {
+-                continue;
+-            }
+-            if (entry == g_guideEntry) {
+-                ordered.insert(ordered.end(), g_buttonEntries.begin(), g_buttonEntries.end());
+-            }
+-            ordered.push_back(entry);
+-        }
+-        if (ordered.size() == menu.size()) {
+-            menu.swap(ordered);
+-        }
+-    }
+-    // On the map's page the map's own entries go inside the page, the page's around them, in the
+-    // order they came.
++    // On the map's page the map's own entries go inside the page (in the frame the mod draws under
++    // them), the page's around them, in the order they came.
+     const auto& inset = g_drawn.inset[layer];
+     std::vector<uint32_t> run;
+     bool runInset = false;
+-    for (uint32_t entry : menu) {
+-        const bool mapEntry = std::find(inset.begin(), inset.end(), entry) != inset.end();
+-        if (!run.empty() && mapEntry != runInset) {
++    auto flush = [&] {
++        if (!run.empty()) {
+             drawOnly(run, true, runInset);
+             run.clear();
+         }
++    };
++    for (uint32_t entry : page) {
++        const bool mapEntry = Among(inset, entry);
++        if (mapEntry != runInset) {
++            flush();
++        }
++        if (mapEntry && !g_drawn.underMap.empty()) {
++            DrawShapes(g_drawn.underMap);
++            g_drawn.underMap.clear();
++        }
+         runInset = mapEntry;
+         run.push_back(entry);
+     }
+-    if (!run.empty()) {
+-        drawOnly(run, true, runInset);
++    flush();
++    if (!question.empty()) {
++        DrawShapes(g_drawn.underQuestion);
++        drawOnly(question, true, false);
+     }
+-    for (const CellCopy& copy : g_copies) {
+-        drawOnly(menu, true, false, &copy);
++    DrawShapes(g_drawn.shapes[layer]);
++    auto drawCells = [&](const std::vector<uint32_t>& entries, const std::vector<CellCopy>& copies) {
++        for (const CellCopy& copy : copies) {
++            if (!copy.lifted && !entries.empty()) {
++                drawOnly(entries, true, false, &copy);
++            }
++        }
++    };
++    drawCells(cells, g_copies);
++    if (layer == 1) {
++        g_drawn.cells = cells;
++    } else if (layer == 2 && !g_dragged.empty()) {
++        DrawShapes(g_drawn.underDragged);
++        drawCells(g_drawn.cells, g_dragged);
++        *ctx = saved;
++        DrawItems(ctx, g_dragged);
++        drawCells(cells, g_dragged);
++        DrawShapes(g_drawn.overDragged);
+     }
+     for (uint32_t i = 0; i < count; ++i) {
+         Memory::Write32(list + 4 * i, all[i]);
+@@ -2690,18 +3390,21 @@ void DrawLayoutList(CpuContext* ctx) {
+ }
+ 
+ // The field's corner list while the menu or the map is up: the compass's face on the main screen, and
+-// the item taken up in the menu, or the map's - and +, on the second one. Drawing the list empties it,
+-// so it is put back between.
++// the item taken up in the rucksack on the second one. Drawing the list empties it, so it is put back
++// between.
+ void DrawCornerModels(CpuContext* ctx, uint32_t list) {
+     const CpuContext saved = *ctx;
+     const uint32_t contents = Memory::Read32(list + kModelListContents);
+     HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::OnlyCompass);
+     GuestFunctions::BaseTranslation(kDrawModelList)(ctx);
+     if (g_drawn.valid && contents != 0) {
++        g_drawn.cornerContents = contents;
++        HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
+         *ctx = saved;
+         Memory::Write32(list + kModelListContents, contents);
+-        HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::AllButCompass);
+         OnSecondScreen(ctx, kDrawModelList, MapInset());
++        *ctx = saved;
++        DrawLifted(ctx, list, contents, g_copies);
+     }
+     HudAtEdges::ShowCornerModels(HudAtEdges::CornerModels::All);
+ }
+@@ -2722,10 +3425,15 @@ void DrawModelList(CpuContext* ctx) {
+         const CpuContext saved = *ctx;
+         const uint32_t contents = Memory::Read32(list + kModelListContents);
+         OnSecondScreen(ctx, kDrawModelList, MapInset());
++        if (contents != 0) {
++            g_drawn.itemLists.emplace_back(list, contents);
++        }
+         for (const CellCopy& copy : g_copies) {
+-            *ctx = saved;
+-            Memory::Write32(list + kModelListContents, contents);
+-            OnSecondScreen(ctx, kDrawModelList, false, &copy);
++            if (!copy.lifted) {
++                *ctx = saved;
++                Memory::Write32(list + kModelListContents, contents);
++                OnSecondScreen(ctx, kDrawModelList, false, &copy);
++            }
+         }
+         return;
+     }
+@@ -2807,17 +3515,17 @@ void EmptyWords(CpuContext* ctx) {
+     g_drawn.valid = false;
+ }
+ 
+-// 0x8004BA68 / 0x8004BBA8 (pad, stick): the stick's two axes, as the map reads them to move its
+-// cursor. While the mod updates its page they come from the finger (0 without one): the real stick
+-// walks the player meanwhile.
+-// While the bag asks whether to throw something away, only the talks' window hears the controller. In
+-// the game's own menu everything else is paused then; here the player would walk and use the tool in
+-// hand (or open what is in front, which puts the menu away with the question) with the same buttons.
++// While the menu asks something, only the talks' window hears the controller. In the game's own menu
++// everything else is paused then; here the player would walk and use the tool in hand (or open what is
++// in front, which puts the menu away with the question) with the same buttons.
+ bool OnlyTheQuestionHears() {
+-    return !g_talkUpdating && BagAsking();
++    return !g_talkUpdating && Asking();
+ }
+ 
+-bool AnswerStick(CpuContext* ctx, bool vertical) {
++// 0x8004BA68 / 0x8004BBA8 (pad, stick): the stick's two axes, as the map reads them to move its
++// cursor. While the mod updates its page they rest (the finger moves the map itself, MoveMap): the real
++// stick walks the player meanwhile.
++bool AnswerStick(CpuContext* ctx) {
+     if (!g_updating) {
+         if (OnlyTheQuestionHears()) {
+             ctx->fpr[1].d = 0.0;
+@@ -2825,7 +3533,7 @@ bool AnswerStick(CpuContext* ctx, bool vertical) {
+         }
+         return false;
+     }
+-    ctx->fpr[1].d = MapStick(vertical);
++    ctx->fpr[1].d = 0.0;
+     return true;
+ }
+ 
+@@ -2836,6 +3544,27 @@ void TalkUpdate(CpuContext* ctx) {
+     g_talkUpdating = false;
+ }
+ 
++// 0x801BD580: the talks' question window is made, for whoever asks.
++void MakeQuestion(CpuContext* ctx) {
++    g_questionOurs = g_driving;
++    GuestFunctions::BaseTranslation(kQuestionMake)(ctx);
++}
++
++// 0x801BD438: it is drawn. The menu's goes to the second screen (Draw).
++void DrawQuestion(CpuContext* ctx) {
++    if (!g_questionOurs) {
++        GuestFunctions::BaseTranslation(kQuestionDraw)(ctx);
++    }
++}
++
++// 0x80166264 (r3 the guide): a menu's button guide is drawn. What it says goes on the mod's buttons.
++void DrawGuide(CpuContext* ctx) {
++    if (g_driving) {
++        g_guide = ctx->gpr[3];
++    }
++    GuestFunctions::BaseTranslation(kGuideDraw)(ctx);
++}
++
+ // 0x8016A1F8 / 0x8016A204: the menu darkens (and brightens) the screen behind it as it opens and
+ // closes. Not for the mod's menu: the game goes on behind it.
+ bool SkipMenuFade() {
+@@ -2870,17 +3599,18 @@ bool AnswerButtons(CpuContext* ctx) {
+     const uint32_t pad = ctx->gpr[3];
+     const uint64_t actions = (static_cast<uint64_t>(ctx->gpr[5]) << 32) | ctx->gpr[6];
+     g_readNow |= actions;
+-    ctx->gpr[3] = pad == 0 && (actions & g_pressedNow) != 0 ? 1u : 0u;
++    const bool pressed = pad == 0 && (actions & g_pressedNow) != 0;
++    g_madeRead = g_madeRead || pressed;
++    ctx->gpr[3] = pressed ? 1u : 0u;
+     return true;
+ }
+ 
+-
+ // -- Save states -----------------------------------------------------------------------------------
+-// What the mod keeps of the game's memory (its page's object, the map's ring, the window in the
+-// hand, the guide's buttons it hid...) goes into a save state with that memory: a load puts back the
+-// mod as it was when the state was saved. Kept from the frame before the load, they would point at
+-// objects the loaded memory does not have, and the game would jump to nothing. What is only this
+-// frame's (the drawn lists, the panes, the finger) starts again.
++// What the mod keeps of the game's memory (its page's object, the map's ring, whose question is up...)
++// goes into a save state with that memory: a load puts back the mod as it was when the state was saved.
++// Kept from the frame before the load, they would point at objects the loaded memory does not have, and
++// the game would jump to nothing. What is only this frame's (the drawn lists, the panes, the finger)
++// starts again.
+ void WriteState(StateWriter& out) {
+     out.Pod(g_page);
+     out.Pod(g_wantedPage);
+@@ -2906,27 +3636,16 @@ void WriteState(StateWriter& out) {
+     out.Pod(g_ringState);
+     out.Pod(g_arrowFrames);
+     out.Pod(g_arrowTurn);
+-    out.Pod(g_mapButtons);
+-    out.Pod(g_mapButtonsOn);
+-    out.Pod(g_pressedButton);
+-    out.Pod(g_pressedFrames);
+-    out.Pod(g_guideEntry);
+-    out.Pod(g_guideLayer);
+     out.Pod(g_menuTurn);
+     out.Pod(g_menuTurnTries);
+     out.Pod(g_menuIconMemory);
+     out.Pod(g_menuIconOriginal);
+     out.Pod(g_menuIconPicture);
+     out.Pod(g_menuName);
+-    out.Pod(g_guideRowShown);
+     out.Pod(g_gameData);
+     out.Pod(g_handWanted);
+-    out.Pod(g_handWindowLeft);
+-    out.Pod(g_window);
+-    out.Pod(g_windowState);
+     out.Pod(g_direction);
+-    out.Pod(g_hiddenButtons);
+-    out.Pod(g_savedGuideButtons);
++    out.Pod(g_questionOurs);
+ }
+ 
+ void ReadState(StateReader& in) {
+@@ -2954,39 +3673,34 @@ void ReadState(StateReader& in) {
+     in.Pod(g_ringState);
+     in.Pod(g_arrowFrames);
+     in.Pod(g_arrowTurn);
+-    in.Pod(g_mapButtons);
+-    in.Pod(g_mapButtonsOn);
+-    in.Pod(g_pressedButton);
+-    in.Pod(g_pressedFrames);
+-    in.Pod(g_guideEntry);
+-    in.Pod(g_guideLayer);
+     in.Pod(g_menuTurn);
+     in.Pod(g_menuTurnTries);
+     in.Pod(g_menuIconMemory);
+     in.Pod(g_menuIconOriginal);
+     in.Pod(g_menuIconPicture);
+     in.Pod(g_menuName);
+-    in.Pod(g_guideRowShown);
+     in.Pod(g_gameData);
+     in.Pod(g_handWanted);
+-    in.Pod(g_handWindowLeft);
+-    in.Pod(g_window);
+-    in.Pod(g_windowState);
+     in.Pod(g_direction);
+-    in.Pod(g_hiddenButtons);
+-    in.Pod(g_savedGuideButtons);
++    in.Pod(g_questionOurs);
+     // This frame's only.
+     g_driving = false;
+     g_updating = false;
+     g_drawn = Drawn{};
+     g_panes.clear();
+-    g_buttonEntries.clear();
++    g_buttons.clear();
+     g_copies.clear();
++    g_dragged.clear();
++    g_guide = 0;
+     g_readLast = 0;
+     g_readNow = 0;
++    g_madeNow = Made::Nothing;
++    g_turnsAhead = 0;
++    g_resumeSlot = -1;
++    g_busyFrames = 0;
++    g_zoomFrames = 0;
+     g_finger = Finger{};
+     g_drag = -1;
+-    g_lifted = false;
+     g_unlift = 0;
+     g_lastTapCell = -1;
+     g_updatedThisFrame = false;
+@@ -3043,6 +3757,21 @@ extern "C" void AnimalParadeTalkUpdate(CpuContext* ctx) {
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 801BB2AC, AnimalParadeTalkUpdate);
+ 
++extern "C" void AnimalParadeQuestionMake(CpuContext* ctx) {
++    SecondScreen::MakeQuestion(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801BD580, AnimalParadeQuestionMake);
++
++extern "C" void AnimalParadeQuestionDraw(CpuContext* ctx) {
++    SecondScreen::DrawQuestion(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801BD438, AnimalParadeQuestionDraw);
++
++extern "C" void AnimalParadeGuideDraw(CpuContext* ctx) {
++    SecondScreen::DrawGuide(ctx);
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 80166264, AnimalParadeGuideDraw);
++
+ extern "C" void AnimalParadeMenuFadeIn(CpuContext* ctx) {
+     if (!SecondScreen::SkipMenuFade()) {
+         GuestFunctions::BaseTranslation(SecondScreen::kMenuFadeIn)(ctx);
+@@ -3065,14 +3794,14 @@ extern "C" void AnimalParadeMenuSound(CpuContext* ctx) {
+ FOREIGN_GAME_WRAPPER(RBIEE9, 8016D7D0, AnimalParadeMenuSound);
+ 
+ extern "C" void AnimalParadeSecondScreenStickX(CpuContext* ctx) {
+-    if (!SecondScreen::AnswerStick(ctx, false)) {
++    if (!SecondScreen::AnswerStick(ctx)) {
+         GuestFunctions::BaseTranslation(SecondScreen::kStickX)(ctx);
+     }
+ }
+ FOREIGN_GAME_WRAPPER(RBIEE9, 8004BA68, AnimalParadeSecondScreenStickX);
+ 
+ extern "C" void AnimalParadeSecondScreenStickY(CpuContext* ctx) {
+-    if (!SecondScreen::AnswerStick(ctx, true)) {
++    if (!SecondScreen::AnswerStick(ctx)) {
+         GuestFunctions::BaseTranslation(SecondScreen::kStickY)(ctx);
+     }
+ }

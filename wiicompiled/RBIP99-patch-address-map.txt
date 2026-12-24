@@ -36,6 +36,7 @@
 0x801320B4  0x80132194  function of the same shape
 0x801504DC  0x801505D4  function of the same shape
 0x80150848  0x80150940  0x100 into a function of the same shape
+0x80166264  0x80166320  function of the same size in the same order (symbols.txt)
 0x8016A1F8  0x8016A2B4  function of the same size in the same order (symbols.txt)
 0x8016A204  0x8016A2C0  function of the same size in the same order (symbols.txt)
 0x8016D7D0  0x8016D88C  function of the same size in the same order (symbols.txt)
@@ -46,6 +47,8 @@
 0x801B4660  0x801B4754  function of the same shape
 0x801B52FC  0x801B53F0  0xAC into a function of the same shape
 0x801BB2AC  0x801BB3A0  function of the same size in the same order (symbols.txt)
+0x801BD438  0x801BD52C  function of the same size in the same order (symbols.txt)
+0x801BD580  0x801BD674  function of the same size in the same order (symbols.txt)
 0x801CAFE4  0x801CB0D8  function of the same size in the same order (symbols.txt)
 0x801DA2EC  0x801DA3E0  function of the same shape
 0x801DA5BC  0x801DA6B0  function of the same shape

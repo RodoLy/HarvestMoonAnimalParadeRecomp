@@ -454,6 +454,12 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-second-screen-shapes.patch` deja dibujar formas
   propias en la segunda pantalla (`AuroraSecondScreenDrawShape`): cajas de
   esquinas redondas, botones con relieve y los dibujos que llevan.
+- `patches/wiicompiled/runtime-second-screen-touch.patch`: la segunda pantalla
+  tiene botones que se ven como botones (Sostener, Tirar, Atrás, Información,
+  Perseguir, el más y el menos) en lugar de la guía del control. Lo que pregunta
+  el menú sale ahí, con Sí y No para tocar; los objetos van con el dedo y las
+  pilas se parten; el mapa también va con el dedo; y usar una herramienta ya no
+  la pone en gris.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1344,6 +1350,12 @@ instead of stretches:
 - `patches/wiicompiled/aurora-second-screen-shapes.patch` lets shapes of our own
   be drawn on the second screen (`AuroraSecondScreenDrawShape`): boxes with round
   corners, buttons that stand out and the pictures on them.
+- `patches/wiicompiled/runtime-second-screen-touch.patch`: the second screen has
+  buttons that look like buttons (Hold, Throw Away, Back, Information, Track, more
+  and less) in place of the guide to the controller's. What the menu asks shows
+  there, with Yes and No to touch; the items go with the finger and stacks are
+  split; the map goes with the finger too; and using a tool no longer turns it
+  grey.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
