@@ -1,0 +1,25 @@
+diff --git a/runtime/src/platform/android_whole_screen.cpp b/runtime/src/platform/android_whole_screen.cpp
+new file mode 100644
+index 0000000..2facbeb
+--- /dev/null
++++ b/runtime/src/platform/android_whole_screen.cpp
+@@ -0,0 +1,19 @@
++// Android: what the app writes in the game's log about Android's bars over the game
++// (android/java/.../WholeScreen.java), which a report from a player's device then has.
++
++#if defined(__ANDROID__)
++
++#include "runtime_log.h"
++
++#include <jni.h>
++
++extern "C" JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_WholeScreen_nativeNote(JNIEnv* env, jclass,
++                                                                                                jstring note) {
++    const char* text = note != nullptr ? env->GetStringUTFChars(note, nullptr) : nullptr;
++    if (text != nullptr) {
++        RT_LOGF("android", "%s\n", text);
++        env->ReleaseStringUTFChars(note, text);
++    }
++}
++
++#endif

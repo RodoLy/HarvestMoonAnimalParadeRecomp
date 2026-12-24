@@ -496,6 +496,9 @@ explícita en lugar de tramos:
   parte. Lo que alcanza cada dibujo sale de su viewport y su scissor, y en los
   planos de pocos vértices, de dónde caen sus esquinas
   (`measure_ortho_draw`).
+- `patches/wiicompiled/runtime-android-whole-screen.patch` anota en el registro lo
+  que hace `WholeScreen.java` (`[android] ...`): las barras de Android que salen
+  sobre el juego.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1427,6 +1430,9 @@ instead of stretches:
   twentieth of it. How far a draw reaches comes from its viewport and scissor,
   and for flat ones of a few vertices, from where their corners land
   (`measure_ortho_draw`).
+- `patches/wiicompiled/runtime-android-whole-screen.patch` writes in the log what
+  `WholeScreen.java` does (`[android] ...`): Android's bars coming out over the
+  game.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.

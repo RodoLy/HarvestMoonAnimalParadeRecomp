@@ -1,17 +1,19 @@
-// The game: SDL's activity, with three changes.
+// The game: SDL's activity, with four changes.
 //
 // - SDL is compiled into the game (libmain.so), so that is the one library to load.
 // - The drawing surface is aurora's, which tells the renderer when the surface can be drawn on
 //   (the game waits while the app is in the background).
 // - The mod second_screen_menu can show the game's menu on another display (SecondScreen.java).
+// - Android's bars, when something brings them back over the game, are hidden again (WholeScreen.java).
 //
 // Before SDL starts the game it is told where the game's files are (SetupActivity unpacked them):
 // WIICOMPILED_GAME_DIR, which the runtime uses as the folder its program is in. portable.txt
 // beside that folder keeps the settings, saves and logs in UserData there.
 //
 // El juego: la actividad de SDL. SDL va dentro de libmain.so, la superficie de dibujo es la de
-// aurora, el mod second_screen_menu puede mostrar el menú en otra pantalla, y antes de empezar se
-// le dice al runtime dónde están los archivos del juego.
+// aurora, el mod second_screen_menu puede mostrar el menú en otra pantalla, las barras de Android se
+// vuelven a ocultar si algo las saca, y antes de empezar se le dice al runtime dónde están los archivos
+// del juego.
 
 package io.github.hmaprecomp.animalparade;
 
@@ -47,6 +49,8 @@ public class GameActivity extends SDLActivity {
 
     // The game's menu on another display, when the mod asks for it (SecondScreen.java).
     private SecondScreen secondScreen;
+    // The game's picture and touch controls clear of Android's bars (WholeScreen.java).
+    private WholeScreen wholeScreen;
 
     @Override
     protected void onResume() {
@@ -55,6 +59,12 @@ public class GameActivity extends SDLActivity {
             secondScreen = new SecondScreen(this);
         }
         secondScreen.resume();
+        if (wholeScreen == null && mLayout != null) {
+            wholeScreen = new WholeScreen(this, mLayout);
+        }
+        if (wholeScreen != null) {
+            wholeScreen.resume();
+        }
     }
 
     @Override
@@ -62,7 +72,18 @@ public class GameActivity extends SDLActivity {
         if (secondScreen != null) {
             secondScreen.pause();
         }
+        if (wholeScreen != null) {
+            wholeScreen.pause();
+        }
         super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && wholeScreen != null) {
+            wholeScreen.look();
+        }
     }
 
     @Override
