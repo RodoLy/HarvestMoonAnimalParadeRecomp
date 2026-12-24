@@ -1,0 +1,496 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+index 6296064..4f3a69c 100644
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -92,6 +92,7 @@ if (AURORA_ENABLE_GX)
+             lib/webgpu/gpu_prof.cpp
+             lib/gfx/presentation.cpp
+             lib/gfx/second_screen.cpp
++            lib/gfx/second_screen_shapes.cpp
+             lib/dawn/BackendBinding.cpp
+             lib/dawn/TracyPlatform.cpp
+     )
+diff --git a/include/aurora/second_screen.h b/include/aurora/second_screen.h
+index 39d42c1..55570c9 100644
+--- a/include/aurora/second_screen.h
++++ b/include/aurora/second_screen.h
+@@ -49,6 +49,55 @@ bool AuroraSecondScreenHasMouse(void);
+ // The touches since the last call, oldest first; how many were written.
+ uint32_t AuroraSecondScreenPollTouches(AuroraSecondScreenTouch* touches, uint32_t capacity);
+ 
++// A touch button, a cell or a frame drawn over what the game draws on the second screen: a box with
++// round corners and a border and, to stand out like a button, a front under its face, a shine and a
++// shadow. It is worked out by the GPU, so it is sharp at any size.
++typedef enum {
++  AURORA_SECOND_SCREEN_ICON_NONE = 0,
++  AURORA_SECOND_SCREEN_ICON_BIN = 1,
++  AURORA_SECOND_SCREEN_ICON_HAND = 2,
++  AURORA_SECOND_SCREEN_ICON_PUT_AWAY = 3,
++  AURORA_SECOND_SCREEN_ICON_INFORMATION = 4,
++  AURORA_SECOND_SCREEN_ICON_SEARCH = 5,
++  AURORA_SECOND_SCREEN_ICON_BACK = 6,
++  AURORA_SECOND_SCREEN_ICON_YES = 7,
++  AURORA_SECOND_SCREEN_ICON_NO = 8,
++  AURORA_SECOND_SCREEN_ICON_PLUS = 9,
++  AURORA_SECOND_SCREEN_ICON_MINUS = 10,
++} AuroraSecondScreenIcon;
++
++typedef struct {
++  // Its box, as shares of the picture's width and height from its top left corner.
++  float left, top, width, height;
++  // Sizes, as shares of the picture's height: its corners (top left, top right, bottom right, bottom
++  // left), its border, the front that shows under its face and how far its shadow falls and spreads.
++  float radius[4];
++  float borderWidth;
++  float frontHeight;
++  float shadowDrop;
++  float shadowBlur;
++  // Colours, 0xRRGGBBAA: the face's at its top and at its bottom, the border's and the front's. With
++  // a clear front the border is a ring, and what is under the shape shows through its face's alpha.
++  uint32_t faceTop;
++  uint32_t faceBottom;
++  uint32_t border;
++  uint32_t front;
++  // From 0 to 1.
++  float shine;
++  float shadow;
++  float opacity;
++  // On its face, in white with a border of the shape's colour: where its middle goes (shares of the
++  // picture's width and height), its size and its border's width (of the height).
++  AuroraSecondScreenIcon icon;
++  float iconX, iconY;
++  float iconSize;
++  float iconBorder;
++} AuroraSecondScreenShape;
++
++// Draws one on top of what is on the second screen so far. Only between GXBeginSecondScreen() and
++// GXEndSecondScreen() (dolphin/gx/GXAurora.h), on the thread that makes the GX calls.
++void AuroraSecondScreenDrawShape(const AuroraSecondScreenShape* shape);
++
+ // Android: the surface of the display's view (an ANativeWindow*), its size in pixels; null when the
+ // surface goes away.
+ void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint32_t height);
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+index 01dfe80..7fe3eef 100644
+--- a/lib/gfx/second_screen.cpp
++++ b/lib/gfx/second_screen.cpp
+@@ -1,6 +1,7 @@
+ #include "second_screen.hpp"
+ 
+ #include "recording.hpp"
++#include "second_screen_shapes.hpp"
+ #include "../internal.hpp"
+ #include "../webgpu/gpu.hpp"
+ #include "../window.hpp"
+@@ -353,6 +354,7 @@ void present_after_submit() noexcept {
+ }
+ 
+ void shutdown() noexcept {
++  second_screen_shapes::shutdown();
+ #if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS)
+   close_window();
+ #endif
+@@ -392,6 +394,12 @@ uint32_t AuroraSecondScreenPollTouches(AuroraSecondScreenTouch* touches, uint32_
+   return count;
+ }
+ 
++void AuroraSecondScreenDrawShape(const AuroraSecondScreenShape* shape) {
++  if (shape != nullptr) {
++    aurora::gfx::second_screen_shapes::push(*shape);
++  }
++}
++
+ void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint32_t height) {
+   if (nativeWindow == nullptr || !aurora::webgpu::g_instance) {
+     set_surface({}, 0, 0);
+diff --git a/lib/gfx/second_screen_shapes.cpp b/lib/gfx/second_screen_shapes.cpp
+new file mode 100644
+index 0000000..8d6fe27
+--- /dev/null
++++ b/lib/gfx/second_screen_shapes.cpp
+@@ -0,0 +1,367 @@
++#include "second_screen_shapes.hpp"
++
++#include "recording.hpp"
++#include "../gx/fifo.hpp"
++
++#include <aurora/gfx.hpp>
++#include <aurora/second_screen.h>
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstring>
++
++// The shapes of AuroraSecondScreenDrawShape: each is one rectangle whose pixels work out how far they
++// are from its edges (a signed distance), so it is sharp at any size and needs no picture. They go
++// through aurora's own custom draws (aurora/gfx.hpp), which leave GX's state alone.
++namespace aurora::gfx::second_screen_shapes {
++namespace {
++// AuroraSecondScreenShape as the shader takes it, in the picture's pixels.
++struct Uniform {
++  std::array<float, 4> box;    // its middle and half its size
++  std::array<float, 4> radius; // its corners'
++  std::array<float, 4> faceTop;
++  std::array<float, 4> faceBottom;
++  std::array<float, 4> border;
++  std::array<float, 4> front;
++  std::array<float, 4> sizes; // the border's width, the front's height, the shadow's drop and softness
++  std::array<float, 4> look;  // the face's shine, the shadow's strength, the whole's opacity
++  std::array<float, 4> icon;  // its middle, its size and its border's width
++  std::array<float, 4> frame; // the picture's width and height, and the icon
++};
++static_assert(sizeof(AuroraSecondScreenShape) <= InlineDrawPayloadSize);
++
++constexpr const char* ShaderSource = R"""(
++struct Shape {
++    box: vec4f,
++    radius: vec4f,
++    face_top: vec4f,
++    face_bottom: vec4f,
++    border: vec4f,
++    front: vec4f,
++    sizes: vec4f,
++    look: vec4f,
++    icon: vec4f,
++    frame: vec4f,
++};
++@group(0) @binding(0) var<uniform> shape: Shape;
++
++@vertex
++fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
++    // With room round it for the shadow.
++    let margin = shape.sizes.z + shape.sizes.w + 2.0;
++    let corner = vec2f(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
++    let at = shape.box.xy + corner * (shape.box.zw + margin);
++    return vec4f(at.x / shape.frame.x * 2.0 - 1.0, 1.0 - at.y / shape.frame.y * 2.0, 0.0, 1.0);
++}
++
++// How far p is from the edge of a box with round corners (top left, top right, bottom right, bottom
++// left) and of a thick line with round ends; below 0 inside them.
++fn box_distance(p: vec2f, half_size: vec2f, radius: vec4f) -> f32 {
++    let side = select(radius.xw, radius.yz, p.x > 0.0);
++    let r = min(select(side.x, side.y, p.y > 0.0), min(half_size.x, half_size.y));
++    let q = abs(p) - half_size + r;
++    return min(max(q.x, q.y), 0.0) + length(max(q, vec2f(0.0))) - r;
++}
++
++fn line_distance(p: vec2f, a: vec2f, b: vec2f, r: f32) -> f32 {
++    let along = clamp(dot(p - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
++    return length(p - a - (b - a) * along) - r;
++}
++
++// The icons (AuroraSecondScreenIcon), each about its middle in a square of 20 by 20, y going down.
++fn icon_distance(p: vec2f, icon: u32) -> f32 {
++    switch icon {
++        case 1u: { // a bin: its body, narrower at the foot and with three slots, its lid and its handle
++            let taper = vec2f(p.x * (1.0 + 0.012 * (p.y - 3.0)), p.y);
++            var d = box_distance(taper - vec2f(0.0, 3.2), vec2f(6.4, 6.6), vec4f(0.6, 0.6, 2.2, 2.2));
++            d = max(d, -line_distance(p, vec2f(-3.1, 0.4), vec2f(-2.9, 6.2), 0.8));
++            d = max(d, -line_distance(p, vec2f(0.0, 0.4), vec2f(0.0, 6.2), 0.8));
++            d = max(d, -line_distance(p, vec2f(3.1, 0.4), vec2f(2.9, 6.2), 0.8));
++            d = min(d, box_distance(p - vec2f(0.0, -6.0), vec2f(8.4, 1.5), vec4f(1.4)));
++            return min(d, box_distance(p - vec2f(0.0, -8.2), vec2f(3.2, 1.7), vec4f(1.5, 1.5, 0.0, 0.0)));
++        }
++        case 2u: { // an open hand: its palm, four fingers and its thumb
++            var d = box_distance(p - vec2f(0.9, 4.4), vec2f(5.7, 5.0), vec4f(1.5, 1.5, 4.6, 4.6));
++            d = min(d, line_distance(p, vec2f(-3.4, 2.0), vec2f(-3.7, -6.4), 1.4));
++            d = min(d, line_distance(p, vec2f(-0.4, 1.0), vec2f(-0.5, -8.2), 1.45));
++            d = min(d, line_distance(p, vec2f(2.6, 1.0), vec2f(2.9, -7.0), 1.4));
++            d = min(d, line_distance(p, vec2f(5.4, 3.0), vec2f(6.2, -3.8), 1.3));
++            return min(d, line_distance(p, vec2f(-3.4, 7.0), vec2f(-8.0, 1.4), 1.55));
++        }
++        case 3u: { // put away: an arrow down into a tray
++            var d = line_distance(p, vec2f(0.0, -8.2), vec2f(0.0, 1.6), 1.7);
++            d = min(d, line_distance(p, vec2f(-4.4, -2.4), vec2f(0.0, 2.0), 1.7));
++            d = min(d, line_distance(p, vec2f(4.4, -2.4), vec2f(0.0, 2.0), 1.7));
++            d = min(d, line_distance(p, vec2f(-8.0, 3.4), vec2f(-8.0, 8.0), 1.5));
++            d = min(d, line_distance(p, vec2f(8.0, 3.4), vec2f(8.0, 8.0), 1.5));
++            return min(d, line_distance(p, vec2f(-8.0, 8.0), vec2f(8.0, 8.0), 1.5));
++        }
++        case 4u: { // the "i" of information
++            let d = length(p - vec2f(0.0, -6.6)) - 2.4;
++            return min(d, box_distance(p - vec2f(0.0, 2.8), vec2f(2.1, 5.8), vec4f(1.0)));
++        }
++        case 5u: { // a magnifying glass
++            let d = abs(length(p - vec2f(-2.2, -2.2)) - 5.0) - 1.5;
++            return min(d, line_distance(p, vec2f(2.6, 2.6), vec2f(7.4, 7.4), 2.0));
++        }
++        case 6u: { // an arrow back
++            let d = line_distance(p, vec2f(-6.0, 0.0), vec2f(8.0, 0.0), 1.9);
++            return min(d, min(line_distance(p, vec2f(-7.0, 0.0), vec2f(-1.0, -6.0), 1.9),
++                              line_distance(p, vec2f(-7.0, 0.0), vec2f(-1.0, 6.0), 1.9)));
++        }
++        case 7u: { // yes
++            return min(line_distance(p, vec2f(-7.0, 0.6), vec2f(-2.2, 5.6), 2.1),
++                       line_distance(p, vec2f(-2.2, 5.6), vec2f(7.6, -5.6), 2.1));
++        }
++        case 8u: { // no
++            return min(line_distance(p, vec2f(-5.6, -5.6), vec2f(5.6, 5.6), 2.1),
++                       line_distance(p, vec2f(5.6, -5.6), vec2f(-5.6, 5.6), 2.1));
++        }
++        case 9u: { // plus
++            return min(box_distance(p, vec2f(8.0, 2.3), vec4f(1.1)), box_distance(p, vec2f(2.3, 8.0), vec4f(1.1)));
++        }
++        case 10u: { // minus
++            return box_distance(p, vec2f(8.0, 2.3), vec4f(1.1));
++        }
++        default: {
++            return 1000.0;
++        }
++    }
++}
++
++// How much of a pixel something covers, by how far its middle is from the edge.
++fn cover(distance: f32) -> f32 {
++    return clamp(0.5 - distance, 0.0, 1.0);
++}
++
++// A colour over what is there (its alpha already multiplied in).
++fn over(under: vec4f, colour: vec4f, amount: f32) -> vec4f {
++    let alpha = colour.a * amount;
++    return vec4f(colour.rgb * alpha, alpha) + under * (1.0 - alpha);
++}
++
++@fragment
++fn fs_main(@builtin(position) at: vec4f) -> @location(0) vec4f {
++    let p = at.xy - shape.box.xy;
++    let size = shape.box.zw;
++    let border = shape.sizes.x;
++    let front = shape.sizes.y;
++    let edge = box_distance(p, size, shape.radius);
++
++    var colour = vec4f(0.0);
++    if (shape.look.y > 0.0) {
++        let soft = max(shape.sizes.w, 0.5);
++        let shade = box_distance(p - vec2f(0.0, shape.sizes.z), size, shape.radius);
++        colour = over(colour, vec4f(0.0, 0.0, 0.0, shape.look.y), 1.0 - smoothstep(-soft, soft, shade));
++    }
++    // With no front (its colour clear) the border is a ring and what is inside it shows.
++    let inside = cover(edge + border);
++    colour = over(colour, shape.border, cover(edge) * select(1.0, 1.0 - inside, shape.front.a == 0.0));
++    colour = over(colour, shape.front, inside);
++
++    let face_size = size - border - vec2f(0.0, front * 0.5);
++    let q = p + vec2f(0.0, front * 0.5);
++    let face = box_distance(q, face_size, max(shape.radius - border, vec4f(0.0)));
++    let down = clamp((q.y + face_size.y) / max(2.0 * face_size.y, 1.0), 0.0, 1.0);
++    var lit = mix(shape.face_top, shape.face_bottom, down);
++    if (shape.look.x > 0.0) {
++        // A sheen on its upper half, and a bright line along its top edge.
++        let sheen = shape.look.x * 0.45 * (1.0 - smoothstep(0.0, 0.52, down));
++        let shine = shape.look.x * cover(abs(face + border * 1.3) - border * 0.35) * (1.0 - smoothstep(0.05, 0.4, down));
++        lit = vec4f(mix(lit.rgb, vec3f(1.0), clamp(sheen + shine, 0.0, 1.0)), lit.a);
++    }
++    colour = over(colour, lit, cover(face));
++
++    let icon = u32(shape.frame.z);
++    if (icon != 0u) {
++        let unit = shape.icon.z / 20.0;
++        let d = icon_distance((at.xy - shape.icon.xy) / unit, icon) * unit;
++        colour = over(colour, shape.border, cover(d - shape.icon.w));
++        colour = over(colour, vec4f(1.0), cover(d));
++    }
++    return colour * shape.look.z;
++}
++)""";
++
++// Everything below is the render worker's.
++// Each draw has a slot of its own in the buffer: what is written to it is all in place before the
++// frame's draws run, so no two of a frame can share one.
++constexpr uint32_t SlotSize = 256; // what a uniform's offset is a multiple of on every GPU
++constexpr uint32_t SlotCount = 256;
++static_assert(sizeof(Uniform) <= SlotSize);
++
++struct Resources {
++  wgpu::BindGroupLayout bindGroupLayout;
++  wgpu::PipelineLayout pipelineLayout;
++  wgpu::ShaderModule module;
++  wgpu::Buffer buffer;
++  wgpu::BindGroup bindGroup;
++  uint32_t nextSlot = 0;
++  // The pipeline for the kind of picture drawn to (only changes with the window's format).
++  uint64_t layoutKey = 0;
++  wgpu::RenderPipeline pipeline;
++};
++Resources g_resources;
++DrawTypeId g_drawType = InvalidDrawType;
++
++void create_resources(const wgpu::Device& device) {
++  const wgpu::BindGroupLayoutEntry layoutEntry{
++      .binding = 0,
++      .visibility = wgpu::ShaderStage::Vertex | wgpu::ShaderStage::Fragment,
++      .buffer =
++          wgpu::BufferBindingLayout{
++              .type = wgpu::BufferBindingType::Uniform,
++              .hasDynamicOffset = true,
++              .minBindingSize = sizeof(Uniform),
++          },
++  };
++  const wgpu::BindGroupLayoutDescriptor bindGroupLayoutDescriptor{
++      .label = "Second screen shape",
++      .entryCount = 1,
++      .entries = &layoutEntry,
++  };
++  g_resources.bindGroupLayout = device.CreateBindGroupLayout(&bindGroupLayoutDescriptor);
++  const wgpu::PipelineLayoutDescriptor pipelineLayoutDescriptor{
++      .label = "Second screen shape",
++      .bindGroupLayoutCount = 1,
++      .bindGroupLayouts = &g_resources.bindGroupLayout,
++  };
++  g_resources.pipelineLayout = device.CreatePipelineLayout(&pipelineLayoutDescriptor);
++  wgpu::ShaderSourceWGSL source{};
++  source.code = ShaderSource;
++  const wgpu::ShaderModuleDescriptor moduleDescriptor{
++      .nextInChain = &source,
++      .label = "Second screen shape",
++  };
++  g_resources.module = device.CreateShaderModule(&moduleDescriptor);
++  const wgpu::BufferDescriptor bufferDescriptor{
++      .label = "Second screen shapes",
++      .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
++      .size = SlotSize * SlotCount,
++  };
++  g_resources.buffer = device.CreateBuffer(&bufferDescriptor);
++  const wgpu::BindGroupEntry entry{
++      .binding = 0,
++      .buffer = g_resources.buffer,
++      .offset = 0,
++      .size = sizeof(Uniform),
++  };
++  const wgpu::BindGroupDescriptor bindGroupDescriptor{
++      .label = "Second screen shape",
++      .layout = g_resources.bindGroupLayout,
++      .entryCount = 1,
++      .entries = &entry,
++  };
++  g_resources.bindGroup = device.CreateBindGroup(&bindGroupDescriptor);
++}
++
++void create_pipeline(const wgpu::Device& device, const RenderTargetLayout& layout) {
++  constexpr wgpu::BlendComponent blendOver{
++      .operation = wgpu::BlendOperation::Add,
++      .srcFactor = wgpu::BlendFactor::One,
++      .dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha,
++  };
++  constexpr wgpu::BlendState blend{.color = blendOver, .alpha = blendOver};
++  const wgpu::ColorTargetState target{
++      .format = layout.colorAttachments[SceneColorAttachmentIndex].format,
++      .blend = &blend,
++      .writeMask = wgpu::ColorWriteMask::Red | wgpu::ColorWriteMask::Green | wgpu::ColorWriteMask::Blue,
++  };
++  const wgpu::FragmentState fragment{
++      .module = g_resources.module,
++      .entryPoint = "fs_main",
++      .targetCount = 1,
++      .targets = &target,
++  };
++  const wgpu::DepthStencilState depth{
++      .format = layout.depthStencilFormat,
++      .depthWriteEnabled = false,
++      .depthCompare = wgpu::CompareFunction::Always,
++  };
++  const wgpu::RenderPipelineDescriptor descriptor{
++      .label = "Second screen shape",
++      .layout = g_resources.pipelineLayout,
++      .vertex = wgpu::VertexState{.module = g_resources.module, .entryPoint = "vs_main"},
++      .primitive = wgpu::PrimitiveState{.topology = wgpu::PrimitiveTopology::TriangleStrip},
++      .depthStencil = layout.depthStencilFormat != wgpu::TextureFormat::Undefined ? &depth : nullptr,
++      .multisample = wgpu::MultisampleState{.count = layout.sampleCount},
++      .fragment = &fragment,
++  };
++  g_resources.pipeline = device.CreateRenderPipeline(&descriptor);
++  g_resources.layoutKey = layout.key;
++}
++
++std::array<float, 4> colour(uint32_t rgba) {
++  return {
++      static_cast<float>(rgba >> 24) / 255.f,
++      static_cast<float>((rgba >> 16) & 0xFF) / 255.f,
++      static_cast<float>((rgba >> 8) & 0xFF) / 255.f,
++      static_cast<float>(rgba & 0xFF) / 255.f,
++  };
++}
++
++void draw(const DrawContext& ctx, const wgpu::RenderPassEncoder& pass, const void* payload, size_t payloadSize,
++          void* /*userdata*/) {
++  AuroraSecondScreenShape shape;
++  if (payloadSize != sizeof(shape) || ctx.layout.colorAttachmentCount != 1) {
++    return;
++  }
++  std::memcpy(&shape, payload, sizeof(shape));
++  if (!g_resources.buffer) {
++    create_resources(ctx.device);
++  }
++  if (!g_resources.pipeline || g_resources.layoutKey != ctx.layout.key) {
++    create_pipeline(ctx.device, ctx.layout);
++  }
++
++  const auto width = static_cast<float>(ctx.layout.colorAttachments[SceneColorAttachmentIndex].width);
++  const auto height = static_cast<float>(ctx.layout.colorAttachments[SceneColorAttachmentIndex].height);
++  const Uniform uniform{
++      .box = {(shape.left + shape.width * 0.5f) * width, (shape.top + shape.height * 0.5f) * height,
++              shape.width * 0.5f * width, shape.height * 0.5f * height},
++      .radius = {shape.radius[0] * height, shape.radius[1] * height, shape.radius[2] * height,
++                 shape.radius[3] * height},
++      .faceTop = colour(shape.faceTop),
++      .faceBottom = colour(shape.faceBottom),
++      .border = colour(shape.border),
++      .front = colour(shape.front),
++      .sizes = {shape.borderWidth * height, shape.frontHeight * height, shape.shadowDrop * height,
++                shape.shadowBlur * height},
++      .look = {shape.shine, shape.shadow, shape.opacity, 0.f},
++      .icon = {shape.iconX * width, shape.iconY * height, std::max(shape.iconSize * height, 1.f),
++               shape.iconBorder * height},
++      .frame = {width, height, static_cast<float>(shape.icon), 0.f},
++  };
++  const uint32_t offset = SlotSize * g_resources.nextSlot;
++  g_resources.nextSlot = (g_resources.nextSlot + 1) % SlotCount;
++  ctx.queue.WriteBuffer(g_resources.buffer, offset, &uniform, sizeof(uniform));
++  pass.SetViewport(0.f, 0.f, width, height, 0.f, 1.f);
++  pass.SetScissorRect(0, 0, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
++  pass.SetPipeline(g_resources.pipeline);
++  pass.SetBindGroup(0, g_resources.bindGroup, 1, &offset);
++  pass.Draw(4);
++}
++} // namespace
++
++void push(const AuroraSecondScreenShape& shape) {
++  // What was drawn before it goes first, GXBeginSecondScreen among it.
++  gx::fifo::drain();
++  if (!is_second_screen()) {
++    return;
++  }
++  if (g_drawType == InvalidDrawType) {
++    g_drawType = register_draw_type({.label = "Second screen shape", .draw = draw});
++  }
++  push_custom_draw(g_drawType, &shape, sizeof(shape));
++}
++
++void shutdown() noexcept {
++  if (g_drawType != InvalidDrawType) {
++    unregister_draw_type(g_drawType);
++    g_drawType = InvalidDrawType;
++  }
++  g_resources = {};
++}
++
++} // namespace aurora::gfx::second_screen_shapes
+diff --git a/lib/gfx/second_screen_shapes.hpp b/lib/gfx/second_screen_shapes.hpp
+new file mode 100644
+index 0000000..b0b2d08
+--- /dev/null
++++ b/lib/gfx/second_screen_shapes.hpp
+@@ -0,0 +1,12 @@
++#pragma once
++
++#include <aurora/second_screen.h>
++
++// The shapes drawn on the second screen over what the game draws there (AuroraSecondScreenDrawShape).
++namespace aurora::gfx::second_screen_shapes {
++
++// On the thread that makes the GX calls, while they go to the second screen: draws it at this point.
++void push(const AuroraSecondScreenShape& shape);
++void shutdown() noexcept;
++
++} // namespace aurora::gfx::second_screen_shapes

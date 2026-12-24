@@ -451,6 +451,9 @@ explícita en lugar de tramos:
   duerme. El juego lo suelta a los cinco minutos sin botones, y a quien solo
   usaba la segunda pantalla se le detenía con el aviso de que se cortó la
   comunicación con el control.
+- `patches/wiicompiled/aurora-second-screen-shapes.patch` deja dibujar formas
+  propias en la segunda pantalla (`AuroraSecondScreenDrawShape`): cajas de
+  esquinas redondas, botones con relieve y los dibujos que llevan.
 - `patches/wiicompiled/aurora-second-screen.patch` y
   `patches/wiicompiled/runtime-second-screen.patch` son el mod
   `second_screen_menu` (docs/MODS.md): el menú del juego en una segunda
@@ -1338,6 +1341,9 @@ instead of stretches:
   not go to sleep. The game lets the remote go after five minutes without a
   button, and stopped under whoever was only using the second screen, saying
   that communications with it had been interrupted.
+- `patches/wiicompiled/aurora-second-screen-shapes.patch` lets shapes of our own
+  be drawn on the second screen (`AuroraSecondScreenDrawShape`): boxes with round
+  corners, buttons that stand out and the pictures on them.
 - `patches/wiicompiled/aurora-second-screen.patch` and
   `patches/wiicompiled/runtime-second-screen.patch` are the mod
   `second_screen_menu` (docs/MODS.md): the game's menu on a second screen.
