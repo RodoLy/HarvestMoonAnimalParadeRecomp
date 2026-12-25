@@ -322,7 +322,8 @@ pantalla grande, o *La de la ventana* para que coincida con la ventana.
 
 **Con la interpolación, en algunas zonas el contador no llega a los FPS elegidos.** En zonas
 pesadas, cuando un cuadro del juego llega tarde no hay cuadro que meter para él. La velocidad
-del juego no cambia; baja la interpolación o la resolución si te molesta.
+del juego no cambia; baja la interpolación o la resolución si te molesta. *Show FPS with
+details*, en *F10 > Graphics*, dice qué lo frena: una foto de eso ayuda mucho en un reporte.
 
 **Con la imagen ancha algo se ve mal en las orillas, o un menú se ve estirado.** El juego se
 hizo para 4:3. Elige *Original (4:3)* en *F10 > Graphics > Picture* y, por favor, avisa dónde

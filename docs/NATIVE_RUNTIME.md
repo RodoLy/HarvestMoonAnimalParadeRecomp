@@ -524,6 +524,11 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-picture-times.patch` mide cuánto tarda la tarjeta
   gráfica en cada imagen y anota por qué se quedó fuera un cuadro insertado: porque
   se empezó tarde o porque la pantalla no tenía lugar.
+- `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
+  (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
+  lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
+  cuadros insertados que se quedaron fuera y a qué velocidad van los núcleos. Con
+  una foto de eso se sabe qué frena el juego. Está apagado de inicio.
 - `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
   segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
   en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
@@ -1491,6 +1496,11 @@ instead of stretches:
 - `patches/wiicompiled/aurora-picture-times.patch` times each picture on the graphics
   card and notes why an inserted frame was left out: it started late, or the screen
   had no room for it.
+- `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
+  (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
+  what the card takes with each picture, how much each thread works in a frame, the
+  inserted frames that were left out and how fast the cores go. A photo of it tells
+  what holds the game back. It starts off.
 - `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
   on Linux and Android: how much processor each thread really used per frame and
   on which core, how fast the cores go and, where the device lets it be read, the

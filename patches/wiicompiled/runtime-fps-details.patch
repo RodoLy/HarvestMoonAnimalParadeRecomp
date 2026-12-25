@@ -1,0 +1,377 @@
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index fc46b48..5ac5a24 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -56,6 +56,7 @@ struct RuntimeUserConfig {
+     // Multisample anti-aliasing: 1 (off) or 4 samples per pixel, the counts WebGPU allows.
+     std::optional<uint32_t> msaa;
+     std::optional<bool> showFps;
++    std::optional<bool> fpsDetails;
+     std::optional<bool> debugOverlay;
+     // Unlocks the Advanced debug options in the settings overlay; hand-edited only.
+     std::optional<bool> debugOptions;
+@@ -556,6 +557,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
+     config.gxWorker = FindConfigValue<bool>(document, "video", "gx_worker");
+     config.disableCopyFilter = FindConfigValue<bool>(document, "video", "disable_copy_filter");
+     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
++    config.fpsDetails = FindConfigValue<bool>(document, "video", "fps_details");
+     config.debugOverlay = FindConfigValue<bool>(document, "video", "debug_overlay");
+     config.debugOptions = FindConfigValue<bool>(document, "video", "debug_options");
+     config.lateTickStart = FindConfigValue<bool>(document, "video", "late_tick_start");
+@@ -879,6 +881,11 @@ inline bool SetShowFps(bool value) {
+     return WriteSetting("video", "show_fps", value ? "true" : "false");
+ }
+ 
++inline bool SetFpsDetails(bool value) {
++    Mutable().fpsDetails = value;
++    return WriteSetting("video", "fps_details", value ? "true" : "false");
++}
++
+ inline bool SetDebugOverlay(bool value) {
+     Mutable().debugOverlay = value;
+     return WriteSetting("video", "debug_overlay", value ? "true" : "false");
+@@ -1300,6 +1307,11 @@ inline bool ShowFps(bool fallback = true) {
+     return Get().showFps.value_or(fallback);
+ }
+ 
++// `[video] fps_details = true`: what each part of a frame takes, under the FPS counter.
++inline bool FpsDetails(bool fallback = false) {
++    return Get().fpsDetails.value_or(fallback);
++}
++
+ inline bool DebugOverlay(bool fallback = false) {
+     return Get().debugOverlay.value_or(fallback);
+ }
+diff --git a/runtime/include/thread_load.h b/runtime/include/thread_load.h
+index 65c4f34..1033999 100644
+--- a/runtime/include/thread_load.h
++++ b/runtime/include/thread_load.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <chrono>
++#include <string>
+ 
+ // How busy the four threads that make a frame are, written to the log every 300 frames, so that a
+ // log of a game that runs slow tells which one holds it back:
+@@ -36,6 +37,21 @@ uint64_t GxIdleNanos() noexcept;
+ // The game thread presented a frame; every 300 it writes the line ("[perf] ...").
+ void OnFramePresented() noexcept;
+ 
++// Milliseconds per frame, over the frames counted.
++struct Load {
++    double frame = 0.0;
++    double game = 0.0, gameGxWait = 0.0;
++    double gx = 0.0, gxRenderWait = 0.0;
++    double fifo = 0.0;
++    double render = 0.0;
++};
++// The load of the last second, for the FPS counter's details; nothing before the first one is over. It is
++// only worked out while somebody asks for it.
++bool LastSecond(Load& load) noexcept;
++// How fast the processor's cores go and their top speed, in GHz, read once a second; empty where a game
++// cannot read it.
++std::string CoresNow();
++
+ // Counts the time until it goes out of scope as the game thread waiting for the GX work.
+ class GxWaitScope {
+ public:
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 1e34638..44c8e85 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -17,6 +17,7 @@
+ #include "runtime_config.h"
+ #include "game_mods.h"
+ #include "save_states.h"
++#include "thread_load.h"
+ #include "hle_stubs.h"
+ #include "runtime_log.h"
+ #include "wiimote_host.h"
+@@ -151,6 +152,7 @@ bool g_disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
+ bool g_showFps = RuntimeConfigFile::ShowFps(true);
+ // The debug overlay is a hidden option: only `[video] debug_options = true` shows it, and without
+ // that it stays off even if debug_overlay was saved as true earlier.
++bool g_fpsDetails = RuntimeConfigFile::FpsDetails(false);
+ const bool g_debugOptions = RuntimeConfigFile::DebugOptions(false);
+ bool g_debugOverlay = g_debugOptions && RuntimeConfigFile::DebugOverlay(false);
+ // WiiCompiled's low-latency input (late tick start) stays off in this game and is not offered: it was
+@@ -1656,6 +1658,12 @@ void DrawGraphicsSettings() {
+         RuntimeConfigFile::SetShowFps(g_showFps);
+     }
+     ImGui::EndDisabled();
++    ImGui::BeginDisabled(!showFps);
++    if (ImGui::Checkbox("Show FPS with details", &g_fpsDetails)) {
++        RuntimeConfigFile::SetFpsDetails(g_fpsDetails);
++    }
++    ImGui::EndDisabled();
++    ImGui::SetItemTooltip("What each part of a frame takes, to tell what holds the game back.");
+     if (g_debugOptions) {
+         ImGui::Separator();
+         ImGui::TextUnformatted("Advanced");
+@@ -2249,6 +2257,63 @@ void DrawSaveStateNotice() {
+     ImGui::End();
+ }
+ 
++// Under the FPS counter, what the last second took and what held it back: what to look at, or to take a
++// picture of, when the game does not reach the frame rate it was asked for.
++void DrawFpsDetails(double refreshRate) {
++    static Clock::time_point s_readAt{};
++    static AuroraPictureTimes s_before{};
++    static AuroraPictureTimes s_shown{};  // of the last second: the totals are what changed in it
++    const auto now = Clock::now();
++    if (now - s_readAt >= std::chrono::seconds(1)) {
++        AuroraPictureTimes times{};
++        aurora_get_picture_times(&times);
++        s_shown = times;
++        s_shown.cardNanos -= s_before.cardNanos;
++        s_shown.cardPictures -= s_before.cardPictures;
++        s_shown.insertedCardNanos -= s_before.insertedCardNanos;
++        s_shown.insertedCardPictures -= s_before.insertedCardPictures;
++        s_shown.leftOutLate -= s_before.leftOutLate;
++        s_shown.leftOutNoRoom -= s_before.leftOutNoRoom;
++        if (s_readAt == Clock::time_point{}) {
++            s_shown = {};
++        }
++        s_before = times;
++        s_readAt = now;
++    }
++    const auto average = [](uint64_t nanos, uint64_t pictures) {
++        return pictures != 0 ? static_cast<double>(nanos) / 1e6 / static_cast<double>(pictures) : 0.0;
++    };
++
++    ThreadLoad::Load load;
++    if (!ThreadLoad::LastSecond(load) || load.frame <= 0.0) {
++        ImGui::TextDisabled("measuring...");
++        return;
++    }
++    ImGui::Text("game %.1f FPS, %.1f ms a frame", 1000.0 / load.frame, load.frame);
++    if (s_shown.cardPictures + s_shown.insertedCardPictures != 0) {
++        ImGui::Text("card %.1f ms, inserted %.1f", average(s_shown.cardNanos, s_shown.cardPictures),
++                    average(s_shown.insertedCardNanos, s_shown.insertedCardPictures));
++    } else {
++        ImGui::TextUnformatted("card not timed");
++    }
++    ImGui::Text("busy: game %.1f, GX %.1f", load.game, load.gx);
++    ImGui::Text("      FIFO %.1f, drawing %.1f", load.fifo, load.render);
++    ImGui::Text("waits: game %.1f, GX %.1f", load.gameGxWait, load.gxRenderWait);
++    if (g_frameInterpolationMode != 0) {
++        ImGui::Text("left out: %llu late, %llu no room", static_cast<unsigned long long>(s_shown.leftOutLate),
++                    static_cast<unsigned long long>(s_shown.leftOutNoRoom));
++        ImGui::Text("starts at %+.1f ms, worst %+.1f", s_shown.startMs, s_shown.worstStartMs);
++    }
++    const ImGuiIO& io = ImGui::GetIO();
++    ImGui::Text("%s, %.4gx on %.0fx%.0f %.0f Hz", GraphicsApiDisplayName(), g_resolutionScale,
++                io.DisplaySize.x * io.DisplayFramebufferScale.x, io.DisplaySize.y * io.DisplayFramebufferScale.y,
++                refreshRate);
++    const std::string cores = ThreadLoad::CoresNow();
++    if (!cores.empty()) {
++        ImGui::Text("cores %s", cores.c_str());
++    }
++}
++
+ void DrawFpsOverlay() {
+     AuroraPresentTiming presentTiming{};
+     aurora_get_present_timing(&presentTiming);
+@@ -2259,6 +2324,7 @@ void DrawFpsOverlay() {
+         !g_vsync && !interpolationInactive && refreshRate > 0.0 && targetFps > refreshRate + 1.0;
+     PerfStats::SetOverlayEnabled(g_debugOverlay);
+     const bool showFps = g_showFps || g_debugOverlay;
++    aurora_set_card_timing(showFps && g_fpsDetails);
+     if (!showFps && !unevenPacing && !interpolationInactive) {
+         return;
+     }
+@@ -2290,6 +2356,9 @@ void DrawFpsOverlay() {
+                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "Motion: %.1f",
+                                    presentTiming.effectiveFramesPerSecond);
+             }
++            if (g_fpsDetails) {
++                DrawFpsDetails(refreshRate);
++            }
+         }
+         if (interpolationInactive) {
+             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f),
+diff --git a/runtime/src/thread_load.cpp b/runtime/src/thread_load.cpp
+index 0bd1865..60cadb5 100644
+--- a/runtime/src/thread_load.cpp
++++ b/runtime/src/thread_load.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include <atomic>
+ #include <cstdint>
++#include <mutex>
++
++#include <string>
+ 
+ #if defined(__linux__)
+ #include <unistd.h>
+@@ -16,7 +19,6 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <map>
+-#include <string>
+ #include <vector>
+ #endif
+ 
+@@ -55,9 +57,50 @@ Totals Now() noexcept {
+     return totals;
+ }
+ 
+-// Busy milliseconds per frame out of a total of nanoseconds over the frames counted.
+-double PerFrame(uint64_t nanos) noexcept {
+-    return static_cast<double>(nanos) / 1e6 / kReportFrames;
++Load Between(const Totals& before, const Totals& now, uint32_t frames) noexcept {
++    const auto perFrame = [frames](uint64_t nanos) { return static_cast<double>(nanos) / 1e6 / frames; };
++    const auto since = [](uint64_t current, uint64_t start) { return current >= start ? current - start : 0; };
++    const uint64_t wall = Nanos(now.at - before.at);
++    const uint64_t gameWait = since(now.gameWait, before.gameWait);
++    const uint64_t gxRenderWait = since(now.aurora.producerWaitNanos, before.aurora.producerWaitNanos);
++    // The GX thread is busy while it is neither idle nor waiting for the render thread to make room.
++    const uint64_t gxAway = since(now.gxIdle, before.gxIdle) + gxRenderWait;
++    return {
++        .frame = perFrame(wall),
++        .game = perFrame(since(wall, gameWait)),
++        .gameGxWait = perFrame(since(now.gameGxWait, before.gameGxWait)),
++        .gx = perFrame(since(wall, gxAway)),
++        .gxRenderWait = perFrame(gxRenderWait),
++        .fifo = perFrame(since(now.aurora.fifoBusyNanos, before.aurora.fifoBusyNanos)),
++        .render = perFrame(since(now.aurora.renderBusyNanos, before.aurora.renderBusyNanos)),
++    };
++}
++
++// The last second's load, while somebody asks for it (the FPS counter's details).
++std::mutex g_secondMutex;
++Load g_second;
++bool g_secondKnown = false;
++std::atomic<uint32_t> g_secondAsked{0};
++
++void CountSecond() noexcept {
++    static Totals s_before{};
++    static uint32_t s_frames = 0;
++    if (g_secondAsked.load(std::memory_order_relaxed) == 0) {
++        s_frames = 0;
++        return;
++    }
++    g_secondAsked.fetch_sub(1, std::memory_order_relaxed);
++    const Totals now = Now();
++    if (s_frames == 0) {
++        s_before = now;
++    } else if (now.at - s_before.at >= std::chrono::seconds(1)) {
++        std::lock_guard<std::mutex> lock(g_secondMutex);
++        g_second = Between(s_before, now, s_frames);
++        g_secondKnown = true;
++        s_before = now;
++        s_frames = 0;
++    }
++    ++s_frames;
+ }
+ 
+ #if defined(__linux__)
+@@ -123,7 +166,7 @@ std::map<std::string, ThreadTime> ReadThreadTimes() {
+ }
+ 
+ // How fast each core goes now and its top speed, in GHz; cores alike and side by side together.
+-std::string CoreClocks() {
++std::string CoreClocks(bool brief = false) {
+     struct Run {
+         int first, last;
+         double now, top;
+@@ -146,7 +189,7 @@ std::string CoreClocks() {
+     for (const Run& run : runs) {
+         text += (text.empty() ? "" : ", ") +
+                 (run.first == run.last ? Text("%d", run.first) : Text("%d-%d", run.first, run.last)) +
+-                Text(" at %.2f of %.2f GHz", run.now, run.top);
++                (brief ? Text(" %.1f/%.1f", run.now, run.top) : Text(" at %.2f of %.2f GHz", run.now, run.top));
+     }
+     return text;
+ }
+@@ -194,8 +237,30 @@ void ReportProcessor() {
+ 
+ #else
+ void ReportProcessor() {}
++std::string CoreClocks(bool = false) { return {}; }
+ #endif
+ 
++// What the pictures cost the graphics card and why inserted ones were left out, since the last time.
++void ReportPictures() {
++    static AuroraPictureTimes s_before{};
++    AuroraPictureTimes now{};
++    aurora_get_picture_times(&now);
++    const auto average = [](uint64_t nanos, uint64_t pictures) {
++        return pictures != 0 ? static_cast<double>(nanos) / 1e6 / static_cast<double>(pictures) : 0.0;
++    };
++    RT_LOGF("perf",
++            "pictures: the graphics card took %.1f ms with each of the game's and %.1f ms with each inserted one "
++            "(0: not timed, see Show FPS with details); %llu inserted ones left out for starting late, %llu for lack of "
++            "room on the screen; drawing starts %.1f ms after its time (%.1f at worst, in the last second)\n",
++            average(now.cardNanos - s_before.cardNanos, now.cardPictures - s_before.cardPictures),
++            average(now.insertedCardNanos - s_before.insertedCardNanos,
++                    now.insertedCardPictures - s_before.insertedCardPictures),
++            static_cast<unsigned long long>(now.leftOutLate - s_before.leftOutLate),
++            static_cast<unsigned long long>(now.leftOutNoRoom - s_before.leftOutNoRoom), now.startMs,
++            now.worstStartMs);
++    s_before = now;
++}
++
+ } // namespace
+ 
+ void AddGameWait(Clock::duration wait) noexcept {
+@@ -214,7 +279,26 @@ uint64_t GameWaitNanos() noexcept { return g_gameWaitNanos.load(std::memory_orde
+ 
+ uint64_t GxIdleNanos() noexcept { return g_gxIdleNanos.load(std::memory_order_relaxed); }
+ 
++bool LastSecond(Load& load) noexcept {
++    // Good for the next frames: the counter asks again with each picture it draws.
++    g_secondAsked.store(8, std::memory_order_relaxed);
++    std::lock_guard<std::mutex> lock(g_secondMutex);
++    load = g_second;
++    return g_secondKnown;
++}
++
++std::string CoresNow() {
++    static Clock::time_point s_readAt{};
++    static std::string s_text;
++    if (const auto now = Clock::now(); now - s_readAt >= std::chrono::seconds(1)) {
++        s_readAt = now;
++        s_text = CoreClocks(true);
++    }
++    return s_text;
++}
++
+ void OnFramePresented() noexcept {
++    CountSecond();
+     static uint32_t s_frames = 0;
+     static Totals s_before{};
+     if (s_frames == 0) {
+@@ -225,27 +309,14 @@ void OnFramePresented() noexcept {
+     }
+     s_frames = 0;
+ 
+-    const Totals now = Now();
+-    const uint64_t wall = Nanos(now.at - s_before.at);
+-    const auto since = [](uint64_t current, uint64_t before) { return current >= before ? current - before : 0; };
+-    const uint64_t gameWait = since(now.gameWait, s_before.gameWait);
+-    const uint64_t gameGxWait = since(now.gameGxWait, s_before.gameGxWait);
+-    const uint64_t gxIdle = since(now.gxIdle, s_before.gxIdle);
+-    const uint64_t gxWaitRender = since(now.aurora.producerWaitNanos, s_before.aurora.producerWaitNanos);
+-    const uint64_t fifoBusy = since(now.aurora.fifoBusyNanos, s_before.aurora.fifoBusyNanos);
+-    const uint64_t renderBusy = since(now.aurora.renderBusyNanos, s_before.aurora.renderBusyNanos);
+-    // The GX thread is busy while it is neither idle nor waiting for the render thread to make room.
+-    const uint64_t gxAway = gxIdle + gxWaitRender;
+-
+-    const double frameMs = PerFrame(wall);
++    const Load load = Between(s_before, Now(), kReportFrames);
+     RT_LOGF("perf",
+             "last %u frames, %.1f ms each (%.1f FPS); busy per frame: game thread %.1f ms (and %.1f ms waiting "
+             "for the GX work), GX thread %.1f ms (and %.1f ms waiting for the render thread), FIFO thread %.1f ms, "
+             "render thread %.1f ms\n",
+-            kReportFrames, frameMs, frameMs > 0.0 ? 1000.0 / frameMs : 0.0,
+-            PerFrame(wall > gameWait ? wall - gameWait : 0), PerFrame(gameGxWait),
+-            PerFrame(wall > gxAway ? wall - gxAway : 0), PerFrame(gxWaitRender), PerFrame(fifoBusy),
+-            PerFrame(renderBusy));
++            kReportFrames, load.frame, load.frame > 0.0 ? 1000.0 / load.frame : 0.0, load.game, load.gameGxWait,
++            load.gx, load.gxRenderWait, load.fifo, load.render);
++    ReportPictures();
+     ReportProcessor();
+ }
+ 
