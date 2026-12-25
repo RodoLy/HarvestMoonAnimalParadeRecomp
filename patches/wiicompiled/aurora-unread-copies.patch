@@ -1,0 +1,119 @@
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+index 7446821..e832e93 100644
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -188,7 +188,11 @@ void copy_tex(const void* dest, GXBool clear, u32 copyControl) noexcept {
+                          static_cast<u64>(fbWidth) * fbHeight;
+   const bool persistent =
+       !is_depth_format(texCopyFmt) && (smallCopy || copy.consecutiveFrames < CopyWarmupFrames);
+-  gfx::resolve_pass_into(copy.handle, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor,
++  const bool unread = !smallCopy && texture::copy_goes_unread(copy);
++  if (unread && !clearColor && !clearAlpha && !clearDepth) {
++    return;
++  }
++  gfx::resolve_pass_into(unread ? nullptr : copy.handle, rect, clearColor, clearAlpha, clearDepth, g_gxState.clearColor,
+                          clear_depth_value(), texCopyFmt, g_gxState.pixelFmt,
+                          {
+                              .copyFilter = user_copy_filter_taps(),
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 35f9aeb..6346fab 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -623,7 +623,8 @@ bool worth_drawing_again(const RenderPass& pass) noexcept {
+   // What it read has to be there still: its own copy is the only one made in between, and a texture seen
+   // through a palette may be made again before the next pass.
+   return pass.hasDraws && starts_from_nothing(pass) && !pass.hasCustomDraws && pass.drawCount <= kFewDraws &&
+-         pass.vertexCount <= kFewVertices && !pass.readsPalette && !reads_copy(pass, *pass.resolveTarget);
++         pass.vertexCount <= kFewVertices && !pass.readsPalette &&
++         !(pass.resolveTarget && reads_copy(pass, *pass.resolveTarget));
+ }
+ 
+ // Whether the pass can draw straight into the texture of its copy. It starts from nothing, the copy takes
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index f7d6e5a..4d9e9ee 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -153,6 +153,7 @@ struct ResolveOptions {
+   bool persistent = false;
+ };
+ 
++// Ends the current pass with a copy of a part of its picture. Without a texture there is no copy, only the clear.
+ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+                        Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
+                        GXPixelFmt sourceFormat, const ResolveOptions& options = {});
+diff --git a/lib/gx/readback.cpp b/lib/gx/readback.cpp
+index d0f771d..0020c81 100644
+--- a/lib/gx/readback.cpp
++++ b/lib/gx/readback.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "fifo.hpp"
+ #include "gx.hpp"
++#include "texture.hpp"
+ #include "../dolphin/vi/vi_internal.hpp"
+ #include "../gfx/frame.hpp"
+ #include "../gfx/readback/copy_layout.hpp"
+@@ -305,6 +306,7 @@ void handle_capture_copies(ByteReader& reader) {
+         .payloadOffset = static_cast<uint32_t>(words * 4),
+         .payloadSize = size,
+     });
++    copy.handle->lastSampledFrame = texture::current_frame();
+     packs.emplace_back(copy.handle,
+                        CopyPackParams{
+                            .family = static_cast<uint32_t>(format->family),
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index 8e46c6e..7e24122 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
+@@ -517,6 +517,7 @@ gfx::TextureHandle resolve_dynamic_palette_texture(const GXTexObj_& obj, const G
+   tlutCache.lastUsedFrame = s_frameCount;
+   auto& entry = tlutCache.dynamicPaletteTextures[make_dynamic_palette_key(obj, source)];
+   entry.lastUsedFrame = s_frameCount;
++  source.handle->lastSampledFrame = s_frameCount;
+   if (!entry.handle) {
+     // Use source size instead of target (logical) size.
+     entry.handle = gfx::new_conv_texture(source.handle->size.width, source.handle->size.height, GX_TF_RGBA8,
+@@ -563,6 +564,9 @@ void touch_bound_texture(const GXTexObj_& obj) {
+   if (copyIt == g_gxState.copyTextures.end()) {
+     return;
+   }
++  if (copyIt->second.handle) {
++    copyIt->second.handle->lastSampledFrame = s_frameCount;
++  }
+   const auto& tlut = g_gxState.loadedTluts[obj.tlut];
+   if (auto tlutIt = s_tlutObjectCaches.find(tlut.tlutObjId); tlutIt != s_tlutObjectCaches.end()) {
+     tlutIt->second.lastUsedFrame = s_frameCount;
+@@ -747,6 +751,18 @@ GXState::CopyTextureRef resolve_copy_texture(const GXState::CopyTextureKey& key)
+   return current;
+ }
+ 
++bool copy_goes_unread(const GXState::CopyTextureRef& copy) noexcept {
++  constexpr u32 UnreadFrames = 90;
++  constexpr u32 RefreshFrames = 8;
++  const auto readLately = [](const gfx::TextureHandle& handle) {
++    return handle && handle->lastSampledFrame != UINT64_MAX && s_frameCount - handle->lastSampledFrame < UnreadFrames;
++  };
++  // Not all of them in the same frame.
++  const auto turn = static_cast<u32>(reinterpret_cast<uintptr_t>(copy.key.dest) >> 12) % RefreshFrames;
++  return copy.consecutiveFrames >= UnreadFrames && !readLately(copy.handle) && !readLately(copy.spare) &&
++         copy.revision % RefreshFrames != turn;
++}
++
+ size_t texture_source_size(u32 format, u32 width, u32 height, u32 mipCount) noexcept {
+   if (width == 0 || height == 0 || mipCount == 0) {
+     return 0;
+diff --git a/lib/gx/texture.hpp b/lib/gx/texture.hpp
+index 5de1138..a22ff5d 100644
+--- a/lib/gx/texture.hpp
++++ b/lib/gx/texture.hpp
+@@ -55,6 +55,10 @@ void end_frame() noexcept;
+ void shutdown() noexcept;
+ 
+ GXState::CopyTextureRef resolve_copy_texture(const GXState::CopyTextureKey& key) noexcept;
++// Whether a copy of the screen can be left out this time. The game makes two of the depth in every frame, and most
++// of the time no draw reads them. When three seconds go by without one that does, only one copy in eight is made:
++// the day something reads it, what it finds is a quarter of a second old at most, and just for that frame.
++bool copy_goes_unread(const GXState::CopyTextureRef& copy) noexcept;
+ 
+ // Internal resolvers exposed for cache tests.
+ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj);

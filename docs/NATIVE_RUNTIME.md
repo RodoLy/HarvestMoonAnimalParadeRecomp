@@ -534,6 +534,11 @@ explícita en lugar de tramos:
   una pasada lee la copia que va a hacer, como el rastro del brillo, la copia alterna
   entre dos texturas. En la granja quedan 30 pasadas de 47, y cargan y guardan 20 MB
   por imagen en vez de 34 (a 1x).
+- `patches/wiicompiled/aurora-unread-copies.patch`: el juego copia la profundidad de la
+  pantalla dos veces en cada cuadro, y casi siempre ningún dibujo la lee. Cuando una
+  copia grande lleva tres segundos sin que nadie la lea, solo se hace una de cada
+  ocho (`copy_goes_unread`, en `lib/gx/texture.cpp`). El día que algo la lea encuentra
+  una de hace un cuarto de segundo cuando mucho, y nada más en ese primer cuadro.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1516,6 +1521,11 @@ instead of stretches:
   about to make, as the trail of the glow does, the copy takes turns between two
   textures. On the farm that leaves 30 passes out of 47, which load and store 20 MB a
   picture instead of 34 (at 1x).
+- `patches/wiicompiled/aurora-unread-copies.patch`: the game copies the screen's depth
+  twice in every frame, and most of the time no draw reads it. Once a large copy has
+  gone three seconds without anybody reading it, only one in eight is made
+  (`copy_goes_unread`, in `lib/gx/texture.cpp`). The day something reads it, what it
+  finds is a quarter of a second old at most, and just for that first frame.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
