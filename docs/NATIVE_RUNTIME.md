@@ -517,6 +517,10 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-upload-once.patch`: los datos de un cuadro (vértices,
   matrices) se mandan a la tarjeta una sola vez, antes de todas las pasadas. Antes
   iban por partes, y completos otra vez para el cuadro insertado.
+- `patches/wiicompiled/aurora-copy-formats.patch`: las copias de la pantalla que
+  tienen un solo valor por pixel (las sombras, la profundidad) ocupan un byte y no
+  cuatro. El juego hace cinco de la pantalla completa en cada cuadro: en la granja
+  son otros 4 MB menos por imagen a 1x.
 - `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
   segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
   en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
@@ -1477,6 +1481,10 @@ instead of stretches:
 - `patches/wiicompiled/aurora-upload-once.patch`: a frame's data (vertices, matrices) is
   sent to the graphics card once, ahead of all the passes. It used to go in pieces,
   and whole once more for the inserted frame.
+- `patches/wiicompiled/aurora-copy-formats.patch`: copies of the screen with a single
+  value for each pixel (the shadows, the depth) take one byte instead of four. The
+  game makes five of the whole screen in each frame: on the farm that is another 4 MB
+  less a picture at 1x.
 - `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
   on Linux and Android: how much processor each thread really used per frame and
   on which core, how fast the cores go and, where the device lets it be read, the

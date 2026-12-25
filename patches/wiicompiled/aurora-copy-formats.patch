@@ -1,0 +1,203 @@
+diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
+index dea06cb..88b91e1 100644
+--- a/lib/gfx/tex_copy_conv.cpp
++++ b/lib/gfx/tex_copy_conv.cpp
+@@ -410,35 +410,34 @@ var<private> positions: array<vec2f, 3> = array(
+ struct ConvPipeline {
+   GXTexFmt fmt;
+   std::string_view fragShader;
+-  wgpu::TextureFormat outputFormat;
+   const char* label;
+ };
+ 
+ static constexpr std::array ConvPipelines{
+-    ConvPipeline{GX_TF_I4, FragI4, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv I4"},
+-    ConvPipeline{GX_TF_I8, FragI8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv I8"},
+-    ConvPipeline{GX_TF_IA4, FragIA4, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv IA4"},
+-    ConvPipeline{GX_TF_IA8, FragIA8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv IA8"},
+-    ConvPipeline{GX_TF_RGB565, FragRGB565, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv RGB565"},
+-    ConvPipeline{GX_CTF_R4, FragR4, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv R4"},
+-    ConvPipeline{GX_CTF_RA4, FragRA4, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv RA4"},
+-    ConvPipeline{GX_CTF_RA8, FragRA8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv RA8"},
+-    ConvPipeline{GX_CTF_A8, FragA8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv A8"},
+-    ConvPipeline{GX_CTF_R8, FragR8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv R8"},
+-    ConvPipeline{GX_CTF_G8, FragG8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv G8"},
+-    ConvPipeline{GX_CTF_B8, FragB8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv B8"},
+-    ConvPipeline{GX_CTF_RG8, FragRG8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv RG8"},
+-    ConvPipeline{GX_CTF_GB8, FragGB8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv GB8"},
++    ConvPipeline{GX_TF_I4, FragI4, "TexCopyConv I4"},
++    ConvPipeline{GX_TF_I8, FragI8, "TexCopyConv I8"},
++    ConvPipeline{GX_TF_IA4, FragIA4, "TexCopyConv IA4"},
++    ConvPipeline{GX_TF_IA8, FragIA8, "TexCopyConv IA8"},
++    ConvPipeline{GX_TF_RGB565, FragRGB565, "TexCopyConv RGB565"},
++    ConvPipeline{GX_CTF_R4, FragR4, "TexCopyConv R4"},
++    ConvPipeline{GX_CTF_RA4, FragRA4, "TexCopyConv RA4"},
++    ConvPipeline{GX_CTF_RA8, FragRA8, "TexCopyConv RA8"},
++    ConvPipeline{GX_CTF_A8, FragA8, "TexCopyConv A8"},
++    ConvPipeline{GX_CTF_R8, FragR8, "TexCopyConv R8"},
++    ConvPipeline{GX_CTF_G8, FragG8, "TexCopyConv G8"},
++    ConvPipeline{GX_CTF_B8, FragB8, "TexCopyConv B8"},
++    ConvPipeline{GX_CTF_RG8, FragRG8, "TexCopyConv RG8"},
++    ConvPipeline{GX_CTF_GB8, FragGB8, "TexCopyConv GB8"},
+ };
+ 
+ static constexpr std::array DepthConvPipelines{
+-    ConvPipeline{GX_CTF_Z4, FragZ4, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z4"},
+-    ConvPipeline{GX_TF_Z8, FragZ8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z8"},
+-    ConvPipeline{GX_CTF_Z8M, FragZ8M, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z8M"},
+-    ConvPipeline{GX_CTF_Z8L, FragZ8L, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z8L"},
+-    ConvPipeline{GX_TF_Z16, FragZ16, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z16"},
+-    ConvPipeline{GX_CTF_Z16L, FragZ16L, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z16L"},
+-    ConvPipeline{GX_TF_Z24X8, FragZ24X8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z24X8"},
++    ConvPipeline{GX_CTF_Z4, FragZ4, "TexCopyConv Z4"},
++    ConvPipeline{GX_TF_Z8, FragZ8, "TexCopyConv Z8"},
++    ConvPipeline{GX_CTF_Z8M, FragZ8M, "TexCopyConv Z8M"},
++    ConvPipeline{GX_CTF_Z8L, FragZ8L, "TexCopyConv Z8L"},
++    ConvPipeline{GX_TF_Z16, FragZ16, "TexCopyConv Z16"},
++    ConvPipeline{GX_CTF_Z16L, FragZ16L, "TexCopyConv Z16L"},
++    ConvPipeline{GX_TF_Z24X8, FragZ24X8, "TexCopyConv Z24X8"},
+ };
+ 
+ static wgpu::BindGroupLayout g_bindGroupLayout;
+@@ -519,7 +518,8 @@ static wgpu::RenderPipeline create_depth_snapshot_pipeline(const std::string_vie
+   return g_device.CreateRenderPipeline(&pipelineDescriptor);
+ }
+ 
+-static wgpu::RenderPipeline create_pipeline(const ConvPipeline& conv, const std::string_view shaderPreamble,
++static wgpu::RenderPipeline create_pipeline(const ConvPipeline& conv, wgpu::TextureFormat outputFormat,
++                                            const std::string_view shaderPreamble,
+                                             const wgpu::BindGroupLayout& bindGroupLayout) {
+   std::string shaderSource;
+   shaderSource.reserve(shaderPreamble.size() + conv.fragShader.size());
+@@ -536,7 +536,7 @@ static wgpu::RenderPipeline create_pipeline(const ConvPipeline& conv, const std:
+   const auto module = g_device.CreateShaderModule(&moduleDescriptor);
+ 
+   const std::array colorTargets{wgpu::ColorTargetState{
+-      .format = conv.outputFormat,
++      .format = outputFormat,
+   }};
+   const wgpu::FragmentState fragmentState{
+       .module = module,
+@@ -658,23 +658,19 @@ void initialize() {
+   };
+   g_depthBindGroupLayoutMS = g_device.CreateBindGroupLayout(&depthBindGroupLayoutDescriptorMS);
+ 
+-  g_blitPipeline = create_pipeline(
+-      {GX_TF_RGBA8, FragPassthrough, webgpu::g_graphicsConfig.surfaceConfiguration.format, "TexCopyConv Blit"},
+-      ShaderPreamble, g_bindGroupLayout);
++  g_blitPipeline =
++      create_pipeline({GX_TF_RGBA8, FragPassthrough, "TexCopyConv Blit"},
++                      webgpu::g_graphicsConfig.surfaceConfiguration.format, ShaderPreamble, g_bindGroupLayout);
+   for (const auto& conv : ConvPipelines) {
+-    g_pipelines[conv.fmt] = create_pipeline(conv, ShaderPreamble, g_bindGroupLayout);
+-    if (conv.outputFormat != to_wgpu(conv.fmt)) {
+-      Log.fatal("Output format mismatch for {}", conv.fmt);
+-    }
++    g_pipelines[conv.fmt] =
++        create_pipeline(conv, copy_texture_format(conv.fmt), ShaderPreamble, g_bindGroupLayout);
+   }
+   // Skip depth copies in compatibility mode
+   if (webgpu::g_hasCoreFeatures) {
+     for (const auto& conv : DepthConvPipelines) {
+-      g_pipelines[conv.fmt] = create_pipeline(conv, DepthShaderPreamble, g_depthBindGroupLayout);
+-      if (conv.outputFormat != to_wgpu(conv.fmt)) {
+-        Log.fatal("Output format mismatch for {}", conv.fmt);
+-      }
+-      g_depthPipelinesMS[conv.fmt] = create_pipeline(conv, DepthShaderPreambleMS, g_depthBindGroupLayoutMS);
++      const auto format = copy_texture_format(conv.fmt);
++      g_pipelines[conv.fmt] = create_pipeline(conv, format, DepthShaderPreamble, g_depthBindGroupLayout);
++      g_depthPipelinesMS[conv.fmt] = create_pipeline(conv, format, DepthShaderPreambleMS, g_depthBindGroupLayoutMS);
+     }
+     g_depthSnapshotBindGroupLayout = create_depth_snapshot_layout(false, "Depth Snapshot Bind Group Layout");
+     g_depthSnapshotBindGroupLayoutMS = create_depth_snapshot_layout(true, "Depth Snapshot MS Bind Group Layout");
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+index 1c09926..29d71c4 100644
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -38,7 +38,8 @@ wgpu::Extent3D physical_size(wgpu::Extent3D size, TextureFormatInfo info) {
+   return {.width = width, .height = height, .depthOrArrayLayers = size.depthOrArrayLayers};
+ }
+ 
+-// R8 storage (GX_TF_R8_PC, unmipped GX_TF_I8) is sampled as RRRR, RG8 storage (GX_TF_RG8_PC) as RRRG.
++// R8 storage (GX_TF_R8_PC, unmipped GX_TF_I8, copies of the screen) is sampled as RRRR, RG8 storage
++// (GX_TF_RG8_PC, copies of the screen) as RRRG.
+ bool setup_swizzle(wgpu::TextureComponentSwizzleDescriptor& swizzle, wgpu::TextureFormat format) noexcept {
+   if (!webgpu::g_textureComponentSwizzleSupported) {
+     return false;
+@@ -237,7 +238,7 @@ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat,
+ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept {
+   ZoneScoped;
+ 
+-  const auto wgpuFormat = to_wgpu(gxFormat);
++  const auto wgpuFormat = copy_texture_format(gxFormat);
+   const wgpu::Extent3D size{
+       .width = width,
+       .height = height,
+@@ -263,6 +264,12 @@ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, co
+   };
+   auto attachmentTextureView = texture.CreateView(&textureViewDescriptor);
+   wgpu::TextureView sampleTextureView = attachmentTextureView;
++  wgpu::TextureComponentSwizzleDescriptor swizzle;
++  if (setup_swizzle(swizzle, wgpuFormat)) {
++    textureViewDescriptor.nextInChain = &swizzle;
++    textureViewDescriptor.usage = wgpu::TextureUsage::TextureBinding;
++    sampleTextureView = texture.CreateView(&textureViewDescriptor);
++  }
+   return std::make_shared<TextureRef>(std::move(texture), std::move(sampleTextureView),
+                                       std::move(attachmentTextureView), size, wgpuFormat, 1, gxFormat);
+ }
+diff --git a/lib/gfx/texture_convert.hpp b/lib/gfx/texture_convert.hpp
+index a54347c..57b25a3 100644
+--- a/lib/gfx/texture_convert.hpp
++++ b/lib/gfx/texture_convert.hpp
+@@ -40,8 +40,7 @@ inline wgpu::TextureFormat to_wgpu(u32 gxFormat) noexcept {
+ }
+ 
+ // Storage format of a static (guest-memory or replacement) texture. Unmipped GX_TF_I8 is stored as one byte per
+-// texel and expanded by an RRRR view swizzle (I8 is R=G=B=A=I); everything else matches to_wgpu, which EFB copy
+-// conversion targets still rely on.
++// texel and expanded by an RRRR view swizzle (I8 is R=G=B=A=I); everything else matches to_wgpu.
+ inline wgpu::TextureFormat static_texture_format(u32 gxFormat, uint32_t mips) noexcept {
+   if (gxFormat == GX_TF_I8 && mips == 1 && webgpu::g_textureComponentSwizzleSupported) {
+     return wgpu::TextureFormat::R8Unorm;
+@@ -49,6 +48,40 @@ inline wgpu::TextureFormat static_texture_format(u32 gxFormat, uint32_t mips) no
+   return to_wgpu(gxFormat);
+ }
+ 
++// Storage format of a copy of the screen (tex_copy_conv.cpp). The ones with a single value for each pixel are
++// R=G=B=A and the ones with two are R=G=B, so one or two bytes hold them, expanded by the view's swizzle. The
++// game takes several of them of the whole screen in each frame, for its shadows and its blur.
++inline wgpu::TextureFormat copy_texture_format(u32 gxFormat) noexcept {
++  if (!webgpu::g_textureComponentSwizzleSupported) {
++    return to_wgpu(gxFormat);
++  }
++  switch (gxFormat) {
++  case GX_TF_I4:
++  case GX_TF_I8:
++  case GX_CTF_R4:
++  case GX_CTF_A8:
++  case GX_CTF_R8:
++  case GX_CTF_G8:
++  case GX_CTF_B8:
++  case GX_CTF_Z4:
++  case GX_TF_Z8:
++  case GX_CTF_Z8M:
++  case GX_CTF_Z8L:
++    return wgpu::TextureFormat::R8Unorm;
++  case GX_TF_IA4:
++  case GX_TF_IA8:
++  case GX_CTF_RA4:
++  case GX_CTF_RA8:
++  case GX_CTF_RG8:
++  case GX_CTF_GB8:
++  case GX_TF_Z16:
++  case GX_CTF_Z16L:
++    return wgpu::TextureFormat::RG8Unorm;
++  default:
++    return to_wgpu(gxFormat);
++  }
++}
++
+ struct ConvertedTexture {
+   wgpu::TextureFormat format;
+   uint32_t width;
