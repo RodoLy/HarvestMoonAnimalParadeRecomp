@@ -501,6 +501,16 @@ explícita en lugar de tramos:
   parte. Lo que alcanza cada dibujo sale de su viewport y su scissor, y en los
   planos de pocos vértices, de dónde caen sus esquinas
   (`measure_ortho_draw`).
+- `patches/wiicompiled/aurora-pass-clears.patch`: lo que el juego acaba de borrar ya
+  no se guarda ni se vuelve a cargar. Cada copia de la pantalla suele borrar lo que
+  copió, así que la grabadora del cuadro lleva la cuenta de qué parte sigue como
+  recién borrada (`PictureState`, en `lib/gfx/recording.cpp`): la pasada que
+  empieza así se borra al empezar, que no cuesta nada, y la profundidad que nadie
+  vuelve a leer no se guarda, menos en las pasadas chicas: cuando una pasada tira
+  su profundidad, Dawn hace que la siguiente mueva la imagen completa. La última
+  pasada, después de la copia que va a la pantalla, tampoco se hace. En la granja,
+  contando lo que recibe el driver de Vulkan, las pasadas cargan y guardan 39 MB por
+  imagen en vez de 64 (a 1x; a 3x es nueve veces eso).
 - `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
   segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
   en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
@@ -1445,6 +1455,16 @@ instead of stretches:
   twentieth of it. How far a draw reaches comes from its viewport and scissor,
   and for flat ones of a few vertices, from where their corners land
   (`measure_ortho_draw`).
+- `patches/wiicompiled/aurora-pass-clears.patch`: what the game has just cleared is no
+  longer stored and loaded again. Each copy of the screen usually clears what it
+  copied, so the frame's recorder keeps track of the part that is still as it was
+  cleared (`PictureState`, in `lib/gfx/recording.cpp`): a pass that starts that way
+  is cleared as it starts, which costs nothing, and depth that nobody reads again
+  is not stored, except in the small passes: when a pass throws its depth away, Dawn
+  has the next one move the whole picture. The last pass, after the copy that goes to
+  the screen, is not made either. On the farm, going by what reaches the Vulkan
+  driver, the passes load and store 39 MB a picture instead of 64 (at 1x; at 3x it is
+  nine times that).
 - `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
   on Linux and Android: how much processor each thread really used per frame and
   on which core, how fast the cores go and, where the device lets it be read, the
