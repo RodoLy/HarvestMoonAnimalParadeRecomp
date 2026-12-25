@@ -417,6 +417,12 @@ explícita en lugar de tramos:
   personaje, y las dos tablas que cambia (malas hierbas y cosechas) se buscan
   por lo que tienen, así que en el disco europeo, si no aparecen, esos dos
   trucos no hacen nada. Va después de `runtime-wide-map.patch`.
+- `patches/wiicompiled/runtime-cheats-after-saving.patch`: los trucos de estamina,
+  dinero, madera, piedra y alimento infinitos, y *Set amounts*, siguen funcionando
+  después de abrir la pantalla de guardar (issue #28). Buscaban la partida donde
+  se leyó el último archivo de guardado, que solo es el mismo lugar recién
+  cargada; después de eso ya escribían en otra cosa. Ahora la buscan donde la
+  tiene el juego, como los demás trucos.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1405,6 +1411,12 @@ instead of stretches:
   player's update, and the two tables it changes (weeds and crops) are found by
   what they hold, so on the European disc, if they are not there, those two
   cheats do nothing. It goes after `runtime-wide-map.patch`.
+- `patches/wiicompiled/runtime-cheats-after-saving.patch`: infinite stamina,
+  money, lumber, stone and feed, and *Set amounts*, go on working after the save
+  screen opens (issue #28). They looked for the game being played where the last
+  save file was read to, which is the same place only right after loading it; from
+  then on they wrote on something else. Now they look where the game has it, as
+  the other cheats do.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

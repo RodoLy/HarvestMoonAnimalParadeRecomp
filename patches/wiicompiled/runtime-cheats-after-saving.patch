@@ -1,0 +1,24 @@
+diff --git a/runtime/src/hle/game_mods/animal_parade_cheats.cpp b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+index 93ed7b9..42555bd 100644
+--- a/runtime/src/hle/game_mods/animal_parade_cheats.cpp
++++ b/runtime/src/hle/game_mods/animal_parade_cheats.cpp
+@@ -9,7 +9,9 @@
+ // be turned on and off while playing.
+ //
+ // Where the game keeps what they change:
+-//   *(0x806B3A24)            the game's state (the save data while playing)
++//   *(0x806B3B80)            the game's state (the save data while playing). *(0x806B3A24), where these
++//                            cheats used to look, is only where the last save file was read to: the same
++//                            place after loading a game, another one once the save screen opens (issue #28).
+ //     +0x1454                the money, in G
+ //     +0x1458, +0x145C       the fodder and the bird feed (items 0x4CE and 0x4CF in the shops)
+ //     +0x1460, +0x1464       the lumber and the material stone (what the carpenter takes for a building)
+@@ -112,7 +114,7 @@
+ namespace AnimalParadeCheats {
+ namespace {
+ 
+-constexpr uint32_t kGameState = FOREIGN_GAME_ADDR(806B3A24);
++constexpr uint32_t kGameState = RomanceAnyGender::kGameState;
+ constexpr uint32_t kMoney = 0x1454u;
+ constexpr uint32_t kMoneyKept = 999999u;
+ constexpr uint32_t kStamina = 0x1468u;

@@ -587,9 +587,11 @@ so it is only in the game.
 
 Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
-- `*(0x806B3A24)` is the game's state; the money is at +0x1454 and the stamina and its maximum at
+- `*(0x806B3B80)` is the game's state; the money is at +0x1454 and the stamina and its maximum at
   +0x1468 and +0x146C (800 for a new farmer). Once a frame, from the player's update, the cheats set
-  the money to 999,999 when it is lower and the stamina to its maximum.
+  the money to 999,999 when it is lower and the stamina to its maximum. `*(0x806B3A24)` is where the
+  last save file was read to: the same place right after loading, another one once the save screen
+  opens (issue #28).
 - The fodder, the bird feed, the lumber and the material stone are at +0x1458, +0x145C, +0x1460 and
   +0x1464: game variables 0x29 to 0x2C, each from 0 to 9,999 (the limits the game keeps at
   `*(0x8050AA10 + 8)`, 12 bytes a variable). Told apart by who changes them: the shops add items
@@ -659,7 +661,7 @@ Where the game keeps what they change (`runtime/src/hle/game_mods/animal_parade_
   pregnancy leaves never more than 3 days before that day. Growing up overnight starts that day's
   growth at 29 days (the day's +1 makes 30, what the code at 0x800914BC sets). Each leaves a
   `[breeding]` line in the log.
-Tried: the money, the stamina, the lumber, the stone and the feed in the cloud. Stop time still has to be tried outdoors.
+Tried: the money, the stamina, the lumber, the stone and the feed in the cloud, after saving and sleeping too. Stop time still has to be tried outdoors.
 Faster animal affection: petting a wild chipmunk at ×64 (+10 raised to +640). Faster villager
 affection still has to be tried.
 Quick tool skill: watering at ×4 (+1 raised to +4). Set amounts: the money; giving a tool (it comes
@@ -1275,9 +1277,11 @@ truco: cambia la partida que estás jugando, así que solo está en el juego.
 
 Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_cheats.cpp`):
 
-- `*(0x806B3A24)` es el estado del juego; el dinero está en +0x1454 y la estamina y su máximo en
+- `*(0x806B3B80)` es el estado del juego; el dinero está en +0x1454 y la estamina y su máximo en
   +0x1468 y +0x146C (800 al empezar). Una vez por cuadro, desde la actualización del personaje, los
-  trucos ponen el dinero en 999,999 si es menor y la estamina en su máximo.
+  trucos ponen el dinero en 999,999 si es menor y la estamina en su máximo. `*(0x806B3A24)` es donde
+  se leyó el último archivo de guardado: el mismo lugar recién cargada la partida, y otro desde que se
+  abre la pantalla de guardar (issue #28).
 - El heno, el pienso, la madera y la piedra están en +0x1458, +0x145C, +0x1460 y +0x1464: las
   variables del juego 0x29 a 0x2C, cada una de 0 a 9,999 (los límites que el juego guarda en
   `*(0x8050AA10 + 8)`, 12 bytes por variable). Se distinguen por quién las cambia: las tiendas suman
@@ -1352,7 +1356,7 @@ Dónde guarda el juego lo que cambian (`runtime/src/hle/game_mods/animal_parade_
   como estaba; el embarazo más corto le deja nunca más de 3 días antes de ese día. Crecer en una
   noche empieza el crecimiento de ese día en 29 días (el +1 del día da 30, lo que pone el código en
   0x800914BC). Cada uno deja una línea `[breeding]` en el log.
-Probado: el dinero, la estamina, la madera, la piedra y el alimento en la nube. Detener el tiempo falta probarlo al aire libre.
+Probado: el dinero, la estamina, la madera, la piedra y el alimento en la nube, también después de guardar y dormir. Detener el tiempo falta probarlo al aire libre.
 Cariño de los animales más rápido: acariciar a una ardilla salvaje a ×64 (+10 se volvió +640). Cariño
 de los aldeanos más rápido falta probarlo.
 Habilidad con herramientas más rápida: regar a ×4 (+1 se volvió +4). Set amounts: el dinero; dar una
