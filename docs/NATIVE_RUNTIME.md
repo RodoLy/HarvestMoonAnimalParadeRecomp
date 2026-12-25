@@ -511,6 +511,9 @@ explícita en lugar de tramos:
   pasada, después de la copia que va a la pantalla, tampoco se hace. En la granja,
   contando lo que recibe el driver de Vulkan, las pasadas cargan y guardan 39 MB por
   imagen en vez de 64 (a 1x; a 3x es nueve veces eso).
+- `patches/wiicompiled/aurora-present-one-pass.patch`: la imagen, los menús de F10,
+  el contador y los controles táctiles van a la pantalla en una sola pasada, y la
+  imagen se ajusta al tamaño de la pantalla en esa misma pasada.
 - `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
   segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
   en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
@@ -1465,6 +1468,9 @@ instead of stretches:
   the screen, is not made either. On the farm, going by what reaches the Vulkan
   driver, the passes load and store 39 MB a picture instead of 64 (at 1x; at 3x it is
   nine times that).
+- `patches/wiicompiled/aurora-present-one-pass.patch`: the picture, the F10 menus, the
+  counter and the touch controls go to the screen in a single pass, and the picture
+  is resized to the screen in that same pass.
 - `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
   on Linux and Android: how much processor each thread really used per frame and
   on which core, how fast the cores go and, where the device lets it be read, the
