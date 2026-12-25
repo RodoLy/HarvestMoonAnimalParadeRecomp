@@ -1,0 +1,449 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index eb03a09..77fb693 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -203,6 +203,23 @@ typedef struct {
+ } AuroraThreadLoad;
+ void aurora_get_thread_load(AuroraThreadLoad* load);
+ 
++// How the pictures come along. The totals run since aurora started: two readings apart tell what happened
++// in between. A frame's drawing starts once all of it is recorded, and its first picture is due at a set
++// time: `start` is how long after it (before it, below zero) the drawing got to start in the last second.
++typedef struct {
++  uint64_t cardNanos;             // what the graphics card took with the game's own pictures that were timed
++  uint64_t cardPictures;          // how many those were
++  uint64_t insertedCardNanos;     // the same for the pictures frame interpolation inserts
++  uint64_t insertedCardPictures;
++  uint64_t leftOutLate;           // inserted pictures left out because their drawing started too late
++  uint64_t leftOutNoRoom;         // and because the screen had no room for one more
++  float startMs;                  // on average
++  float worstStartMs;
++} AuroraPictureTimes;
++void aurora_get_picture_times(AuroraPictureTimes* times);
++// Times some of the pictures on the graphics card. Off to begin with: the card has a little more to do.
++void aurora_set_card_timing(bool enabled);
++
+ // Running totals of the work that can make one frame take long, so a slow frame can be told apart:
+ // shaders built (and the time spent building them, on the shader threads), the time draws waited for a
+ // shader still being built, draws left out because their shader was not ready yet ("Skip draws while
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 8cc573b..614a742 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -721,6 +721,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+         gfx::second_screen::draw(encoder, secondScreenPaused);
+         webgpu::gpu_prof::frame_end(encoder);
+       }
++      webgpu::gpu_prof::picture_end(encoder);
+       const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
+       const auto buffer = encoder.Finish(&cmdBufDescriptor);
+       {
+@@ -735,6 +736,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+       if (finalPresent) {
+         webgpu::gpu_prof::after_submit();
+       }
++      webgpu::gpu_prof::picture_submitted();
+       if (canPresent && g_surface) {
+         ZoneScopedN("Present");
+         const uint64_t readyNanos = gfx::presentation::now_nanos();
+@@ -814,20 +816,26 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+       return !blockingPresent ||
+              gfx::presentation::admit_display_present(std::max(presentAt, gfx::presentation::now_nanos()));
+     };
++    if (const uint64_t due = deadline(0); due != 0) {
++      gfx::presentation::record_drawing_start(static_cast<int64_t>(gfx::presentation::now_nanos()) -
++                                              static_cast<int64_t>(due));
++    }
+     for (uint32_t slot = 0; slot < slots; ++slot) {
+       // A slot that would only show after the next one is due adds latency without motion.
+       if (const uint64_t next = deadline(slot + 1); next != 0 && gfx::presentation::now_nanos() >= next) {
+-        gfx::presentation::record_skipped_slot();
++        gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::Late);
+         continue;
+       }
+       if (!admit(deadline(slot))) {
+-        gfx::presentation::record_skipped_slot();
++        gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::NoRoom);
+         continue;
+       }
+       const wgpu::CommandEncoderDescriptor slotDescriptor{.label = "Interpolated frame encoder"};
+       auto slotEncoder = g_device.CreateCommandEncoder(&slotDescriptor);
++      webgpu::gpu_prof::inserted_begin();
+       replay.encode(slotEncoder, slot);
+       present(slotEncoder, false, true, deadline(slot), false);
++      webgpu::gpu_prof::inserted_end();
+     }
+     // Without interpolation the native frame holds a steady phase on the retrace grid. A frame that
+     // lost its slots while interpolation is on keeps presenting as soon as it is ready.
+diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
+index 8fc8c50..7aa7abd 100644
+--- a/lib/gfx/presentation.cpp
++++ b/lib/gfx/presentation.cpp
+@@ -4,6 +4,7 @@
+ #include "resources.hpp"
+ #include "../gx/frame_interpolation.hpp"
+ #include "../internal.hpp"
++#include "../webgpu/gpu_prof.hpp"
+ #include "../window.hpp"
+ 
+ #include <aurora/aurora.h>
+@@ -45,7 +46,14 @@ size_t g_timingWriteIndex = 0;
+ size_t g_timingSampleCount = 0;
+ std::optional<PresentClock::time_point> g_lastPresent;
+ uint64_t g_totalPresentCount = 0;
+-std::atomic_uint64_t g_skippedSlotCount = 0;
++std::atomic_uint64_t g_leftOutLate = 0;
++std::atomic_uint64_t g_leftOutNoRoom = 0;
++
++// When the last frames started to be drawn, counted from when their first picture was due. A second of a
++// 30 FPS game.
++std::array<int64_t, 30> g_drawingStarts{};
++size_t g_drawingStartCount = 0;
++size_t g_drawingStartIndex = 0;
+ 
+ std::atomic_uint64_t g_scheduleBaseNanos = 0;
+ std::atomic_uint64_t g_scheduleIntervalNanos = 0;
+@@ -104,7 +112,33 @@ void record_present(bool duplicated, bool interpolated, uint64_t waitNanos, uint
+   ++g_totalPresentCount;
+ }
+ 
+-void record_skipped_slot() noexcept { g_skippedSlotCount.fetch_add(1, std::memory_order_relaxed); }
++void record_skipped_slot(LeftOut why) noexcept {
++  (why == LeftOut::Late ? g_leftOutLate : g_leftOutNoRoom).fetch_add(1, std::memory_order_relaxed);
++}
++
++void record_drawing_start(int64_t afterDueNanos) noexcept {
++  std::lock_guard lock(g_timingMutex);
++  g_drawingStarts[g_drawingStartIndex] = afterDueNanos;
++  g_drawingStartIndex = (g_drawingStartIndex + 1) % g_drawingStarts.size();
++  g_drawingStartCount = std::min(g_drawingStartCount + 1, g_drawingStarts.size());
++}
++
++void picture_times(AuroraPictureTimes& times) noexcept {
++  times.leftOutLate = g_leftOutLate.load(std::memory_order_relaxed);
++  times.leftOutNoRoom = g_leftOutNoRoom.load(std::memory_order_relaxed);
++  std::lock_guard lock(g_timingMutex);
++  if (g_drawingStartCount == 0) {
++    return;
++  }
++  int64_t total = 0;
++  int64_t worst = g_drawingStarts[0];
++  for (size_t i = 0; i < g_drawingStartCount; ++i) {
++    total += g_drawingStarts[i];
++    worst = std::max(worst, g_drawingStarts[i]);
++  }
++  times.startMs = static_cast<float>(total) / static_cast<float>(g_drawingStartCount) / 1e6f;
++  times.worstStartMs = static_cast<float>(worst) / 1e6f;
++}
+ 
+ uint32_t copy_present_history(AuroraPresentSample* samples, uint32_t capacity) noexcept {
+   if (samples == nullptr || capacity == 0) {
+@@ -375,9 +409,20 @@ uint32_t aurora_get_present_history(AuroraPresentSample* samples, uint32_t capac
+ }
+ 
+ uint64_t aurora_get_skipped_interpolation_slots() {
+-  return aurora::gfx::presentation::g_skippedSlotCount.load(std::memory_order_relaxed);
++  using namespace aurora::gfx::presentation;
++  return g_leftOutLate.load(std::memory_order_relaxed) + g_leftOutNoRoom.load(std::memory_order_relaxed);
+ }
+ 
++void aurora_get_picture_times(AuroraPictureTimes* times) {
++  if (times != nullptr) {
++    *times = {};
++    aurora::gfx::presentation::picture_times(*times);
++    aurora::webgpu::gpu_prof::picture_times(*times);
++  }
++}
++
++void aurora_set_card_timing(bool enabled) { aurora::webgpu::gpu_prof::set_picture_timing(enabled); }
++
+ void aurora_set_skip_unready_pipelines(bool enabled) {
+   g_skipUnreadyPipelines.store(enabled, std::memory_order_release);
+   AuroraSetDrawsBlocking(!enabled);
+diff --git a/lib/gfx/presentation.hpp b/lib/gfx/presentation.hpp
+index bc8511e..c3608ea 100644
+--- a/lib/gfx/presentation.hpp
++++ b/lib/gfx/presentation.hpp
+@@ -12,7 +12,10 @@ namespace aurora::gfx::presentation {
+ void record_present(bool duplicated, bool interpolated = false, uint64_t waitNanos = 0, uint64_t deadlineNanos = 0,
+                     uint64_t readyNanos = 0, uint64_t wakeNanos = 0, uint64_t presentCallNanos = 0) noexcept;
+ // Counts an interpolated slot that was dropped instead of presented.
+-void record_skipped_slot() noexcept;
++enum class LeftOut { Late, NoRoom };
++void record_skipped_slot(LeftOut why) noexcept;
++// A frame with inserted pictures starts to be drawn, this long after its first one is due (before, below zero).
++void record_drawing_start(int64_t afterDueNanos) noexcept;
+ uint32_t copy_present_history(AuroraPresentSample* samples, uint32_t capacity) noexcept;
+ AuroraPresentTiming snapshot_timing() noexcept;
+ 
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 5149091..a599ad8 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1381,11 +1381,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+         }
+         requiredFeatures.push_back(feature);
+       }
+-#ifdef TRACY_ENABLE
+-      if (feature == wgpu::FeatureName::TimestampQuery) {
++      // For timing the pictures (gpu_prof.cpp). OpenGL ES drivers are left alone: few have it right.
++      if (feature == wgpu::FeatureName::TimestampQuery && g_backendType != wgpu::BackendType::OpenGLES) {
+         requiredFeatures.push_back(feature);
+       }
+-#endif
+     }
+     std::string featureList;
+     for (auto featureName : requiredFeatures) {
+diff --git a/lib/webgpu/gpu_prof.cpp b/lib/webgpu/gpu_prof.cpp
+index c8c9549..3079045 100644
+--- a/lib/webgpu/gpu_prof.cpp
++++ b/lib/webgpu/gpu_prof.cpp
+@@ -3,6 +3,8 @@
+ #include "../internal.hpp"
+ #include "gpu.hpp"
+ 
++#include <utility>
++
+ #include <tracy/Tracy.hpp>
+ 
+ #ifdef TRACY_ENABLE
+@@ -456,17 +458,206 @@ Zone::~Zone() {
+   m_encoder->WriteTimestamp(g_querySet, m_endQuery);
+ }
+ 
++void set_picture_timing(bool) noexcept {}
++void picture_times(AuroraPictureTimes&) noexcept {}
++void inserted_begin() {}
++void inserted_end() {}
++void picture_end(const wgpu::CommandEncoder&) {}
++void picture_submitted() {}
+ } // namespace aurora::webgpu::gpu_prof
+ 
+ #else
+ 
++#include <array>
++#include <atomic>
++
+ namespace aurora::webgpu::gpu_prof {
++namespace {
++// Being timed at once. A picture that finds none free goes untimed.
++constexpr uint32_t PictureCount = 8;
++constexpr uint64_t ResolveStride = 256;
++constexpr uint64_t PictureBytes = 2 * sizeof(uint64_t);
++
++struct Picture {
++  wgpu::Buffer readback;
++  bool inserted = false;
++  bool started = false;
++  bool finished = false;
++  std::atomic_bool busy = false;
++};
++
++std::array<Picture, PictureCount> g_pictures;
++wgpu::QuerySet g_queries;
++wgpu::Buffer g_resolved;
++std::atomic_bool g_wanted = false;
++// The one the passes being encoded belong to. A frame's own passes are encoded while it is recorded, and the
++// inserted pictures' at its end, in between.
++Picture* g_native = nullptr;
++Picture* g_inserted = nullptr;
++bool g_inInserted = false;
++Picture* g_submitting = nullptr;
++
++std::atomic_uint64_t g_nanos[2] = {0, 0};
++std::atomic_uint64_t g_count[2] = {0, 0};
++
++uint32_t first_query(const Picture& picture) noexcept {
++  return static_cast<uint32_t>(&picture - g_pictures.data()) * 2;
++}
++
++// What the timing needs, made the first time it is asked for. Whether there is any.
++bool prepare() {
++  if (g_queries) {
++    return true;
++  }
++  if (!g_device.HasFeature(wgpu::FeatureName::TimestampQuery)) {
++    return false;
++  }
++  constexpr wgpu::QuerySetDescriptor queries{
++      .label = "Picture times",
++      .type = wgpu::QueryType::Timestamp,
++      .count = PictureCount * 2,
++  };
++  g_queries = g_device.CreateQuerySet(&queries);
++  constexpr wgpu::BufferDescriptor resolved{
++      .label = "Picture times resolved",
++      .usage = wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
++      .size = PictureCount * ResolveStride,
++  };
++  g_resolved = g_device.CreateBuffer(&resolved);
++  constexpr wgpu::BufferDescriptor readback{
++      .label = "Picture times readback",
++      .usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst,
++      .size = PictureBytes,
++  };
++  for (auto& picture : g_pictures) {
++    picture.readback = g_device.CreateBuffer(&readback);
++    picture.busy = false;
++  }
++  return true;
++}
++
++Picture* take_picture(bool inserted) {
++  if (!g_wanted.load(std::memory_order_relaxed) || !prepare()) {
++    return nullptr;
++  }
++  for (auto& picture : g_pictures) {
++    if (!picture.busy.load(std::memory_order_acquire)) {
++      picture.inserted = inserted;
++      picture.started = false;
++      picture.finished = false;
++      picture.busy.store(true, std::memory_order_release);
++      return &picture;
++    }
++  }
++  return nullptr;
++}
++
++void give_back(Picture*& picture) noexcept {
++  if (picture != nullptr) {
++    picture->busy.store(false, std::memory_order_release);
++    picture = nullptr;
++  }
++}
++
++Picture*& current() noexcept { return g_inInserted ? g_inserted : g_native; }
++} // namespace
++
+ void initialize() {}
+-void shutdown() {}
+-void frame_begin(const wgpu::CommandEncoder&) {}
++
++void shutdown() {
++  g_native = nullptr;
++  g_inserted = nullptr;
++  g_submitting = nullptr;
++  g_inInserted = false;
++  g_queries = {};
++  g_resolved = {};
++  for (auto& picture : g_pictures) {
++    picture.readback = {};
++  }
++}
++
++void set_picture_timing(bool enabled) noexcept { g_wanted.store(enabled, std::memory_order_relaxed); }
++
++void picture_times(AuroraPictureTimes& times) noexcept {
++  times.cardNanos = g_nanos[0].load(std::memory_order_relaxed);
++  times.cardPictures = g_count[0].load(std::memory_order_relaxed);
++  times.insertedCardNanos = g_nanos[1].load(std::memory_order_relaxed);
++  times.insertedCardPictures = g_count[1].load(std::memory_order_relaxed);
++}
++
++void frame_begin(const wgpu::CommandEncoder&) {
++  give_back(g_native);
++  g_native = take_picture(false);
++}
++
++void inserted_begin() {
++  g_inInserted = true;
++  g_inserted = take_picture(true);
++}
++
++void inserted_end() {
++  give_back(g_inserted);
++  g_inInserted = false;
++}
++
++const wgpu::PassTimestampWrites* pass_writes(std::string_view name) {
++  auto* picture = current();
++  if (picture == nullptr || picture->finished) {
++    return nullptr;
++  }
++  const bool first = !picture->started;
++  const bool last = name == "Present blit";
++  if (!first && !last) {
++    return nullptr;
++  }
++  picture->started = true;
++  picture->finished = last;
++  static wgpu::PassTimestampWrites writes;
++  writes = {
++      .querySet = g_queries,
++      .beginningOfPassWriteIndex = first ? first_query(*picture) : wgpu::kQuerySetIndexUndefined,
++      .endOfPassWriteIndex = last ? first_query(*picture) + 1 : wgpu::kQuerySetIndexUndefined,
++  };
++  return &writes;
++}
++
++void picture_end(const wgpu::CommandEncoder& encoder) {
++  auto*& picture = current();
++  if (picture == nullptr || !picture->finished) {
++    return;
++  }
++  const uint32_t query = first_query(*picture);
++  const uint64_t offset = query / 2 * ResolveStride;
++  encoder.ResolveQuerySet(g_queries, query, 2, g_resolved, offset);
++  encoder.CopyBufferToBuffer(g_resolved, offset, picture->readback, 0, PictureBytes);
++  g_submitting = picture;
++  picture = nullptr;
++}
++
++void picture_submitted() {
++  if (g_submitting == nullptr) {
++    return;
++  }
++  auto* picture = std::exchange(g_submitting, nullptr);
++  picture->readback.MapAsync(
++      wgpu::MapMode::Read, 0, PictureBytes, wgpu::CallbackMode::AllowSpontaneous,
++      [picture](wgpu::MapAsyncStatus status, wgpu::StringView) {
++        if (status == wgpu::MapAsyncStatus::Success) {
++          const auto* at = static_cast<const uint64_t*>(picture->readback.GetConstMappedRange(0, PictureBytes));
++          // A card can give a time it never wrote, or start its clock again.
++          constexpr uint64_t kTooLong = 1'000'000'000;
++          if (at != nullptr && at[0] != 0 && at[1] > at[0] && at[1] - at[0] < kTooLong) {
++            g_nanos[picture->inserted ? 1 : 0].fetch_add(at[1] - at[0], std::memory_order_relaxed);
++            g_count[picture->inserted ? 1 : 0].fetch_add(1, std::memory_order_relaxed);
++          }
++          picture->readback.Unmap();
++        }
++        picture->busy.store(false, std::memory_order_release);
++      });
++}
++
+ void frame_end(const wgpu::CommandEncoder&) {}
+ void after_submit() {}
+-const wgpu::PassTimestampWrites* pass_writes(std::string_view) { return nullptr; }
+ Zone::Zone(const wgpu::CommandEncoder&, std::string_view) {}
+ Zone::~Zone() = default;
+ } // namespace aurora::webgpu::gpu_prof
+diff --git a/lib/webgpu/gpu_prof.hpp b/lib/webgpu/gpu_prof.hpp
+index 7861201..67d0aaf 100644
+--- a/lib/webgpu/gpu_prof.hpp
++++ b/lib/webgpu/gpu_prof.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include <string_view>
+ 
++#include <aurora/aurora.h>
+ #include <webgpu/webgpu_cpp.h>
+ 
+ namespace aurora::webgpu::gpu_prof {
+@@ -14,6 +15,17 @@ void frame_end(const wgpu::CommandEncoder& encoder);
+ void after_submit();
+ const wgpu::PassTimestampWrites* pass_writes(std::string_view name);
+ 
++// How long the graphics card takes with a picture (aurora_get_picture_times), from the start of its first
++// pass to the end of the one that puts it on the screen. Without Tracy, which has all of it already.
++void set_picture_timing(bool enabled) noexcept;
++void picture_times(AuroraPictureTimes& times) noexcept;
++// Between the two, the passes are an inserted picture's; the rest are the game's own.
++void inserted_begin();
++void inserted_end();
++// The picture's passes are all in the encoder, and its commands are on their way.
++void picture_end(const wgpu::CommandEncoder& encoder);
++void picture_submitted();
++
+ class Zone {
+ public:
+   Zone(const wgpu::CommandEncoder& encoder, std::string_view name);

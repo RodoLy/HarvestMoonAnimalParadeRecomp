@@ -521,6 +521,9 @@ explícita en lugar de tramos:
   tienen un solo valor por pixel (las sombras, la profundidad) ocupan un byte y no
   cuatro. El juego hace cinco de la pantalla completa en cada cuadro: en la granja
   son otros 4 MB menos por imagen a 1x.
+- `patches/wiicompiled/aurora-picture-times.patch` mide cuánto tarda la tarjeta
+  gráfica en cada imagen y anota por qué se quedó fuera un cuadro insertado: porque
+  se empezó tarde o porque la pantalla no tenía lugar.
 - `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
   segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
   en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
@@ -1485,6 +1488,9 @@ instead of stretches:
   value for each pixel (the shadows, the depth) take one byte instead of four. The
   game makes five of the whole screen in each frame: on the farm that is another 4 MB
   less a picture at 1x.
+- `patches/wiicompiled/aurora-picture-times.patch` times each picture on the graphics
+  card and notes why an inserted frame was left out: it started late, or the screen
+  had no room for it.
 - `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
   on Linux and Android: how much processor each thread really used per frame and
   on which core, how fast the cores go and, where the device lets it be read, the
