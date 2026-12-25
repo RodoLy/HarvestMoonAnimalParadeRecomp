@@ -1,0 +1,271 @@
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index c3d0582..fe535fd 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
+@@ -429,90 +429,63 @@ constexpr uint64_t IndexStagingOffset = UniformStagingOffset + UniformBufferSize
+ constexpr uint64_t StorageStagingOffset = IndexStagingOffset + IndexBufferSize;
+ constexpr uint64_t TextureUploadStagingOffset = StorageStagingOffset + StorageBufferSize;
+ 
+-constexpr uint32_t align_down_copy_offset(uint32_t value) noexcept { return value & ~3u; }
+-
+-void copy_staging_buffer_range(wgpu::CommandEncoder& cmd, const FramePacket& frame, uint32_t& copied,
+-                               uint32_t highWater, uint64_t stagingOffset, const wgpu::Buffer& dst) {
+-  if (highWater <= copied) {
+-    return;
++void copy_staging_buffer(wgpu::CommandEncoder& cmd, const FramePacket& frame, const ByteBuffer& staged,
++                         uint64_t stagingOffset, const wgpu::Buffer& dst) {
++  if (staged.size() != 0) {
++    cmd.CopyBufferToBuffer(staging_buffer(frame.stagingBuffer), stagingOffset, dst, 0, AURORA_ALIGN(staged.size(), 4));
+   }
+-  const uint32_t copyStart = align_down_copy_offset(copied);
+-  const uint32_t copyEnd = AURORA_ALIGN(highWater, 4);
+-  cmd.CopyBufferToBuffer(staging_buffer(frame.stagingBuffer), stagingOffset + copyStart, dst, copyStart,
+-                         copyEnd - copyStart);
+-  copied = highWater;
+ }
+ 
+-bool needs_staging_copy(const FramePacket& frame, const FrameOp& op) {
+-  const auto& highWater = op.highWater;
+-  if (highWater.verts > frame.copied.verts || highWater.uniforms > frame.copied.uniforms ||
+-      highWater.indices > frame.copied.indices || highWater.storage > frame.copied.storage) {
+-    return true;
+-  }
+-  if constexpr (UseTextureBuffer) {
+-    return op.textureUploads.size() > frame.copied.textureUploadCount;
+-  }
+-  return false;
++void upload_texture(wgpu::CommandEncoder& cmd, const FramePacket& frame, const TextureUpload& item) {
++  const wgpu::TexelCopyBufferInfo buf{
++      .layout =
++          wgpu::TexelCopyBufferLayout{
++              .offset = item.buffer ? item.layout.offset : item.layout.offset + TextureUploadStagingOffset,
++              .bytesPerRow = AURORA_ALIGN(item.layout.bytesPerRow, 256),
++              .rowsPerImage = item.layout.rowsPerImage,
++          },
++      .buffer = item.buffer ? item.buffer : staging_buffer(frame.stagingBuffer),
++  };
++  cmd.CopyBufferToTexture(&buf, &item.tex, &item.size);
+ }
+ 
+-void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
+-  if (!needs_staging_copy(frame, op)) {
+-    return;
+-  }
+-  const webgpu::gpu_prof::Zone zone{cmd, "Staging copies"};
+-  const auto& highWater = op.highWater;
+-  auto& res = resources();
+-  copy_staging_buffer_range(cmd, frame, frame.copied.verts, highWater.verts, VertexStagingOffset, res.vertexBuffer);
+-  copy_staging_buffer_range(cmd, frame, frame.copied.uniforms, highWater.uniforms, UniformStagingOffset,
+-                            res.uniformBuffer);
+-  copy_staging_buffer_range(cmd, frame, frame.copied.indices, highWater.indices, IndexStagingOffset, res.indexBuffer);
+-  copy_staging_buffer_range(cmd, frame, frame.copied.storage, highWater.storage, StorageStagingOffset,
+-                            res.storageBuffer);
+-
++// The textures the frame had uploaded when this op was recorded and that no op before it did. They go in
++// their order, with the op that first needs them: a texture can be uploaded again later in the frame.
++void upload_textures_for(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
+   if constexpr (UseTextureBuffer) {
+-    for (size_t i = frame.copied.textureUploadCount; i < op.textureUploads.size(); ++i) {
+-      const auto& item = *op.textureUploads[i];
+-      const wgpu::TexelCopyBufferInfo buf{
+-          .layout =
+-              wgpu::TexelCopyBufferLayout{
+-                  .offset = item.buffer ? item.layout.offset : item.layout.offset + TextureUploadStagingOffset,
+-                  .bytesPerRow = AURORA_ALIGN(item.layout.bytesPerRow, 256),
+-                  .rowsPerImage = item.layout.rowsPerImage,
+-              },
+-          .buffer = item.buffer ? item.buffer : staging_buffer(frame.stagingBuffer),
+-      };
+-      cmd.CopyBufferToTexture(&buf, &item.tex, &item.size);
++    if (op.textureUploads.size() <= frame.textureUploadsDone) {
++      return;
++    }
++    const webgpu::gpu_prof::Zone zone{cmd, "Texture uploads"};
++    for (size_t i = frame.textureUploadsDone; i < op.textureUploads.size(); ++i) {
++      upload_texture(cmd, frame, *op.textureUploads[i]);
+     }
+-    frame.copied.textureUpload = highWater.textureUpload;
+-    frame.copied.textureUploadCount = op.textureUploads.size();
++    frame.textureUploadsDone = op.textureUploads.size();
+   }
+ }
+ } // namespace
+ 
+ namespace detail {
+-// Copies everything the frame staged into the device buffers, independent of what the
+-// incrementally encoded native frame has copied so far.
+-void encode_full_staging_copy(wgpu::CommandEncoder& cmd, FramePacket& frame) {
+-  if (frame.ops.empty()) {
+-    return;
+-  }
+-  FrameOp op = frame.ops.back();
+-  op.highWater = {
+-      .verts = static_cast<uint32_t>(frame.verts.size()),
+-      .uniforms = static_cast<uint32_t>(frame.uniforms.size()),
+-      .indices = static_cast<uint32_t>(frame.indices.size()),
+-      .storage = static_cast<uint32_t>(frame.storage.size()),
+-      .textureUpload = static_cast<uint32_t>(frame.textureUpload.size()),
+-      .textureUploadCount = frame.textureUploads.size(),
+-  };
+-  op.textureUploads.clear();
+-  for (const auto& upload : frame.textureUploads) {
+-    op.textureUploads.push_back(&upload);
++// Everything the frame staged for its draws to read. It goes ahead of all of them, in one go: sent a piece at
++// a time, before each pass the one that it reads, every pass had to wait for its own, and an inserted frame
++// needed all of it sent once more.
++void encode_staging_buffers(wgpu::CommandEncoder& cmd, const FramePacket& frame) {
++  const webgpu::gpu_prof::Zone zone{cmd, "Staging copies"};
++  const auto& res = resources();
++  copy_staging_buffer(cmd, frame, frame.verts, VertexStagingOffset, res.vertexBuffer);
++  copy_staging_buffer(cmd, frame, frame.uniforms, UniformStagingOffset, res.uniformBuffer);
++  copy_staging_buffer(cmd, frame, frame.indices, IndexStagingOffset, res.indexBuffer);
++  copy_staging_buffer(cmd, frame, frame.storage, StorageStagingOffset, res.storageBuffer);
++}
++
++// All of the frame's texture uploads, independent of what the incrementally encoded native frame has
++// uploaded so far.
++void encode_texture_uploads(wgpu::CommandEncoder& cmd, const FramePacket& frame) {
++  if constexpr (UseTextureBuffer) {
++    for (const auto& upload : frame.textureUploads) {
++      upload_texture(cmd, frame, upload);
++    }
+   }
+-  auto copied = frame.copied;
+-  frame.copied = {};
+-  copy_staging_to_high_water(cmd, frame, op);
+-  frame.copied = copied;
+ }
+ 
+ // Re-encodes an op for an interpolated slot: render passes and texture copies only, so
+@@ -536,7 +509,7 @@ void encode_replay_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const Frame
+ }
+ 
+ void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op) {
+-  copy_staging_to_high_water(cmd, frame, op);
++  upload_textures_for(cmd, frame, op);
+   switch (op.type) {
+   case FrameOpType::RenderPass:
+     if (op.renderPass != nullptr) {
+diff --git a/lib/gfx/encoding.hpp b/lib/gfx/encoding.hpp
+index fd2830f..a3e923e 100644
+--- a/lib/gfx/encoding.hpp
++++ b/lib/gfx/encoding.hpp
+@@ -9,7 +9,8 @@ void bind_pipeline(const wgpu::RenderPipeline& pipeline, const wgpu::RenderPassE
+ 
+ namespace detail {
+ void encode_op(wgpu::CommandEncoder& encoder, FramePacket& frame, const FrameOp& op);
+-void encode_full_staging_copy(wgpu::CommandEncoder& cmd, FramePacket& frame);
++void encode_staging_buffers(wgpu::CommandEncoder& cmd, const FramePacket& frame);
++void encode_texture_uploads(wgpu::CommandEncoder& cmd, const FramePacket& frame);
+ void encode_replay_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op);
+ }
+ 
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 40ca3b5..8917147 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -801,15 +801,22 @@ void end_frame(EndFrameCallback callback) {
+     auto encoder = std::move(packet.encoder);
+     const auto stats = packet.stats;
+     auto afterSubmitCallbacks = std::move(packet.afterSubmitCallbacks);
+-    // Slots may be skipped, so the first one actually encoded uploads the staging data.
+-    bool stagingCopied = false;
++    {
++      constexpr wgpu::CommandEncoderDescriptor UploadDescriptor{.label = "Upload encoder"};
++      auto upload = g_device.CreateCommandEncoder(&UploadDescriptor);
++      detail::encode_staging_buffers(upload, packet);
++      const auto commands = upload.Finish();
++      g_queue.Submit(1, &commands);
++    }
++    // Slots may be skipped, so the first one actually encoded uploads the textures.
++    bool texturesUploaded = false;
+     const InterpolationReplay replay{
+         .slots = interpolationSlots,
+         .encode =
+-            [&packet, &stagingCopied](wgpu::CommandEncoder& cmd, uint32_t slot) {
+-              if (!stagingCopied) {
+-                detail::encode_full_staging_copy(cmd, packet);
+-                stagingCopied = true;
++            [&packet, &texturesUploaded](wgpu::CommandEncoder& cmd, uint32_t slot) {
++              if (!texturesUploaded) {
++                detail::encode_texture_uploads(cmd, packet);
++                texturesUploaded = true;
+               }
+               gx::g_interpolationEncodeSlot = static_cast<int>(slot);
+               for (const auto& op : packet.ops) {
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index e59335e..3eca6be 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -19,15 +19,6 @@ struct Job;
+ 
+ namespace aurora::gfx::detail {
+ 
+-struct StagingHighWater {
+-  uint32_t verts = 0;
+-  uint32_t uniforms = 0;
+-  uint32_t indices = 0;
+-  uint32_t storage = 0;
+-  uint32_t textureUpload = 0;
+-  size_t textureUploadCount = 0;
+-};
+-
+ struct CustomDrawCommand {
+   DrawTypeId type = 0;
+   uint32_t payloadSize = 0;
+@@ -228,7 +219,7 @@ struct FrameOp {
+   TextureCopy* textureCopy = nullptr;
+   EncoderTask* encoderTask = nullptr;
+   ReadbackTask* readbackTask = nullptr;
+-  StagingHighWater highWater;
++  // The frame's texture uploads up to it.
+   std::vector<const TextureUpload*> textureUploads;
+ };
+ 
+@@ -254,7 +245,8 @@ struct FramePacket {
+   uint64_t frameId = 0;
+   uint32_t frameIndex = 0;
+   size_t stagingBuffer = 0;
+-  StagingHighWater copied;
++  // How many of the texture uploads the native frame's encoder has.
++  size_t textureUploadsDone = 0;
+   AuroraStats stats{};
+ };
+ 
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index a79e5c2..54d5632 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -318,17 +318,6 @@ FramePacket& current_frame_packet() { return g_recorder.frame(); }
+ 
+ RenderPassList& current_render_passes() { return g_recorder.passes(); }
+ 
+-StagingHighWater current_high_water(const FramePacket& frame) noexcept {
+-  return {
+-      .verts = static_cast<uint32_t>(frame.verts.size()),
+-      .uniforms = static_cast<uint32_t>(frame.uniforms.size()),
+-      .indices = static_cast<uint32_t>(frame.indices.size()),
+-      .storage = static_cast<uint32_t>(frame.storage.size()),
+-      .textureUpload = static_cast<uint32_t>(frame.textureUpload.size()),
+-      .textureUploadCount = frame.textureUploads.size(),
+-  };
+-}
+-
+ FrameOp capture_frame_op(FramePacket& frame, FrameOpType type, uint32_t index) {
+   FrameOp op{
+       .type = type,
+@@ -342,11 +331,10 @@ FrameOp capture_frame_op(FramePacket& frame, FrameOpType type, uint32_t index) {
+           type == FrameOpType::EncoderTask && index < frame.encoderTasks.size() ? &frame.encoderTasks[index] : nullptr,
+       .readbackTask =
+           type == FrameOpType::Readback && index < frame.readbackTasks.size() ? &frame.readbackTasks[index] : nullptr,
+-      .highWater = current_high_water(frame),
+   };
+-  op.textureUploads.reserve(op.highWater.textureUploadCount);
+-  for (size_t i = 0; i < op.highWater.textureUploadCount; ++i) {
+-    op.textureUploads.push_back(&frame.textureUploads[i]);
++  op.textureUploads.reserve(frame.textureUploads.size());
++  for (const auto& upload : frame.textureUploads) {
++    op.textureUploads.push_back(&upload);
+   }
+   return op;
+ }
