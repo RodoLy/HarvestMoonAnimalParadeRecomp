@@ -524,6 +524,16 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-picture-times.patch` mide cuánto tarda la tarjeta
   gráfica en cada imagen y anota por qué se quedó fuera un cuadro insertado: porque
   se empezó tarde o porque la pantalla no tenía lugar.
+- `patches/wiicompiled/aurora-straight-copies.patch`: una pasada dibuja directo en la
+  textura de su copia cuando la copia se lleva todo lo que dibujó (`goes_straight`,
+  en `lib/gfx/recording.cpp`), en vez de guardarlo en la imagen del juego para
+  copiarlo después. Así se hacen el brillo de las luces, la mezcla final y la copia
+  que va a la pantalla. Cuando lo que habría que volver a traer son unos pocos
+  dibujos, la pasada siguiente los dibuja otra vez, que cuesta menos
+  (`worth_drawing_again`); y lo que un dibujo sólido tapa por completo no se trae. Si
+  una pasada lee la copia que va a hacer, como el rastro del brillo, la copia alterna
+  entre dos texturas. En la granja quedan 30 pasadas de 47, y cargan y guardan 20 MB
+  por imagen en vez de 34 (a 1x).
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1496,6 +1506,16 @@ instead of stretches:
 - `patches/wiicompiled/aurora-picture-times.patch` times each picture on the graphics
   card and notes why an inserted frame was left out: it started late, or the screen
   had no room for it.
+- `patches/wiicompiled/aurora-straight-copies.patch`: a pass draws straight into the
+  texture of its copy when the copy takes all that it drew (`goes_straight`, in
+  `lib/gfx/recording.cpp`), instead of storing it in the game's picture to be copied
+  afterwards. The glow of the lights, the final blend and the copy that goes to the
+  screen are made that way. When what would have to be brought back is a few draws,
+  the next pass draws them again, which costs less (`worth_drawing_again`); and what a
+  solid draw hides altogether is not brought back. If a pass reads the copy it is
+  about to make, as the trail of the glow does, the copy takes turns between two
+  textures. On the farm that leaves 30 passes out of 47, which load and store 20 MB a
+  picture instead of 34 (at 1x).
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
