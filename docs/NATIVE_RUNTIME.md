@@ -657,6 +657,12 @@ explícita en lugar de tramos:
   (`worth_drawing_again`) las dibujaban una sobre otra para que se viera la última. Ahora, en
   las pasadas de pocos dibujos, se anota por dónde va cada uno (`DrawPlace`) y se quitan los
   que no dejan nada a la vista en la parte que se va a usar (`forget_hidden_draws`).
+- `patches/wiicompiled/aurora-copy-values.patch`: las copias que guardan un solo valor de cada
+  punto se dibujan de una vez. El juego hace tres así en cada imagen del campo: dibuja en la
+  suya, la copia como un rojo o un gris y la borra. Para sacar ese valor, aurora leía la imagen
+  entera en una pasada aparte. Cuando nadie más mira esa imagen, ahora cada dibujo deja ya el
+  valor en la copia (`CopyValue`, en `lib/gfx/copy_value.hpp`), con un pipeline hecho para eso
+  (`find_copy_pipeline`). Mientras no estén listos todos los de la pasada, se hace como antes.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1769,6 +1775,13 @@ instead of stretches:
   them one over another for the last one to be seen. Now, in the passes with few draws, it is
   noted where each one goes (`DrawPlace`), and those that leave nothing in sight in the part
   that is going to be used are taken out (`forget_hidden_draws`).
+- `patches/wiicompiled/aurora-copy-values.patch`: the copies that keep a single value of each
+  point are drawn in one go. The game makes three of those in every picture of the field: it
+  draws in its own, copies that as a red or a grey, and clears it. To get that value aurora
+  read the whole picture in a pass of its own. When nobody else looks at that picture, now each
+  draw leaves the value in the copy right away (`CopyValue`, in `lib/gfx/copy_value.hpp`), with
+  a pipeline made for it (`find_copy_pipeline`). Until all those of the pass are ready it is
+  done as before.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
