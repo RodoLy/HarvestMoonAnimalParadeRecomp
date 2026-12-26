@@ -106,7 +106,8 @@ final class WholeScreen {
                 : "They stay: the game goes in the room they leave");
     }
 
-    private static void note(String text) {
+    // A line of the app's in the game's log.
+    static void note(String text) {
         try {
             nativeNote(text);
         } catch (UnsatisfiedLinkError ignored) {

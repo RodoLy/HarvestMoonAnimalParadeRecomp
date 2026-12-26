@@ -3,7 +3,8 @@
 // - SDL is compiled into the game (libmain.so), so that is the one library to load.
 // - The drawing surface is aurora's, which tells the renderer when the surface can be drawn on
 //   (the game waits while the app is in the background).
-// - The mod second_screen_menu can show the game's menu on another display (SecondScreen.java).
+// - The mod second_screen_menu can show the game's menu on another display (SecondScreen.java, with
+//   SecondScreenBackdrop.java behind it).
 // - Android's bars, when something brings them back over the game, are hidden again (WholeScreen.java).
 //
 // Before SDL starts the game it is told where the game's files are (SetupActivity unpacked them):

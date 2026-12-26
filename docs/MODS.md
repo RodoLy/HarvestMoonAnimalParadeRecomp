@@ -479,7 +479,8 @@ Where it shows:
   keyboard from the game's window. Closing it turns the mod off until it is turned on again in F10.
 - **Android:** another display: the lower screen of a dual-screen device such as the AYN Thor, or a
   monitor plugged into a phone (an `android.app.Presentation`, `SecondScreen.java`). Without another
-  display nothing changes, and the device's screens stay as they are.
+  display nothing changes, and the device's screens stay as they are. Android's own buttons on that
+  display are hidden while the menu is there (`SecondScreenBackdrop.java`).
 
 The menu is the game's: the game draws it and runs it, the mod only sends it to the other screen
 and turns touches into the buttons it reads. During talks, events, shops, sleep and the game's own
@@ -1167,7 +1168,8 @@ Dónde sale:
   teclado a la ventana del juego. Cerrarla apaga el mod hasta que se vuelva a activar en F10.
 - **Android:** otra pantalla: la de abajo de un aparato con dos pantallas como el AYN Thor, o un
   monitor conectado a un teléfono (una `android.app.Presentation`, `SecondScreen.java`). Sin otra
-  pantalla no cambia nada, y las pantallas del aparato se quedan como están.
+  pantalla no cambia nada, y las pantallas del aparato se quedan como están. Los botones de Android de
+  esa pantalla se ocultan mientras está el menú (`SecondScreenBackdrop.java`).
 
 El menú es el del juego: el juego lo dibuja y lo hace funcionar, el mod solo lo manda a la otra
 pantalla y convierte los toques en los botones que lee. Durante pláticas, eventos, tiendas, al

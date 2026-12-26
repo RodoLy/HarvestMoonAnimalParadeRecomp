@@ -7,18 +7,27 @@
 // plugged in later is used. With no other display nothing changes: the device's own screens stay as
 // they are.
 //
+// If Android's bars are over that display (an AYN Thor's lower screen has back and home), an activity of the
+// game's goes behind the picture to have them hidden (SecondScreenBackdrop.java). If they stay all the
+// same, the picture goes in the room they leave. The game's log says so.
+//
 // La segunda pantalla: cuando el juego la quiere y hay otra pantalla, una Presentation en ella
-// donde el juego dibuja su menú, y cuyos toques van al juego. Sin otra pantalla no cambia nada.
+// donde el juego dibuja su menú, y cuyos toques van al juego. Sin otra pantalla no cambia nada. Si encima
+// salen las barras de Android (atrás e inicio, en la AYN Thor), una actividad del juego va detrás para
+// ocultarlas; y si aun así se quedan, la imagen se acomoda en el espacio que dejan.
 
 package io.github.hmaprecomp.animalparade;
 
 import android.app.Activity;
 import android.app.Presentation;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Insets;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
@@ -26,11 +35,17 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 final class SecondScreen {
     private static final String TAG = "AnimalParade";
     private static final long CHECK_EVERY_MS = 500;
+    // How many looks in a row Android's bars may still be there before the picture makes room for them.
+    private static final int BARS_STAY = 6;
+    // The game stopped this soon after something of its own opened on the other display: that is why.
+    private static final long STOPPED_BY_IT_MS = 1500;
 
     // aurora/second_screen.h, through runtime/src/platform/android_second_screen.cpp.
     private static native boolean nativeWanted();
@@ -49,6 +64,9 @@ final class SecondScreen {
     private int surfaceWidth;
     private int surfaceHeight;
     private boolean running;
+    private int barsSeen;
+    private long backdropOpened;
+    private boolean backdropStopsGame;
 
     private final Runnable check = new Runnable() {
         @Override
@@ -73,6 +91,11 @@ final class SecondScreen {
 
     void pause() {
         running = false;
+        if (backdropOpened != 0 && SystemClock.uptimeMillis() - backdropOpened < STOPPED_BY_IT_MS) {
+            // An Android that keeps one activity going at a time. The game comes first.
+            backdropStopsGame = true;
+            WholeScreen.note("Second screen: hiding Android's bars there stops the game, so they stay");
+        }
         handler.removeCallbacks(check);
         hide();
     }
@@ -102,6 +125,37 @@ final class SecondScreen {
         } else if (surface != null && surface.isValid() && !nativeAvailable()) {
             // The game was not ready for the surface when it came (aurora starts after the activity).
             nativeSetSurface(surface, surfaceWidth, surfaceHeight);
+        }
+        lookAtBars();
+    }
+
+    // Android's bars on that display: once they are seen, something of the game's goes behind the picture to
+    // have them hidden, and if they are still there after a while, the picture leaves them their room.
+    private void lookAtBars() {
+        WindowInsets insets = presentation != null
+                ? presentation.getWindow().getDecorView().getRootWindowInsets() : null;
+        if (insets == null) {
+            return;
+        }
+        boolean clock = insets.isVisible(WindowInsets.Type.statusBars());
+        boolean buttons = insets.isVisible(WindowInsets.Type.navigationBars());
+        if (!clock && !buttons) {
+            if (barsSeen > 0) {
+                WholeScreen.note("Second screen: Android's bars are gone");
+            }
+            barsSeen = 0;
+            presentation.makeRoom(Insets.NONE);
+            return;
+        }
+        ++barsSeen;
+        if (barsSeen == 1 && !backdropStopsGame) {
+            WholeScreen.note("Second screen: Android's bars are over it:" + (clock ? " the clock's" : "")
+                    + (buttons ? " the buttons'" : "") + ". Going behind the picture to hide them");
+            backdropOpened = SystemClock.uptimeMillis();
+            SecondScreenBackdrop.open(activity, presentation.getDisplay().getDisplayId());
+        } else if (barsSeen == BARS_STAY) {
+            WholeScreen.note("Second screen: they stay, so the picture goes in the room they leave");
+            presentation.makeRoom(insets.getInsets(WindowInsets.Type.systemBars()));
         }
     }
 
@@ -141,6 +195,8 @@ final class SecondScreen {
             presentation.dismiss();
             presentation = null;
         }
+        barsSeen = 0;
+        SecondScreenBackdrop.close();
         dropSurface();
     }
 
@@ -155,6 +211,8 @@ final class SecondScreen {
     }
 
     private final class MenuPresentation extends Presentation {
+        private FrameLayout frame;
+
         MenuPresentation(Context context, Display display) {
             super(context, display);
         }
@@ -206,7 +264,14 @@ final class SecondScreen {
                     }
                 }
             });
-            setContentView(view);
+            frame = new FrameLayout(getContext());
+            frame.setBackgroundColor(Color.BLACK);
+            frame.addView(view);
+            setContentView(frame);
+        }
+
+        void makeRoom(Insets bars) {
+            frame.setPadding(bars.left, bars.top, bars.right, bars.bottom);
         }
     }
 }

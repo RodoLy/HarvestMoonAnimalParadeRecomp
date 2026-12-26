@@ -27,6 +27,8 @@
     <!-- Recomp Achievements: the game talks to RecompLauncher over a local connection on the
          phone itself (nothing leaves it), which Android allows only with this permission. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To give the focus back to the game when something of its own opens on the second screen. -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
 
     <application
         android:label="Animal Parade"
@@ -64,6 +66,18 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <!-- Behind the picture of the second screen, to keep Android's buttons off it. It is no app of its
+             own: it does not show among the recent ones. -->
+        <activity
+            android:name=".SecondScreenBackdrop"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
     </application>
 </manifest>
