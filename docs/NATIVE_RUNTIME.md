@@ -573,6 +573,9 @@ explícita en lugar de tramos:
   debajo va sin mezcla. Iba mezclado como «uno por lo nuevo más cero por lo de antes», que
   da la misma imagen, pero hace que la tarjeta lea lo que había. Es poco, cerca del uno por
   ciento de la escena en una AYN Thor.
+- `patches/wiicompiled/aurora-short-alpha-test.patch`: la prueba de transparencia de cada
+  píxel en la tercera parte de los pasos. Se compara el alfa con la mitad entre dos números
+  en vez de redondearlo primero, que es lo mismo.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1603,6 +1606,9 @@ instead of stretches:
   before goes without blending. It went blended as "one times the new plus nothing of the
   old", which gives the same picture but has the card read what was there. It is not much,
   about one percent of the scene on an AYN Thor.
+- `patches/wiicompiled/aurora-short-alpha-test.patch`: the transparency test of each pixel
+  in a third of the steps. The alpha is compared with the half between two numbers instead
+  of being rounded first, which is the same.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

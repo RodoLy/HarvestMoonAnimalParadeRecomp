@@ -1,0 +1,71 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index b4d110e..8f9801e 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -556,6 +556,17 @@ AlphaCompareExpr alpha_compare_xnor(const AlphaCompareExpr& lhs, const AlphaComp
+   return {fmt::format("({} == {})", lhs.expr, rhs.expr), -1};
+ }
+ 
++// The game's test is on the alpha as a whole number from 0 to 255. Every pixel of a scene goes through it, so
++// it is made on `alphaValue`, the alpha times 255, against the halves around the number: that is the same as
++// rounding it first, in a third of the steps. (A half goes to the even number, as WGSL's round has it.)
++std::string rounded_alpha_above(u32 number) {
++  return fmt::format("alphaValue {} {}.5", number % 2 == 0 ? ">"sv : ">="sv, number);
++}
++
++std::string rounded_alpha_up_to(u32 number) {
++  return fmt::format("alphaValue {} {}.5", number % 2 == 0 ? "<="sv : "<"sv, number);
++}
++
+ AlphaCompareExpr alpha_compare(GXCompare comp, u8 ref) {
+   const auto iref = static_cast<u32>(ref);
+ 
+@@ -569,29 +580,33 @@ AlphaCompareExpr alpha_compare(GXCompare comp, u8 ref) {
+       return alpha_compare_const(false);
+     }
+ 
+-    return {fmt::format("(alphaCompare < {}u)", iref), -1};
++    return {fmt::format("({})", rounded_alpha_up_to(iref - 1)), -1};
+   case GX_LEQUAL:
+     if (ref == 255) {
+       return alpha_compare_const(true);
+     }
+ 
+-    return {fmt::format("(alphaCompare <= {}u)", iref), -1};
++    return {fmt::format("({})", rounded_alpha_up_to(iref)), -1};
+   case GX_EQUAL:
+-    return {fmt::format("(alphaCompare == {}u)", iref), -1};
++    return {ref == 0 ? fmt::format("({})", rounded_alpha_up_to(0))
++                     : fmt::format("({} && {})", rounded_alpha_above(iref - 1), rounded_alpha_up_to(iref)),
++            -1};
+   case GX_NEQUAL:
+-    return {fmt::format("(alphaCompare != {}u)", iref), -1};
++    return {ref == 0 ? fmt::format("({})", rounded_alpha_above(0))
++                     : fmt::format("({} || {})", rounded_alpha_up_to(iref - 1), rounded_alpha_above(iref)),
++            -1};
+   case GX_GEQUAL:
+     if (ref == 0) {
+       return alpha_compare_const(true);
+     }
+ 
+-    return {fmt::format("(alphaCompare >= {}u)", iref), -1};
++    return {fmt::format("({})", rounded_alpha_above(iref - 1)), -1};
+   case GX_GREATER:
+     if (ref == 255) {
+       return alpha_compare_const(false);
+     }
+ 
+-    return {fmt::format("(alphaCompare > {}u)", iref), -1};
++    return {fmt::format("({})", rounded_alpha_above(iref)), -1};
+   case GX_ALWAYS:
+     return alpha_compare_const(true);
+   }
+@@ -1855,7 +1870,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+     } else if (discard.constant != 0) {
+       fragmentFn +=
+           "\n    // Alpha compare"
+-          "\n    let alphaCompare = u32(round(clamp(prev.a, 0.0, 1.0) * 255.0));";
++          "\n    let alphaValue = prev.a * 255.0;";
+       fragmentFn += fmt::format("\n    if ({}) {{ discard; }}", discard.expr);
+     }
+   }
