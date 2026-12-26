@@ -680,6 +680,13 @@ explícita en lugar de tramos:
   como la imagen, y la tarjeta las pintaba para tirarlas enteras: en la granja, entre una sexta
   y una cuarta parte de todo lo que pintaba. Se sabe por lo más que puede valer su alfa
   (`never_passes`, en `lib/gx/alpha_range.hpp`).
+- `patches/wiicompiled/aurora-shared-blocks.patch`: las piezas de un modelo van con los mismos
+  datos. El juego dibuja cada modelo en varias, y para cada una vuelve a dar la matriz, las
+  luces y los colores, casi siempre los mismos. Cada pieza llevaba su propia copia, y a la
+  tarjeta había que decirle dónde estaba. Ahora, si los datos de un dibujo son iguales a los
+  del anterior, usa esos: en la granja, seis de cada diez. En las imágenes intermedias se
+  mueven juntas, y cualquiera de ellas sirve para encontrar dónde estaban en el cuadro
+  anterior (`share_interpolation_draw`).
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1816,6 +1823,13 @@ instead of stretches:
   as the picture, and the graphics card painted them to throw all of it away: on the farm,
   between a sixth and a quarter of all that it painted. The most that its alpha can be tells
   (`never_passes`, in `lib/gx/alpha_range.hpp`).
+- `patches/wiicompiled/aurora-shared-blocks.patch`: the pieces of a model go by the same data.
+  The game draws each model in several, and for every one it sets the matrix, the lights and
+  the colors again, nearly always to what they were. Each piece had its own copy, and the
+  graphics card had to be told where that was. Now a draw whose data are the same as those of
+  the one before uses those: on the farm, six of every ten. In the inserted pictures they move
+  together, and any of them can tell where they were in the frame before
+  (`share_interpolation_draw`).
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

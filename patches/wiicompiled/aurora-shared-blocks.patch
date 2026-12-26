@@ -1,0 +1,487 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 7ab44f4..226c328 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -153,6 +153,8 @@ struct DrawCache {
+   bool hasPipeline = false;
+   gfx::Range uniformRange{};
+   u32 uniformMatrix = 0; // the live matrix it has
++  gfx::PipelineRef uniformPipeline{};
++  bool uniformHeld = false; // the end of the frame may still change it (see hold_wide_draw)
+   gfx::Range fogRange{};
+   FogRangeLutKey fogRangeKey{};
+   bool hasFogRange = false;
+@@ -162,8 +164,10 @@ struct DrawCache {
+   bool interpRecorded = false;
+ };
+ DrawCache sDrawCache;
+-// Uniform block of the draw being recorded for interpolation, in memory it can read back.
+-ByteBuffer sInterpolationUniform;
++// The last uniform block that was handed to the frame, and the one of the draw being recorded, in memory that can be
++// read back.
++ByteBuffer sLastUniform;
++ByteBuffer sNextUniform;
+ 
+ // The draws just recorded that are all around the camera, one after the other with nothing else in between: the
+ // layers of a sky (see hide_what_is_behind).
+@@ -1247,6 +1251,10 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+         hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
+   }
+ 
++  if (cache.shaderInfo.matrices.liveFirst) {
++    immediates.currentPnMtx = 0; // the vertex program does not look at it
++  }
++
+   // The second screen's picture is not in the inserted frames.
+   const bool interpolate =
+       frame_interpolation_active() && state.projType == GX_PERSPECTIVE && !gfx::is_second_screen();
+@@ -1267,12 +1275,43 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     vtxStride = vertRange.size / vtxCount;
+     usage = pn_mtx_usage(vertices, vtxCount, vtxStride);
+   }
++  const bool recordInterpolation = !uniformValid && interpolate && vertices != nullptr;
++  FrameInterpolationDrawIdentity identity{};
++  if (recordInterpolation) {
++    const HashType drawShape = static_cast<HashType>(vtxCount) | (static_cast<HashType>(prim) << 16) |
++                               (static_cast<HashType>(fmt) << 24);
++    const HashType pipelineSignature = xxh3_hash(cache.pipelineRef, drawShape);
++    const HashType textureSignature = xxh3_hash(cache.bindGroups.textureBindGroup);
++    const HashType material =
++        xxh3_hash(usage.topologySignature, xxh3_hash(cache.bindGroups.textureBindGroup, pipelineSignature));
++    identity = {
++        .combined = xxh3_hash(draw_geometry_signature(vertices, vtxCount, vtxStride), material),
++        .pipeline = pipelineSignature,
++        .texture = textureSignature,
++        .matrixTopology = usage.topologySignature,
++    };
++  }
+   if (!uniformValid) {
+-    const bool recordInterpolation = interpolate && vertices != nullptr;
+-    cache.uniformRange = recordInterpolation ? build_uniform(cache.shaderInfo, sInterpolationUniform)
+-                                             : build_uniform(cache.shaderInfo);
++    write_uniform(cache.shaderInfo, sNextUniform);
++    // A game sets the matrix and the colours of a model again for each of its pieces, nearly always to what they
++    // were. Then the piece goes by the block that is there already: there is nothing to tell the card about it.
++    const bool sameMatrix = indexedMatrices || cache.shaderInfo.matrices.liveFirst ||
++                            cache.uniformMatrix == state.currentPnMtx;
++    uniformValid = cache.uniformRange.size != 0 && cache.uniformPipeline == cache.pipelineRef && sameMatrix &&
++                   !cache.uniformHeld && !wideHeld && cache.interpRecorded == recordInterpolation &&
++                   sNextUniform.size() == sLastUniform.size() &&
++                   std::memcmp(sNextUniform.data(), sLastUniform.data(), sNextUniform.size()) == 0 &&
++                   (!recordInterpolation || share_interpolation_draw(identity, usage.mask));
+     cache.uniformMatrix = state.currentPnMtx;
+     state.dirty &= ~DirtyUniform;
++  } else if (interpolate && cache.interpRecorded && vertices != nullptr) {
++    extend_interpolation_draw(usage.mask);
++  }
++  if (!uniformValid) {
++    cache.uniformRange = gfx::push_uniform(sNextUniform.data(), sNextUniform.size());
++    std::swap(sLastUniform, sNextUniform);
++    cache.uniformPipeline = cache.pipelineRef;
++    cache.uniformHeld = wideHeld;
+     if (wideHeld) {
+       hold_wide_draw(cache.uniformRange, 16 + (cache.shaderInfo.lineMode != 0 ? 16 : 0));
+       state.dirty |= DirtyUniform;
+@@ -1285,7 +1324,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+       const auto& matrices = cache.shaderInfo.matrices;
+       const size_t normalOffset = positionOffset + sizeof(Mat3x4<float>) * matrices.count;
+       const size_t currentMatrix = std::min<size_t>(state.currentPnMtx, MaxPnMtx - 1);
+-      const uint8_t* uniformData = sInterpolationUniform.data();
++      const uint8_t* uniformData = sLastUniform.data();
+       Mat4x4<float> projection;
+       std::memcpy(&projection, uniformData + projectionOffset, sizeof(projection));
+ 
+@@ -1302,20 +1341,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+           spatialTexMatrices |= 1u << slot;
+         }
+       }
+-      const HashType drawShape = static_cast<HashType>(vtxCount) | (static_cast<HashType>(prim) << 16) |
+-                                 (static_cast<HashType>(fmt) << 24);
+-      const HashType pipelineSignature = xxh3_hash(cache.pipelineRef, drawShape);
+-      const HashType textureSignature = xxh3_hash(cache.bindGroups.textureBindGroup);
+-      const HashType material =
+-          xxh3_hash(usage.topologySignature, xxh3_hash(cache.bindGroups.textureBindGroup, pipelineSignature));
+       const auto ranges = record_interpolation_draw(
+-          FrameInterpolationDrawIdentity{
+-              .combined = xxh3_hash(draw_geometry_signature(vertices, vtxCount, vtxStride), material),
+-              .pipeline = pipelineSignature,
+-              .texture = textureSignature,
+-              .matrixTopology = usage.topologySignature,
+-          },
+-          projection, usage.mask,
++          identity, projection, usage.mask,
+           InterpolatedUniformLayout{
+               .sourceUniformData = uniformData,
+               .uniformSize = cache.uniformRange.size,
+@@ -1333,8 +1360,6 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+       }
+       cache.interpRecorded = true;
+     }
+-  } else if (interpolate && cache.interpRecorded && vertices != nullptr) {
+-    extend_interpolation_draw(usage.mask);
+   }
+   if (cache.config.shaderConfig.fogRangeEnabled) {
+     const auto key = fog_range_lut_key();
+diff --git a/lib/gx/frame_interpolation.cpp b/lib/gx/frame_interpolation.cpp
+index 6224f56..0326029 100644
+--- a/lib/gx/frame_interpolation.cpp
++++ b/lib/gx/frame_interpolation.cpp
+@@ -210,8 +210,16 @@ struct PendingUniformInterpolation {
+   bool indexedMatrices = false;
+ };
+ 
++// A draw that goes by the transform of another one (see share_interpolation_draw).
++struct SharedTransform {
++  FrameInterpolationDrawIdentity identity;
++  size_t index = 0;
++};
++
+ std::vector<FrameTransformEntry> s_previousFrameTransforms;
+ std::vector<FrameTransformEntry> s_currentFrameTransforms;
++std::vector<SharedTransform> s_previousSharedTransforms;
++std::vector<SharedTransform> s_currentSharedTransforms;
+ std::unordered_map<HashType, std::vector<size_t>> s_previousTransformIndices;
+ std::unordered_map<HashType, std::vector<size_t>> s_currentTransformIndices;
+ std::unordered_map<HashType, std::vector<size_t>> s_previousStableTransformIndices;
+@@ -256,6 +264,8 @@ void retire_frame_transforms() noexcept {
+   }
+   s_previousFrameTransforms.swap(s_currentFrameTransforms);
+   recycle_transform_entries(s_currentFrameTransforms);
++  s_previousSharedTransforms.swap(s_currentSharedTransforms);
++  s_currentSharedTransforms.clear();
+ }
+ 
+ // clear() destroys every node, so empty the vectors in place and let a stable scene
+@@ -321,6 +331,13 @@ HashType combine_identity(HashType first, HashType second) noexcept {
+   return xxh3_hash(second, first);
+ }
+ 
++// Draws that share a transform may also be of one kind, and then it counts once.
++void add_transform_index(std::vector<size_t>& indices, size_t index) {
++  if (indices.empty() || indices.back() != index) {
++    indices.push_back(index);
++  }
++}
++
+ HashType stable_identity(const FrameInterpolationDrawIdentity& identity) noexcept {
+   return combine_identity(combine_identity(identity.pipeline, identity.texture),
+                           identity.matrixTopology);
+@@ -1090,6 +1107,7 @@ void begin_frame_interpolation() noexcept {
+   const uint32_t targetFps = frame_interpolation_fps();
+   if (targetFps != s_previousInterpolationFps) {
+     recycle_transform_entries(s_previousFrameTransforms);
++    s_previousSharedTransforms.clear();
+     s_previousInterpolationFps = targetFps;
+   }
+   // The presenter drops every slot on a display no faster than the native frame rate, so such
+@@ -1106,6 +1124,7 @@ void begin_frame_interpolation() noexcept {
+   // Normally empty (finalize swapped and recycled); an aborted frame can leave
+   // entries behind, whose matrix blocks go back to the pool here.
+   recycle_transform_entries(s_currentFrameTransforms);
++  s_currentSharedTransforms.clear();
+   // Keep buckets, nodes and capacities across frames so a stable race scene does not
+   // pay thousands of small allocations every frame.
+   clear_index_map_keep_nodes(s_previousTransformIndices, s_previousFrameTransforms.size());
+@@ -1115,6 +1134,10 @@ void begin_frame_interpolation() noexcept {
+     s_previousTransformIndices[identity.combined].push_back(i);
+     s_previousStableTransformIndices[stable_identity(identity)].push_back(i);
+   }
++  for (const auto& shared : s_previousSharedTransforms) {
++    add_transform_index(s_previousTransformIndices[shared.identity.combined], shared.index);
++    add_transform_index(s_previousStableTransformIndices[stable_identity(shared.identity)], shared.index);
++  }
+   clear_index_map_keep_nodes(s_currentTransformIndices, s_previousFrameTransforms.size());
+   clear_index_map_keep_nodes(s_currentStableTransformIndices, s_previousFrameTransforms.size());
+   s_pendingUniformInterpolations.clear();
+@@ -1860,7 +1883,7 @@ uint32_t interpolated_frame_count() noexcept {
+     return 0;
+   }
+   // The count latched when this frame began recording, not the configured maximum:
+-  // build_uniform staged exactly this many ranges for every draw.
++  // record_interpolation_draw staged exactly this many ranges for every draw.
+   return s_activeInterpolationSamples.load(std::memory_order_acquire);
+ }
+ 
+@@ -1908,19 +1931,43 @@ void extend_interpolation_draw(uint16_t usedPnMtxMask) noexcept {
+   snapshot.usedMatrixMask |= addedSlots;
+ }
+ 
+-std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+-    const FrameInterpolationDrawIdentity& drawIdentity, const Mat4x4<float>& projection,
+-    uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept {
+-  // Split-screen cameras can draw identical meshes in unrelated view spaces.
+-  // Scope exact, material-only and sibling-palette history to the guest viewport.
+-  // Logical coordinates keep render-scale changes out of the camera identity.
++// Split-screen cameras can draw identical meshes in unrelated view spaces.
++// Scope exact, material-only and sibling-palette history to the guest viewport.
++// Logical coordinates keep render-scale changes out of the camera identity.
++static HashType current_viewport_identity() noexcept {
+   const auto& viewport = g_gxState.logicalViewport;
+   const std::array viewportValues{viewport.left, viewport.top, viewport.width,
+                                   viewport.height, viewport.znear, viewport.zfar};
+-  const HashType viewportIdentity = xxh3_hash_s(viewportValues.data(), sizeof(viewportValues));
+-  auto identity = drawIdentity;
++  return xxh3_hash_s(viewportValues.data(), sizeof(viewportValues));
++}
++
++static FrameInterpolationDrawIdentity seen_in_viewport(FrameInterpolationDrawIdentity identity,
++                                                       HashType viewportIdentity) noexcept {
+   identity.combined = combine_identity(identity.combined, viewportIdentity);
+   identity.pipeline = combine_identity(identity.pipeline, viewportIdentity);
++  return identity;
++}
++
++bool share_interpolation_draw(const FrameInterpolationDrawIdentity& drawIdentity, uint16_t usedPnMtxMask) noexcept {
++  const HashType viewportIdentity = current_viewport_identity();
++  if (s_currentFrameTransforms.empty() ||
++      s_currentFrameTransforms.back().transform.viewportIdentity != viewportIdentity) {
++    return false;
++  }
++  extend_interpolation_draw(usedPnMtxMask);
++  const auto identity = seen_in_viewport(drawIdentity, viewportIdentity);
++  const size_t index = s_currentFrameTransforms.size() - 1;
++  s_currentSharedTransforms.push_back({.identity = identity, .index = index});
++  add_transform_index(s_currentTransformIndices[identity.combined], index);
++  add_transform_index(s_currentStableTransformIndices[stable_identity(identity)], index);
++  return true;
++}
++
++std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
++    const FrameInterpolationDrawIdentity& drawIdentity, const Mat4x4<float>& projection,
++    uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept {
++  const HashType viewportIdentity = current_viewport_identity();
++  const auto identity = seen_in_viewport(drawIdentity, viewportIdentity);
+   FrameTransformSnapshot snapshot{
+       .projection = projection,
+       .viewportIdentity = viewportIdentity,
+diff --git a/lib/gx/frame_interpolation.hpp b/lib/gx/frame_interpolation.hpp
+index c753cc2..5c5f790 100644
+--- a/lib/gx/frame_interpolation.hpp
++++ b/lib/gx/frame_interpolation.hpp
+@@ -90,7 +90,7 @@ void drop_pending_frame_interpolation_uniforms() noexcept;
+ bool frame_interpolation_replay_safe() noexcept;
+ 
+ // Records one perspective draw and maps its intermediate uniform copies, returning the mapped
+-// range per slot (empty when the draw has no counterpart). Called by build_uniform.
++// range per slot (empty when the draw has no counterpart).
+ std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+     const FrameInterpolationDrawIdentity& identity, const Mat4x4<float>& projection,
+     uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept;
+@@ -99,6 +99,10 @@ std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+ // primitives through the first one's uniform block, so without this the merged-in bones tear.
+ void extend_interpolation_draw(uint16_t usedPnMtxMask) noexcept;
+ 
++// The same for a draw that is recorded apart but goes by the block of the last one, because its own is the same: it moves
++// with it, and either of the two can tell where both were a frame ago. False if it cannot, and it needs its own.
++bool share_interpolation_draw(const FrameInterpolationDrawIdentity& identity, uint16_t usedPnMtxMask) noexcept;
++
+ bool interpolate_transform(const Mat3x4<float>& previous, const Mat3x4<float>& current,
+                            float weight, Mat3x4<float>& output) noexcept;
+ bool interpolate_transform_midpoint(const Mat3x4<float>& previous, const Mat3x4<float>& current,
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index 8e936b3..51ef63d 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -351,7 +351,7 @@ void release_wide_draws() noexcept {
+     if (held.readBack || held.frame != frame) {
+       continue;
+     }
+-    // What build_uniform does to a flat draw that is not read back: its horizontal positions are
++    // What write_uniform does to a flat draw that is not read back: its horizontal positions are
+     // brought back towards the middle (the first row of the projection, its scale and its offset).
+     auto* projection = gfx::mutable_uniform_data(held.uniform) + held.projectionOffset;
+     for (const size_t column : {size_t{0}, size_t{3}}) {
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index 2b0c7d7..b4654f5 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -634,24 +634,10 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+   }
+ }
+ 
+-gfx::Range build_uniform(const ShaderInfo& info) noexcept {
++void write_uniform(const ShaderInfo& info, ByteBuffer& block) noexcept {
+   ZoneScoped;
+-  // Fill the frame's uniform staging directly; uniformSize bounds what fill_uniform writes.
+-  auto [mapped, range] = gfx::map_uniform(info.uniformSize);
+-  if (mapped.empty()) {
+-    return {};
+-  }
+-  ByteBuffer buf{mapped.data(), mapped.size()};
+-  fill_uniform(buf, info);
+-  range.size = static_cast<uint32_t>(buf.size());
+-  return range;
+-}
+-
+-gfx::Range build_uniform(const ShaderInfo& info, ByteBuffer& scratch) noexcept {
+-  ZoneScoped;
+-  scratch.clear();
+-  scratch.reserve_extra(info.uniformSize);
+-  fill_uniform(scratch, info);
+-  return gfx::push_uniform(scratch.data(), scratch.size());
++  block.clear();
++  block.reserve_extra(info.uniformSize);
++  fill_uniform(block, info);
+ }
+ } // namespace aurora::gx
+diff --git a/lib/gx/shader_info.hpp b/lib/gx/shader_info.hpp
+index e008db6..3413fbf 100644
+--- a/lib/gx/shader_info.hpp
++++ b/lib/gx/shader_info.hpp
+@@ -4,10 +4,9 @@
+ 
+ namespace aurora::gx {
+ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept;
+-gfx::Range build_uniform(const ShaderInfo& info) noexcept;
+-// Builds the block in `scratch` and stages a copy, for callers that read it back: the frame's
+-// staging memory is write-combined and very slow to read.
+-gfx::Range build_uniform(const ShaderInfo& info, ByteBuffer& scratch) noexcept;
++// Writes the uniform block of the draw being recorded in `block`, for the caller to hand to the frame. Not straight in
++// the frame's own memory, because the block is read again and that memory is very slow to read.
++void write_uniform(const ShaderInfo& info, ByteBuffer& block) noexcept;
+ u8 color_channel(GXChannelID id) noexcept;
+ // The lights that are on in a mask, four bits for each: its number, counting from 1. After the last of them there
+ // is only 0, so the vertex program goes from one to the next and never looks at a light that is off.
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -118,6 +118,7 @@
+     gx_fifo_test.cpp
+     gx_sky_test.cpp
+     gx_rectangle_test.cpp
++    gx_pieces_test.cpp
+     gx_test_stubs.cpp
+     gx_port_stubs.cpp
+     # GX API implementations (encoders)
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -151,6 +151,7 @@
+     const FrameInterpolationDrawIdentity&, const Mat4x4<float>&, uint16_t,
+     const InterpolatedUniformLayout&) noexcept { return {}; }
+ void extend_interpolation_draw(uint16_t) noexcept {}
++bool share_interpolation_draw(const FrameInterpolationDrawIdentity&, uint16_t) noexcept { return true; }
+ } // namespace aurora::gx
+ 
+ // --- Shader/pipeline stubs ---
+@@ -175,16 +176,17 @@
+ }
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
+ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
+-gfx::Range build_uniform(const ShaderInfo& info) noexcept { return {.size = 1}; }
+-gfx::Range build_uniform(const ShaderInfo& info, ByteBuffer& scratch) noexcept { return {.size = 1}; }
++// What makes two blocks of a scene differ: the matrix a piece of a model goes by, and its colours.
++void write_uniform(const ShaderInfo& info, ByteBuffer& block) noexcept {
++  block.clear();
++  block.append(g_gxState.pnMtx[std::min<u32>(g_gxState.currentPnMtx, MaxPnMtx - 1)]);
++  block.append(g_gxState.kcolors[0]);
++}
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
+ } // namespace aurora::gx
+ 
+ // --- Buffer push stubs ---
+ namespace aurora::gfx {
+-Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
+-  return {.size = static_cast<uint32_t>(length)};
+-}
+ Range push_indices(const uint8_t* data, size_t length, size_t alignment) { return {}; }
+ namespace testing {
+ std::vector<uint8_t> uniformData;
+@@ -199,6 +201,9 @@
+ }
+ Range push_uniform(const uint8_t* data, size_t length) { return push_test_data(testing::uniformData, data, length); }
+ Range push_storage(const uint8_t* data, size_t length) { return push_test_data(testing::storageData, data, length); }
++Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
++  return {.size = static_cast<uint32_t>(length)};
++}
+ 
+ Vec2<uint32_t> get_render_target_size() noexcept { return {640, 480}; }
+ void set_viewport(const Viewport& viewport) noexcept {}
+diff --git a/tests/gx_pieces_test.cpp b/tests/gx_pieces_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_pieces_test.cpp
+@@ -0,0 +1,83 @@
++#include "gx_test_common.hpp"
++
++#include "gx/pipeline.hpp"
++
++#include <array>
++#include <vector>
++
++namespace aurora::gfx {
++extern std::vector<gx::DrawData> g_testDraws;
++} // namespace aurora::gfx
++
++// A model is drawn in pieces, each with its own arrays. The game sets its matrix and its colours again for every one of
++// them, but the graphics card is only told what is new.
++class GXPiecesTest : public GXFifoTest {
++protected:
++  using Positions = std::array<std::array<f32, 3>, 4>;
++  using Matrix = std::array<std::array<f32, 4>, 3>;
++
++  static constexpr Matrix Here{{{1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 1.f, -5.f}}};
++  static constexpr Matrix There{{{1.f, 0.f, 0.f, 2.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 1.f, -5.f}}};
++
++  void SetUp() override {
++    GXFifoTest::SetUp();
++    GXClearVtxDesc();
++    GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
++    GXSetVtxDesc(GX_VA_CLR0, GX_INDEX8);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
++    const f32 projection[4][4] = {
++        {1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, -1.f / 999.f, -1000.f / 999.f}, {0.f, 0.f, -1.f, 0.f}};
++    GXSetProjection(projection, GX_PERSPECTIVE);
++    GXSetCurrentMtx(GX_PNMTX0);
++    GXSetCullMode(GX_CULL_NONE);
++    GXSetArray(GX_VA_CLR0, m_colors.data(), sizeof(m_colors), 4, false);
++  }
++
++  static void piece(const Positions& positions, const Matrix& matrix = Here, u8 constant = 255) {
++    GXSetArray(GX_VA_POS, positions.data(), sizeof(positions), sizeof(positions[0]), false);
++    GXLoadPosMtxImm(matrix.data(), GX_PNMTX0);
++    GXSetTevKColor(GX_KCOLOR0, GXColor{constant, 0, 0, 255});
++    GXBegin(GX_TRIANGLES, GX_VTXFMT0, 3);
++    for (const u16 i : {0, 1, 2}) {
++      GXPosition1x16(i);
++      GXColor1x8(0);
++    }
++    GXEnd();
++  }
++
++  std::vector<aurora::gx::DrawData> drawn() {
++    const auto bytes = flush_and_capture();
++    aurora::gfx::g_testDraws.clear();
++    aurora::gx::fifo::clear_draw_cache();
++    decode_fifo(bytes);
++    return aurora::gfx::g_testDraws;
++  }
++
++  Positions m_one{};
++  Positions m_other{};
++  std::array<std::array<u8, 4>, 1> m_colors{};
++};
++
++TEST_F(GXPiecesTest, ThoseOfAModelGoByOneBlock) {
++  piece(m_one);
++  piece(m_other);
++  piece(m_one);
++  const auto draws = drawn();
++  ASSERT_EQ(draws.size(), 3);
++  EXPECT_NE(draws[0].uniformRange.size, 0);
++  EXPECT_EQ(draws[1].uniformRange.offset, draws[0].uniformRange.offset);
++  EXPECT_EQ(draws[2].uniformRange.offset, draws[0].uniformRange.offset);
++}
++
++TEST_F(GXPiecesTest, OneInAnotherPlaceOrColourHasItsOwn) {
++  piece(m_one, Here);
++  piece(m_one, There);
++  piece(m_one, There, 128);
++  piece(m_one, Here);
++  const auto draws = drawn();
++  ASSERT_EQ(draws.size(), 4);
++  for (size_t i = 1; i < draws.size(); ++i) {
++    EXPECT_NE(draws[i].uniformRange.offset, draws[i - 1].uniformRange.offset) << i;
++  }
++}
