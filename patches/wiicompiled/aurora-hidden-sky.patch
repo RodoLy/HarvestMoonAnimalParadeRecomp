@@ -1,0 +1,1367 @@
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 6346fab..03cb66f 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -1257,16 +1257,33 @@ void end_color_pass() {
+   g_recorder.currentRenderPass = UINT32_MAX;
+ }
+ 
++RecordingPlace next_command_place() noexcept {
++  RecordingPlace place{.frame = current_frame(), .pass = g_recorder.currentRenderPass};
++  if (g_recorder.currentRenderPass < current_render_passes().size()) {
++    place.command = static_cast<uint32_t>(current_render_passes()[g_recorder.currentRenderPass].commands.size());
++  }
++  return place;
++}
++
+ template <>
+-gx::DrawData* get_last_draw_command() {
++gx::DrawData* get_draw_command(uint32_t command) {
+   if (g_recorder.currentRenderPass >= current_render_passes().size()) {
+     return nullptr;
+   }
+-  auto& last = current_render_passes()[g_recorder.currentRenderPass].commands.back();
+-  if (last.type != CommandType::Draw || last.data.draw.encoder != encode_draw<gx::render, gx::DrawData>) {
++  auto& commands = current_render_passes()[g_recorder.currentRenderPass].commands;
++  if (command >= commands.size()) {
+     return nullptr;
+   }
+-  return &inline_payload<gx::DrawData>(last.data.draw.payload.data());
++  auto& draw = commands[command];
++  if (draw.type != CommandType::Draw || draw.data.draw.encoder != encode_draw<gx::render, gx::DrawData>) {
++    return nullptr;
++  }
++  return &inline_payload<gx::DrawData>(draw.data.draw.payload.data());
++}
++
++template <>
++gx::DrawData* get_last_draw_command() {
++  return get_draw_command<gx::DrawData>(next_command_place().command - 1);
+ }
+ 
+ Vec2<uint32_t> get_render_target_size() noexcept {
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index 4d9e9ee..0c17a3e 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -139,6 +139,18 @@ void note_copy_read(const TextureRef& texture, bool palette) noexcept;
+ bool current_pass_reads(const TextureRef& texture) noexcept;
+ template <typename DrawData>
+ DrawData* get_last_draw_command();
++// Where in the picture being recorded a command is, or the next one will be.
++struct RecordingPlace {
++  uint32_t frame = 0;
++  uint32_t pass = 0;
++  uint32_t command = 0;
++
++  bool operator==(const RecordingPlace&) const = default;
++};
++RecordingPlace next_command_place() noexcept;
++// A draw of the pass being recorded. Nothing when what is there is not a draw of that kind.
++template <typename DrawData>
++DrawData* get_draw_command(uint32_t command);
+ template <typename PipelineConfig>
+ PipelineRef pipeline_ref(const PipelineConfig& config);
+ 
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+index 29d71c4..0ae5ab4 100644
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -93,6 +93,49 @@ std::pair<wgpu::FilterMode, wgpu::MipmapFilterMode> wgpu_filter_mode(GXTexFilter
+   }
+ }
+ 
++// The least alpha there is in the data of a texture as the card gets it (see TextureRef::leastAlpha).
++float least_alpha(wgpu::TextureFormat format, u32 gxFormat, ArrayRef<uint8_t> data) noexcept {
++  uint8_t least = 0xff;
++  const auto look = [&](size_t first, size_t stride) {
++    // By parts, so that a texture with holes is done with at the first of them.
++    constexpr size_t kPart = 4096;
++    for (size_t at = first; at < data.size() && least != 0;) {
++      const size_t end = std::min(data.size(), at + kPart * stride);
++      for (; at < end; at += stride) {
++        least = std::min(least, data[at]);
++      }
++    }
++  };
++  switch (format) {
++  case wgpu::TextureFormat::RGBA8Unorm:
++  case wgpu::TextureFormat::BGRA8Unorm:
++    look(3, 4);
++    break;
++  case wgpu::TextureFormat::R8Unorm:
++    if (gxFormat != GX_TF_I8) {
++      return 0.f;
++    }
++    look(0, 1);
++    break;
++  case wgpu::TextureFormat::BC1RGBAUnorm:
++    // Four colours, or three and a hole, by which of the block's two ends comes first.
++    for (size_t at = 0; at + 8 <= data.size() && least != 0; at += 8) {
++      const uint32_t ends = data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (static_cast<uint32_t>(data[at + 3]) << 24);
++      if ((ends & 0xffff) > (ends >> 16)) {
++        continue;
++      }
++      for (size_t row = 4; row < 8; ++row) {
++        const uint8_t texels = data[at + row];
++        least = (texels & (texels >> 1) & 0x55) != 0 ? 0 : least;
++      }
++    }
++    break;
++  default:
++    return 0.f;
++  }
++  return static_cast<float>(least) / 255.f;
++}
++
+ u16 wgpu_aniso(GXAnisotropy aniso) {
+   switch (aniso) {
+     DEFAULT_FATAL("invalid aniso {}", static_cast<int>(aniso));
+@@ -128,6 +171,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+       data = converted.data;
+       ref.hasArbitraryMips = converted.hasArbitraryMips;
+     }
++    ref.leastAlpha = tlut ? 0.f : least_alpha(ref.format, ref.gxFormat, data);
+   }
+ 
+   uint32_t offset = 0;
+@@ -285,6 +329,7 @@ bool write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+     if (!converted.data.empty()) {
+       data = converted.data;
+     }
++    ref.leastAlpha = least_alpha(ref.format, ref.gxFormat, data);
+   }
+ 
+   uint32_t offset = 0;
+diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
+index 343896a..e694d48 100644
+--- a/lib/gfx/texture.hpp
++++ b/lib/gfx/texture.hpp
+@@ -45,6 +45,8 @@ struct TextureRef {
+   u32 gxFormat;
+   bool hasArbitraryMips = false;
+   bool isReplacement = false;
++  // The least alpha of all its texels, from 0 to 1. Nothing when it is not known.
++  float leastAlpha = 0.f;
+   // Owned by the GX texture cache (FIFO processor thread): bumped on every in-place content rewrite, and the
+   // last GX texture frame whose draws sampled this texture (UINT64_MAX: never).
+   uint32_t contentVersion = 0;
+diff --git a/lib/gx/alpha_range.hpp b/lib/gx/alpha_range.hpp
+new file mode 100644
+index 0000000..f1a8e8e
+--- /dev/null
++++ b/lib/gx/alpha_range.hpp
+@@ -0,0 +1,157 @@
++#pragma once
++
++#include "gx.hpp"
++
++#include <algorithm>
++#include <array>
++
++namespace aurora::gx {
++
++// Between what values something lies.
++struct AlphaRange {
++  float least = 0.f;
++  float most = 1.f;
++};
++
++// What a draw's alpha is made of.
++struct AlphaSources {
++  std::array<AlphaRange, MaxTextures> textures;
++  // The two colours of the vertices, as the lights leave them.
++  std::array<AlphaRange, MaxColorChannels / 2> colors;
++  std::array<float, MaxTevRegs> registers{};
++  std::array<Vec4<float>, GX_MAX_KCOLOR> constants{};
++};
++
++namespace detail {
++inline AlphaRange constant_alpha(GXTevKAlphaSel sel, const std::array<Vec4<float>, GX_MAX_KCOLOR>& constants) noexcept {
++  if (sel <= GX_TEV_KASEL_1_8) {
++    const float value = static_cast<float>(8 - static_cast<int>(sel)) / 8.f;
++    return {value, value};
++  }
++  if (sel >= GX_TEV_KASEL_K0_R && sel <= GX_TEV_KASEL_K3_A) {
++    const auto at = static_cast<size_t>(sel - GX_TEV_KASEL_K0_R);
++    const float value = constants[at % GX_MAX_KCOLOR][at / GX_MAX_KCOLOR];
++    return {value, value};
++  }
++  return {0.f, 0.f};
++}
++
++// The A, B and C inputs of a stage are eight bits: what does not fit comes back around.
++inline AlphaRange as_eight_bits(const AlphaRange& value) noexcept {
++  return value.least >= 0.f && value.most <= 1.f ? value : AlphaRange{};
++}
++} // namespace detail
++
++// Between what values the alpha of a draw comes out of its TEV stages. Wide rather than wrong: what this does
++// not follow counts as anything.
++inline AlphaRange drawn_alpha(const ShaderConfig& config, const AlphaSources& from) noexcept {
++  std::array<AlphaRange, MaxTevRegs> registers;
++  for (size_t i = 0; i < registers.size(); ++i) {
++    registers[i] = {from.registers[i], from.registers[i]};
++  }
++  const auto input = [&](GXTevAlphaArg arg, const TevStage& stage) -> AlphaRange {
++    switch (arg) {
++    case GX_CA_APREV:
++      return registers[GX_TEVPREV];
++    case GX_CA_A0:
++      return registers[GX_TEVREG0];
++    case GX_CA_A1:
++      return registers[GX_TEVREG1];
++    case GX_CA_A2:
++      return registers[GX_TEVREG2];
++    case GX_CA_TEXA:
++      if (stage.texMapId == GX_TEXMAP_NULL) {
++        return {1.f, 1.f};
++      }
++      return config.tevSwapTable[stage.tevSwapTex].alpha == GX_CH_ALPHA && stage.texMapId < MaxTextures
++                 ? from.textures[stage.texMapId]
++                 : AlphaRange{};
++    case GX_CA_RASA:
++      if (config.tevSwapTable[stage.tevSwapRas].alpha != GX_CH_ALPHA) {
++        return {};
++      }
++      switch (stage.channelId) {
++      case GX_COLOR0:
++      case GX_ALPHA0:
++      case GX_COLOR0A0:
++        return from.colors[0];
++      case GX_COLOR1:
++      case GX_ALPHA1:
++      case GX_COLOR1A1:
++        return from.colors[1];
++      default:
++        return {};
++      }
++    case GX_CA_KONST:
++      return detail::constant_alpha(stage.kaSel, from.constants);
++    case GX_CA_ZERO:
++      return {0.f, 0.f};
++    default:
++      return {};
++    }
++  };
++
++  for (u32 i = 0; i < config.tevStageCount; ++i) {
++    const auto& stage = config.tevStages[i];
++    const auto a = detail::as_eight_bits(input(stage.alphaPass.a, stage));
++    const auto b = detail::as_eight_bits(input(stage.alphaPass.b, stage));
++    const auto c = detail::as_eight_bits(input(stage.alphaPass.c, stage));
++    const auto d = input(stage.alphaPass.d, stage);
++    AlphaRange mixed;
++    if (stage.alphaOp.op == GX_TEV_ADD || stage.alphaOp.op == GX_TEV_SUB) {
++      // Between A and B, C of the way: each end is at an end of C.
++      const auto between = [](float from, float to, float way) { return from * (1.f - way) + to * way; };
++      mixed.least = std::min(between(a.least, b.least, c.least), between(a.least, b.least, c.most));
++      mixed.most = std::max(between(a.most, b.most, c.least), between(a.most, b.most, c.most));
++      if (stage.alphaOp.op == GX_TEV_SUB) {
++        mixed = {-mixed.most, -mixed.least};
++      }
++    } else {
++      mixed = {0.f, c.most}; // a comparison: C, or nothing
++    }
++    float bias = 0.f;
++    float scale = 1.f;
++    if (stage.alphaOp.op == GX_TEV_ADD || stage.alphaOp.op == GX_TEV_SUB) {
++      bias = stage.alphaOp.bias == GX_TB_ADDHALF ? 0.5f : stage.alphaOp.bias == GX_TB_SUBHALF ? -0.5f : 0.f;
++      scale = stage.alphaOp.scale == GX_CS_SCALE_2    ? 2.f
++              : stage.alphaOp.scale == GX_CS_SCALE_4  ? 4.f
++              : stage.alphaOp.scale == GX_CS_DIVIDE_2 ? 0.5f
++                                                      : 1.f;
++    }
++    const float floor = stage.alphaOp.clamp ? 0.f : -4.f;
++    const float ceiling = stage.alphaOp.clamp ? 1.f : 4.f;
++    registers[stage.alphaOp.outReg] = {std::clamp((mixed.least + d.least + bias) * scale, floor, ceiling),
++                                       std::clamp((mixed.most + d.most + bias) * scale, floor, ceiling)};
++  }
++  return config.tevStageCount != 0
++             ? detail::as_eight_bits(registers[config.tevStages[config.tevStageCount - 1].alphaOp.outReg])
++             : AlphaRange{};
++}
++
++// Whether every alpha in a range passes the game's test, with room left for the card's rounding.
++inline bool always_passes(const AlphaCompare& test, const AlphaRange& alpha) noexcept {
++  const float least = alpha.least * 255.f;
++  const float most = alpha.most * 255.f;
++  const auto passes = [&](GXCompare compare, u32 ref) {
++    const auto value = static_cast<float>(ref);
++    switch (compare) {
++    case GX_ALWAYS:
++      return true;
++    case GX_GREATER:
++      return least > value + 0.75f;
++    case GX_GEQUAL:
++      return ref == 0 || least > value - 0.25f;
++    case GX_LESS:
++      return most < value - 0.75f;
++    case GX_LEQUAL:
++      return ref >= 255 || most < value + 0.25f;
++    default:
++      return false;
++    }
++  };
++  const bool first = passes(test.comp0, test.ref0);
++  const bool second = passes(test.comp1, test.ref1);
++  return test.op == GX_AOP_AND ? first && second : test.op == GX_AOP_OR && (first || second);
++}
++
++} // namespace aurora::gx
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index def0653..7daf62e 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1,5 +1,6 @@
+ #include "command_processor.hpp"
+ 
++#include "alpha_range.hpp"
+ #include "../dolphin/vi/vi_internal.hpp"
+ #include "../gfx/recording.hpp"
+ #include "../gfx/second_screen.hpp"
+@@ -12,6 +13,7 @@
+ #include "readback.hpp"
+ #include "regs.hpp"
+ #include "shader_info.hpp"
++#include "shell.hpp"
+ #include "texture.hpp"
+ #include "view_edges.hpp"
+ 
+@@ -159,6 +161,28 @@ DrawCache sDrawCache;
+ // Uniform block of the draw being recorded for interpolation, in memory it can read back.
+ ByteBuffer sInterpolationUniform;
+ 
++// The draws just recorded that are all around the camera, one after the other with nothing else in between: the
++// layers of a sky (see hide_what_is_behind).
++struct SkyLayer {
++  uint32_t command = 0;
++  // Where the camera sees the corners of its triangles.
++  std::vector<Point> corners;
++  Mat4x4<float> projection;
++  std::array<uint32_t, 3> depthOffset{};
++  bool nearestWins = false;
++  bool writesAlpha = false;
++};
++struct SkyLayers {
++  std::array<SkyLayer, 8> layers;
++  size_t count = 0;
++  // Where the next layer has to go to come right after the last one.
++  gfx::RecordingPlace next;
++  // The corners of the draw being recorded, as the game has them.
++  std::vector<Point> corners;
++  Shell shell;
++};
++SkyLayers sSky;
++
+ struct PnMtxUsage {
+   uint16_t mask = 0;
+   HashType topologySignature = 0;
+@@ -838,6 +862,253 @@ static u32 calc_vtx_size(GXVtxFmt fmt) noexcept {
+   return vtxSize;
+ }
+ 
++// The least alpha that the game gave the vertices of a draw, from 0 to 1, for one of the two colours.
++static float least_vertex_alpha(const ShaderConfig& config, u32 channel, const u8* vertices, u16 vtxCount,
++                                u32 vtxStride) noexcept {
++  const bool hasColor0 = config.attrs[GX_VA_CLR0].attrType != GX_NONE;
++  const bool hasColor1 = config.attrs[GX_VA_CLR1].attrType != GX_NONE;
++  // As vertex_color_attr has it: with one colour alone it is the first one, and one that is not there is white.
++  GXAttr attr = GX_VA_CLR0;
++  if (channel == 0 && (hasColor0 || hasColor1)) {
++    attr = hasColor0 ? GX_VA_CLR0 : GX_VA_CLR1;
++  } else if (channel == 1 && hasColor0 && hasColor1) {
++    attr = GX_VA_CLR1;
++  } else {
++    return 1.f;
++  }
++  const auto& color = config.attrs[attr];
++  // Where in a colour its alpha is, and how many of the byte's bits.
++  u32 at = 0;
++  u32 bits = 8;
++  switch (color.compType) {
++  case GX_RGBA8:
++    at = 3;
++    break;
++  case GX_RGBA4:
++    at = color.le ? 0 : 1;
++    bits = 4;
++    break;
++  case GX_RGBA6:
++    at = color.le ? 0 : 2;
++    bits = 6;
++    break;
++  default:
++    return 1.f; // it has none
++  }
++  const auto& array = g_gxState.arrays[attr];
++  const auto* arrayData = static_cast<const u8*>(array.data);
++  const u32 most = (1u << bits) - 1;
++  u32 least = most;
++  for (u32 i = 0; i < vtxCount && least != 0; ++i) {
++    const u8* source = vertices + static_cast<size_t>(i) * vtxStride + color.offset;
++    if (color.attrType != GX_DIRECT) {
++      const u32 index = color.attrType == GX_INDEX8 ? source[0] : static_cast<u32>((source[0] << 8) | source[1]);
++      const size_t start = static_cast<size_t>(index) * color.stride;
++      if (arrayData == nullptr || start + at >= array.size) {
++        return 0.f;
++      }
++      source = arrayData + start;
++    }
++    least = std::min(least, source[at] & most);
++  }
++  return static_cast<float>(least) / static_cast<float>(most);
++}
++
++// The least alpha that one of the vertices' two colours comes out of the lights with. Light only adds to it.
++static float least_lit_alpha(const ShaderConfig& config, u32 channel, const u8* vertices, u16 vtxCount,
++                             u32 vtxStride) noexcept {
++  const auto& alpha = config.colorChannels[channel + GX_ALPHA0];
++  const auto& state = g_gxState.colorChannelState[channel + GX_ALPHA0];
++  const bool fromVertex = alpha.matSrc == GX_SRC_VTX || (alpha.lightingEnabled && alpha.ambSrc == GX_SRC_VTX);
++  const float vertex = fromVertex ? least_vertex_alpha(config, channel, vertices, vtxCount, vtxStride) : 0.f;
++  const auto byte = [](float value) { return static_cast<s32>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f); };
++  const s32 material = byte(alpha.matSrc == GX_SRC_VTX ? vertex : state.matColor.w());
++  if (!alpha.lightingEnabled) {
++    return static_cast<float>(material) / 255.f;
++  }
++  if (alpha.diffFn == GX_DF_SIGN && state.lightMask.any()) {
++    return 0.f; // a light behind takes away
++  }
++  const s32 light = byte(alpha.ambSrc == GX_SRC_VTX ? vertex : state.ambColor.w());
++  return static_cast<float>((material * (light + (light >> 7))) >> 8) / 255.f;
++}
++
++// Whether the draw being recorded has no holes and lets nothing be seen through it: every one of its pixels
++// passes the game's alpha test and, when it is blended by its alpha, that is full.
++static bool nothing_shows_through(const u8* vertices, u16 vtxCount, u32 vtxStride) noexcept {
++  const auto& state = g_gxState;
++  const auto& cache = sDrawCache;
++  const auto& config = cache.config;
++  const auto& shader = config.shaderConfig;
++  const bool blends = config.blendMode == GX_BM_BLEND;
++  const bool replaces = config.blendMode == GX_BM_NONE ||
++                        (blends && config.blendFacSrc == GX_BL_ONE && config.blendFacDst == GX_BL_ZERO);
++  const bool byItsAlpha = blends && config.blendFacSrc == GX_BL_SRCALPHA && config.blendFacDst == GX_BL_INVSRCALPHA;
++  if (!(replaces || byItsAlpha) || config.dstAlpha != UINT32_MAX) {
++    return false;
++  }
++  const auto solid = [&](const AlphaRange& alpha) {
++    return always_passes(shader.alphaCompare, alpha) && (replaces || alpha.least >= 0.9999f);
++  };
++  AlphaSources from{.constants = state.kcolors};
++  for (size_t i = 0; i < from.registers.size(); ++i) {
++    from.registers[i] = state.colorRegs[i].w();
++  }
++  for (size_t i = 0; i < from.textures.size(); ++i) {
++    const auto& texture = state.textures[i].ref;
++    from.textures[i].least = cache.shaderInfo.sampledTextures.test(i) && texture ? texture->leastAlpha : 0.f;
++  }
++  for (u32 i = 0; i < from.colors.size(); ++i) {
++    from.colors[i].least =
++        cache.shaderInfo.sampledColorChannels.test(i) ? least_lit_alpha(shader, i, vertices, vtxCount, vtxStride) : 0.f;
++  }
++  return solid(drawn_alpha(shader, from));
++}
++
++// Where the camera sees a point of the draw being recorded, when all of it goes by the current matrix.
++static Point seen_by_camera(const Point& point) noexcept {
++  const auto& rows = g_gxState.pnMtx[std::min<u32>(g_gxState.currentPnMtx, MaxPnMtx - 1)].pos;
++  return {
++      rows.m0[0] * point.x + rows.m0[1] * point.y + rows.m0[2] * point.z + rows.m0[3],
++      rows.m1[0] * point.x + rows.m1[1] * point.y + rows.m1[2] * point.z + rows.m1[3],
++      rows.m2[0] * point.x + rows.m2[1] * point.y + rows.m2[2] * point.z + rows.m2[3],
++  };
++}
++
++// Whether a draw has something on every side of the camera. If it has, `corners` gets the corners of its
++// triangles as the game has them, and `seen` where the camera sees them.
++static bool all_around_the_camera(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxStride, GXVtxFmt fmt,
++                                  std::vector<Point>& corners, std::vector<Point>& seen) noexcept {
++  constexpr u16 kFewest = 36; // a box
++  const auto& state = g_gxState;
++  const auto& format = state.vtxFmts[fmt].attrs[GX_VA_POS];
++  const GXAttrType source = state.vtxDesc[GX_VA_POS];
++  if (state.projType != GX_PERSPECTIVE || prim != GX_TRIANGLES || vtxCount < kFewest ||
++      vtxCount > Shell::MostCorners || source == GX_NONE || state.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE ||
++      format.type != GX_F32 || format.cnt != GX_POS_XYZ) {
++    return false;
++  }
++  u32 positionOffset = 0;
++  for (int i = GX_VA_PNMTXIDX; i < GX_VA_POS; ++i) {
++    positionOffset += state.vtxDesc[i] != GX_NONE ? 1 : 0;
++  }
++  const auto& array = state.arrays[GX_VA_POS];
++  const auto read = [&](u32 vertex, Point& point) {
++    const u8* data = vertices + static_cast<size_t>(vertex) * vtxStride + positionOffset;
++    bool littleEndian = false;
++    if (source != GX_DIRECT) {
++      const u32 index = source == GX_INDEX8 ? data[0] : static_cast<u32>((data[0] << 8) | data[1]);
++      const size_t start = static_cast<size_t>(index) * array.stride;
++      if (array.data == nullptr || start + sizeof(Point) > array.size) {
++        return false;
++      }
++      data = static_cast<const u8*>(array.data) + start;
++      littleEndian = array.le;
++    }
++    std::memcpy(&point, data, sizeof(point));
++    if (!littleEndian) {
++      point = {bswap(point.x), bswap(point.y), bswap(point.z)};
++    }
++    return is_finite(point);
++  };
++
++  // A few of its vertices, taken here and there, are enough to leave out nearly every draw: all that is only
++  // ahead of the camera.
++  constexpr u32 kSamples = 12;
++  bool ahead = false;
++  bool behind = false;
++  for (u32 i = 0, at = 0; i < kSamples && !(ahead && behind); ++i, at = (at + vtxCount * 618u / 1000u) % vtxCount) {
++    Point point;
++    if (!read(at, point)) {
++      return false;
++    }
++    (seen_by_camera(point).z < 0.f ? ahead : behind) = true;
++  }
++  if (!ahead || !behind) {
++    return false;
++  }
++
++  corners.resize(vtxCount);
++  seen.resize(vtxCount);
++  constexpr float kFar = 1e30f;
++  Point least{kFar, kFar, kFar};
++  Point most{-kFar, -kFar, -kFar};
++  for (u32 i = 0; i < vtxCount; ++i) {
++    if (!read(i, corners[i])) {
++      return false;
++    }
++    const Point point = seen_by_camera(corners[i]);
++    least = {std::min(least.x, point.x), std::min(least.y, point.y), std::min(least.z, point.z)};
++    most = {std::max(most.x, point.x), std::max(most.y, point.y), std::max(most.z, point.z)};
++    seen[i] = point;
++  }
++  return least.x < 0.f && most.x > 0.f && least.y < 0.f && most.y > 0.f && least.z < 0.f && most.z > 0.f;
++}
++
++// Leaves out the layers of a sky that another one hides.
++//
++// A sky is several domes around the camera, each inside the one before: here a gradient, the stars and two of
++// clouds, every one of them as large as the picture. By day nothing shows through the clouds, and the card
++// painted the whole picture three times for nothing before it got to them. No card can tell, because the domes
++// come from the outermost in and each is in front of what is there already.
++//
++// Such a draw hides the ones right before it when it closes up around the camera and they are all behind it. What
++// was drawn between them, or was already in front of them, is not touched, and neither is the depth they leave.
++static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxStride,
++                                GXVtxFmt fmt) noexcept {
++  auto& sky = sSky;
++  const auto& state = g_gxState;
++  const auto& config = sDrawCache.config;
++  const auto place = gfx::next_command_place();
++  if (sky.count != 0 && place != sky.next) {
++    sky.count = 0;
++  }
++  if (sky.count == sky.layers.size()) {
++    std::ranges::rotate(sky.layers, sky.layers.begin() + 1);
++    --sky.count;
++  }
++  auto& layer = sky.layers[sky.count];
++  if (!all_around_the_camera(prim, vertices, vtxCount, vtxStride, fmt, sky.corners, layer.corners)) {
++    sky.count = 0;
++    return;
++  }
++  layer.command = place.command;
++  layer.projection = state.proj;
++  layer.depthOffset = {config.polygonOffsetBits, config.polygonOffsetScaleBits, config.polygonOffsetClampBits};
++  layer.nearestWins = config.depthCompare && (config.depthFunc == GX_LEQUAL || config.depthFunc == GX_LESS ||
++                                              config.depthFunc == GX_EQUAL);
++  layer.writesAlpha = config.alphaUpdate;
++
++  // Nothing of it may be cut away by the near plane, which would leave a hole: how far that is where the picture
++  // ends, and four times that, because an inserted picture is seen from a little further on.
++  const auto& proj = state.proj;
++  const float across = (1.f + std::abs(proj.m0[2])) / proj.m0[0];
++  const float down = (1.f + std::abs(proj.m1[2])) / proj.m1[1];
++  const float nearEnd = proj.m2[3] / (proj.m2[2] - 1.f) * std::sqrt(1.f + across * across + down * down);
++  if (sky.count != 0 && config.cullMode == GX_CULL_NONE && config.colorUpdate && config.depthCompare &&
++      config.depthUpdate && config.depthFunc == GX_LEQUAL && nothing_shows_through(vertices, vtxCount, vtxStride) &&
++      sky.shell.make(sky.corners, seen_by_camera) && sky.shell.nearest() > 4.f * std::abs(nearEnd)) {
++    size_t left = sky.count;
++    for (; left != 0; --left) {
++      const auto& before = sky.layers[left - 1];
++      auto* draw = gfx::get_draw_command<DrawData>(before.command);
++      if (draw == nullptr || !before.nearestWins || before.projection != layer.projection ||
++          before.depthOffset != layer.depthOffset || (before.writesAlpha && !layer.writesAlpha) ||
++          !sky.shell.hides(before.corners)) {
++        break;
++      }
++      draw->unseen = true;
++    }
++    if (left != sky.count) {
++      std::swap(sky.layers[left], layer);
++      sky.count = left;
++    }
++  }
++  ++sky.count;
++  sky.next = place;
++  ++sky.next.command;
++}
++
+ // `vertexData` is the command-stream copy of the vertices staged at `vertRange`; interpolation reads
+ // it instead of the write-combined staging.
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData, gfx::Range vertRange,
+@@ -893,6 +1164,10 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     }
+   }
+ 
++  if (!outOfView && numIndices == 0) {
++    hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
++  }
++
+   // The second screen's picture is not in the inserted frames.
+   const bool interpolate =
+       frame_interpolation_active() && state.projType == GX_PERSPECTIVE && !gfx::is_second_screen();
+@@ -1117,6 +1392,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+     lastDraw->vtxCount += vtxCount;
+     lastDraw->indexCount += numIndices;
+     lastDraw->unseen = lastDraw->unseen && outOfView;
++    sSky.count = 0; // the last layer is not the one it was
+     if (sDrawCache.interpRecorded && frame_interpolation_active() && vtxCount != 0) {
+       extend_interpolation_draw(pn_mtx_usage(vertexData.data(), vtxCount, vtxSize).mask);
+     }
+diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
+index 3f847e6..2eb1e4a 100644
+--- a/lib/gx/pipeline.hpp
++++ b/lib/gx/pipeline.hpp
+@@ -18,7 +18,7 @@ struct DrawData {
+   uint32_t indexCount;
+   uint32_t instanceCount;
+   uint32_t dstAlpha;
+-  // None of it can be seen (see out_of_view), so it is recorded and never handed to the card.
++  // None of it can be seen (see out_of_view and hide_what_is_behind), so it is recorded and never handed to the card.
+   bool unseen = false;
+ };
+ 
+diff --git a/lib/gx/shell.hpp b/lib/gx/shell.hpp
+new file mode 100644
+index 0000000..844beba
+--- /dev/null
++++ b/lib/gx/shell.hpp
+@@ -0,0 +1,192 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <bit>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <span>
++#include <vector>
++
++namespace aurora::gx {
++
++struct Point {
++  float x = 0.f;
++  float y = 0.f;
++  float z = 0.f;
++};
++
++constexpr float dot(const Point& a, const Point& b) noexcept { return a.x * b.x + a.y * b.y + a.z * b.z; }
++constexpr Point minus(const Point& a, const Point& b) noexcept { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
++constexpr Point cross(const Point& a, const Point& b) noexcept {
++  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
++}
++
++// Whether a point is made of numbers. By its bits, because aurora is built with -ffast-math, where the compiler
++// takes it for granted that they always are.
++inline bool is_finite(const Point& point) noexcept {
++  const auto bits = std::bit_cast<std::array<uint32_t, 3>>(point);
++  return std::ranges::none_of(bits, [](uint32_t part) { return (part & 0x7f800000u) == 0x7f800000u; });
++}
++
++// A surface that closes up with the camera inside it, as the dome of a sky: whatever way the camera looks, it
++// looks at it. So if nothing shows through it, nothing that is farther away can be seen.
++//
++// It is made of triangles, three corners each, and all is measured from the camera, which is at 0, 0, 0.
++class Shell {
++public:
++  static constexpr size_t MostCorners = 4095;
++
++  // `corners` are the triangles' as the game has them, and `place` moves a point to where the camera sees it.
++  // False if they are not a shell.
++  template <typename Place>
++  bool make(std::span<const Point> corners, const Place& place) {
++    if (corners.size() != m_corners.size() ||
++        std::memcmp(corners.data(), m_corners.data(), corners.size_bytes()) != 0) {
++      m_corners.assign(corners.begin(), corners.end());
++      m_closed = m_corners.size() <= MostCorners && join_corners() && closes_up();
++    }
++    if (!m_closed) {
++      return false;
++    }
++    m_placed.resize(m_points.size());
++    for (auto& axis : m_axes) {
++      axis.resize(m_points.size());
++    }
++    for (size_t i = 0; i < m_points.size(); ++i) {
++      m_placed[i] = place(m_points[i]);
++      if (!is_finite(m_placed[i])) {
++        return false;
++      }
++      m_axes[0][i] = m_placed[i].x;
++      m_axes[1][i] = m_placed[i].y;
++      m_axes[2][i] = m_placed[i].z;
++    }
++    return goes_around_the_camera();
++  }
++
++  // No part of it is nearer to the camera than this.
++  float nearest() const noexcept { return m_nearest; }
++
++  // Whether other triangles, already where the camera sees them, are all behind the shell. They are when the
++  // whole shell is on the camera's side of the plane that each of them lies in, with some room to spare.
++  bool hides(std::span<const Point> corners) const noexcept {
++    constexpr float kOfTheWay = 0.99f;
++    const size_t count = m_axes[0].size();
++    const float* const x = m_axes[0].data();
++    const float* const y = m_axes[1].data();
++    const float* const z = m_axes[2].data();
++    for (size_t at = 0; at + 2 < corners.size(); at += 3) {
++      Point normal = cross(minus(corners[at + 1], corners[at]), minus(corners[at + 2], corners[at]));
++      float distance = dot(normal, corners[at]);
++      if (distance < 0.f) {
++        normal = {-normal.x, -normal.y, -normal.z};
++        distance = -distance;
++      }
++      float reach = 0.f;
++      for (size_t i = 0; i < count; ++i) {
++        reach = std::max(reach, normal.x * x[i] + normal.y * y[i] + normal.z * z[i]);
++      }
++      if (reach > distance * kOfTheWay) {
++        return false;
++      }
++    }
++    return count != 0;
++  }
++
++private:
++  // Finds the corners that are the same point, which is what tells how the triangles are joined.
++  bool join_corners() {
++    constexpr uint16_t kFree = UINT16_MAX;
++    const size_t slots = std::bit_ceil(m_corners.size() * 2 + 1);
++    m_slots.assign(slots, kFree);
++    m_points.clear();
++    m_ids.clear();
++    for (const auto& corner : m_corners) {
++      if (!is_finite(corner)) {
++        return false;
++      }
++      auto bits = std::bit_cast<std::array<uint32_t, 3>>(corner);
++      for (auto& part : bits) {
++        part = part == 0x80000000u ? 0u : part; // 0 and -0 are the same place
++      }
++      uint32_t slot = bits[0] * 0x9e3779b1u ^ bits[1] * 0x85ebca77u ^ bits[2] * 0xc2b2ae3du;
++      slot = (slot ^ (slot >> 15)) & (slots - 1);
++      while (m_slots[slot] != kFree && std::bit_cast<std::array<uint32_t, 3>>(m_points[m_slots[slot]]) != bits) {
++        slot = (slot + 1) & (slots - 1);
++      }
++      if (m_slots[slot] == kFree) {
++        m_slots[slot] = static_cast<uint16_t>(m_points.size());
++        m_points.push_back(std::bit_cast<Point>(bits));
++      }
++      m_ids.push_back(m_slots[slot]);
++    }
++    return true;
++  }
++
++  // Whether every side of a triangle is also the side of another one, which goes along it the other way.
++  bool closes_up() {
++    m_sides.clear();
++    for (size_t at = 0; at + 2 < m_ids.size(); at += 3) {
++      for (size_t i = 0; i < 3; ++i) {
++        const uint32_t from = m_ids[at + i];
++        const uint32_t to = m_ids[at + (i + 1) % 3];
++        if (from != to) {
++          m_sides.push_back(std::min(from, to) << 16 | std::max(from, to) << 1 | (from < to ? 1u : 0u));
++        }
++      }
++    }
++    std::ranges::sort(m_sides);
++    for (size_t at = 0; at < m_sides.size();) {
++      const uint32_t side = m_sides[at] >> 1;
++      int balance = 0;
++      for (; at < m_sides.size() && m_sides[at] >> 1 == side; ++at) {
++        balance += (m_sides[at] & 1u) != 0 ? 1 : -1;
++      }
++      if (balance != 0) {
++        return false;
++      }
++    }
++    return !m_sides.empty();
++  }
++
++  // Adds up how much of all the directions each triangle takes up. Around a point outside a closed surface that
++  // makes nothing, and around one inside it, a whole turn.
++  bool goes_around_the_camera() noexcept {
++    constexpr float kFullTurn = 6.2831853f;
++    float turned = 0.f;
++    m_nearest = 1e30f;
++    for (size_t at = 0; at + 2 < m_ids.size(); at += 3) {
++      const Point& a = m_placed[m_ids[at]];
++      const Point& b = m_placed[m_ids[at + 1]];
++      const Point& c = m_placed[m_ids[at + 2]];
++      const float farA = std::sqrt(dot(a, a));
++      const float farB = std::sqrt(dot(b, b));
++      const float farC = std::sqrt(dot(c, c));
++      turned += std::atan2(dot(a, cross(b, c)),
++                           farA * farB * farC + dot(a, b) * farC + dot(b, c) * farA + dot(c, a) * farB);
++      const Point normal = cross(minus(b, a), minus(c, a));
++      const float size = std::sqrt(dot(normal, normal));
++      if (size > 0.f) {
++        m_nearest = std::min(m_nearest, std::abs(dot(normal, a)) / size);
++      }
++    }
++    return std::abs(turned) > 0.9f * kFullTurn;
++  }
++
++  // The last triangles asked about: a sky is the same from one picture to the next, and only its place changes.
++  std::vector<Point> m_corners;
++  bool m_closed = false;
++  // The points there are, which of them each corner is, and where the camera sees them.
++  std::vector<Point> m_points;
++  std::vector<uint16_t> m_ids;
++  std::vector<Point> m_placed;
++  std::array<std::vector<float>, 3> m_axes;
++  float m_nearest = 0.f;
++  std::vector<uint16_t> m_slots;
++  std::vector<uint32_t> m_sides;
++};
++
++} // namespace aurora::gx
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -116,6 +116,7 @@
+   # Compile GX sources directly to avoid pulling in the full renderer/WebGPU runtime
+   add_executable(gx_fifo_tests
+     gx_fifo_test.cpp
++    gx_sky_test.cpp
+     gx_test_stubs.cpp
+     # GX API implementations (encoders)
+     ../lib/dolphin/gx/GXBump.cpp
+@@ -182,6 +183,42 @@
+   target_link_libraries(gx_view_edges_tests PRIVATE gtest gtest_main)
+   gtest_discover_tests(gx_view_edges_tests)
+ 
++  add_executable(gx_alpha_range_tests gx_alpha_range_test.cpp)
++  target_include_directories(gx_alpha_range_tests PRIVATE
++    ../include
++    ../lib
++  )
++  target_compile_definitions(gx_alpha_range_tests PRIVATE AURORA TARGET_PC=1)
++  target_link_libraries(gx_alpha_range_tests PRIVATE
++    gtest
++    gtest_main
++    fmt::fmt
++    xxHash::xxhash
++    absl::flat_hash_map
++    dawn::dawncpp_headers
++    Tracy::TracyClient
++    ${AURORA_SDL3_TARGET}
++  )
++  gtest_discover_tests(gx_alpha_range_tests)
++
++  add_executable(gx_shell_tests gx_shell_test.cpp)
++  target_include_directories(gx_shell_tests PRIVATE
++    ../include
++    ../lib
++  )
++  target_compile_definitions(gx_shell_tests PRIVATE AURORA TARGET_PC=1)
++  target_link_libraries(gx_shell_tests PRIVATE
++    gtest
++    gtest_main
++    fmt::fmt
++    xxHash::xxhash
++    absl::flat_hash_map
++    dawn::dawncpp_headers
++    Tracy::TracyClient
++    ${AURORA_SDL3_TARGET}
++  )
++  gtest_discover_tests(gx_shell_tests)
++
+   add_executable(gx_texture_cache_tests
+     gx_texture_cache_test.cpp
+     gx_texture_cache_test_stubs.cpp
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -158,6 +158,17 @@
+ uint32_t g_testPipelineBuildCount = 0;
+ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
+   ++g_testPipelineBuildCount;
++  // What tells whether a draw covers another one.
++  config.depthFunc = g_gxState.depthFunc;
++  config.cullMode = g_gxState.cullMode;
++  config.blendMode = g_gxState.blendMode;
++  config.blendFacSrc = g_gxState.blendFacSrc;
++  config.blendFacDst = g_gxState.blendFacDst;
++  config.depthCompare = g_gxState.depthCompare;
++  config.depthUpdate = g_gxState.depthUpdate;
++  config.alphaUpdate = g_gxState.alphaUpdate;
++  config.colorUpdate = g_gxState.colorUpdate;
++  config.dstAlpha = config.alphaUpdate ? g_gxState.dstAlpha : UINT32_MAX;
+ }
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
+ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
+@@ -168,7 +179,9 @@
+ 
+ // --- Buffer push stubs ---
+ namespace aurora::gfx {
+-Range push_verts(const uint8_t* data, size_t length, size_t alignment) { return {}; }
++Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
++  return {.size = static_cast<uint32_t>(length)};
++}
+ Range push_indices(const uint8_t* data, size_t length, size_t alignment) { return {}; }
+ namespace testing {
+ std::vector<uint8_t> uniformData;
+@@ -222,16 +235,24 @@
+ gx::DrawData g_testLastDraw{};
+ uint32_t g_testDrawCount = 0;
+ std::atomic<uint32_t> g_testProcessedDrawCount{0};
++// The draws since the test cleared it, in place of the pass being recorded.
++std::vector<gx::DrawData> g_testDraws;
+ 
+ template <>
+ void push_draw_command<gx::DrawData>(gx::DrawData data) {
+   g_testLastDraw = data;
++  g_testDraws.push_back(data);
+   ++g_testDrawCount;
+   g_testProcessedDrawCount.fetch_add(1, std::memory_order_release);
+ }
+ template <>
+ gx::DrawData* get_last_draw_command() {
+   return nullptr;
++}
++RecordingPlace next_command_place() noexcept { return {.command = static_cast<uint32_t>(g_testDraws.size())}; }
++template <>
++gx::DrawData* get_draw_command(uint32_t command) {
++  return command < g_testDraws.size() ? &g_testDraws[command] : nullptr;
+ }
+ } // namespace aurora::gfx
+ 
+diff --git a/tests/gx_alpha_range_test.cpp b/tests/gx_alpha_range_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_alpha_range_test.cpp
+@@ -0,0 +1,106 @@
++#include "gx/alpha_range.hpp"
++
++#include <gtest/gtest.h>
++
++#include <cstdint>
++
++using aurora::gx::AlphaCompare;
++using aurora::gx::AlphaRange;
++using aurora::gx::AlphaSources;
++using aurora::gx::always_passes;
++using aurora::gx::drawn_alpha;
++using aurora::gx::ShaderConfig;
++
++namespace {
++// A draw with so many stages, the first of them with its texture's alpha times that of its vertices.
++ShaderConfig textured(uint32_t stages = 1) {
++  ShaderConfig config;
++  config.tevStageCount = stages;
++  auto& stage = config.tevStages[0];
++  stage.alphaPass = {.a = GX_CA_ZERO, .b = GX_CA_TEXA, .c = GX_CA_RASA, .d = GX_CA_ZERO};
++  stage.texMapId = GX_TEXMAP0;
++  stage.channelId = GX_COLOR0A0;
++  return config;
++}
++
++AlphaSources sources(float texture, float color, float reg = 1.f) {
++  AlphaSources from;
++  from.textures[0].least = texture;
++  from.colors[0].least = color;
++  from.registers.fill(reg);
++  return from;
++}
++
++AlphaCompare greater(uint32_t ref) { return {.comp0 = GX_GREATER, .ref0 = ref, .op = GX_AOP_AND, .comp1 = GX_ALWAYS, .ref1 = 0}; }
++} // namespace
++
++TEST(AlphaRange, WhatIsFullOfColourPassesTheTest) {
++  EXPECT_TRUE(always_passes(greater(0), drawn_alpha(textured(), sources(1.f, 1.f))));
++  EXPECT_FLOAT_EQ(drawn_alpha(textured(), sources(1.f, 1.f)).least, 1.f);
++}
++
++TEST(AlphaRange, AHoleInTheTextureOrInTheVerticesDoesNot) {
++  EXPECT_FALSE(always_passes(greater(0), drawn_alpha(textured(), sources(0.f, 1.f))));
++  EXPECT_FALSE(always_passes(greater(0), drawn_alpha(textured(), sources(1.f, 0.f))));
++  // One of 255 for each: it rounds to nothing.
++  EXPECT_FALSE(always_passes(greater(0), drawn_alpha(textured(), sources(1.f / 255.f, 1.f / 255.f))));
++}
++
++TEST(AlphaRange, ALaterStageCanTakeItAway) {
++  auto config = textured(2);
++  auto& fade = config.tevStages[1];
++  fade.alphaPass = {.a = GX_CA_ZERO, .b = GX_CA_APREV, .c = GX_CA_A0, .d = GX_CA_ZERO};
++  EXPECT_TRUE(always_passes(greater(0), drawn_alpha(config, sources(1.f, 1.f, 1.f))));
++  EXPECT_FALSE(always_passes(greater(0), drawn_alpha(config, sources(1.f, 1.f, 0.f))));
++  // A register past 255 comes back around to zero, which this does not follow.
++  EXPECT_FALSE(always_passes(greater(0), drawn_alpha(config, sources(1.f, 1.f, 256.f / 255.f))));
++}
++
++TEST(AlphaRange, TheOtherStagesOfTheGame) {
++  auto config = textured();
++  auto& stage = config.tevStages[0];
++  // Nothing but a constant: opaque whatever the texture has.
++  stage.alphaPass = {.a = GX_CA_ZERO, .b = GX_CA_ZERO, .c = GX_CA_ZERO, .d = GX_CA_KONST};
++  stage.kaSel = GX_TEV_KASEL_1;
++  EXPECT_FLOAT_EQ(drawn_alpha(config, sources(0.f, 0.f)).least, 1.f);
++  stage.kaSel = GX_TEV_KASEL_K2_A;
++  auto from = sources(0.f, 0.f);
++  from.constants[2] = {0.f, 0.f, 0.f, 0.5f};
++  EXPECT_FLOAT_EQ(drawn_alpha(config, from).least, 0.5f);
++  EXPECT_FLOAT_EQ(drawn_alpha(config, from).most, 0.5f);
++  // One minus the texture's alpha.
++  stage.alphaPass = {.a = GX_CA_ZERO, .b = GX_CA_TEXA, .c = GX_CA_KONST, .d = GX_CA_KONST};
++  stage.kaSel = GX_TEV_KASEL_1;
++  stage.alphaOp.op = GX_TEV_SUB;
++  EXPECT_FLOAT_EQ(drawn_alpha(config, sources(0.25f, 1.f)).least, 0.f);
++  EXPECT_FLOAT_EQ(drawn_alpha(config, sources(0.25f, 1.f)).most, 0.75f);
++  // A comparison of colours is not followed.
++  stage.alphaPass = {.a = GX_CA_ZERO, .b = GX_CA_ZERO, .c = GX_CA_KONST, .d = GX_CA_ZERO};
++  stage.alphaOp.op = GX_TEV_COMP_A8_GT;
++  EXPECT_FLOAT_EQ(drawn_alpha(config, sources(1.f, 1.f)).least, 0.f);
++  // The texture's alpha taken from its red.
++  config = textured();
++  config.tevSwapTable[0].alpha = GX_CH_RED;
++  EXPECT_FALSE(always_passes(greater(0), drawn_alpha(config, sources(1.f, 1.f))));
++}
++
++TEST(AlphaRange, EachKindOfTest) {
++  const auto passes = [](GXCompare compare, uint32_t ref, float least, float most) {
++    const AlphaCompare test{.comp0 = compare, .ref0 = ref, .op = GX_AOP_AND, .comp1 = GX_ALWAYS, .ref1 = 0};
++    return always_passes(test, {least / 255.f, most / 255.f});
++  };
++  EXPECT_TRUE(passes(GX_GREATER, 128, 129.f, 255.f));
++  EXPECT_FALSE(passes(GX_GREATER, 128, 128.f, 255.f));
++  EXPECT_TRUE(passes(GX_GEQUAL, 128, 128.f, 255.f));
++  EXPECT_FALSE(passes(GX_GEQUAL, 128, 127.f, 255.f));
++  EXPECT_TRUE(passes(GX_LESS, 128, 0.f, 127.f));
++  EXPECT_FALSE(passes(GX_LESS, 128, 0.f, 128.f));
++  EXPECT_TRUE(passes(GX_LEQUAL, 128, 0.f, 128.f));
++  EXPECT_FALSE(passes(GX_LEQUAL, 128, 0.f, 129.f));
++  EXPECT_FALSE(passes(GX_NEVER, 0, 255.f, 255.f));
++  EXPECT_FALSE(passes(GX_EQUAL, 255, 255.f, 255.f)); // not followed
++  // Two tests at once.
++  EXPECT_FALSE(always_passes({GX_GREATER, 0, GX_AOP_AND, GX_LESS, 100}, {0.5f, 1.f}));
++  EXPECT_TRUE(always_passes({GX_GREATER, 0, GX_AOP_OR, GX_LESS, 100}, {0.5f, 1.f}));
++  EXPECT_FALSE(always_passes({GX_GREATER, 0, GX_AOP_XOR, GX_ALWAYS, 0}, {0.5f, 1.f}));
++}
+diff --git a/tests/gx_shell_test.cpp b/tests/gx_shell_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_shell_test.cpp
+@@ -0,0 +1,157 @@
++#include "gx/shell.hpp"
++
++#include <gtest/gtest.h>
++
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++using aurora::gx::Point;
++using aurora::gx::Shell;
++
++namespace {
++// The triangles of a box around `center`, all of them wound the same way.
++std::vector<Point> box(float half, Point center = {}) {
++  const auto corner = [&](int i) {
++    return Point{center.x + ((i & 1) != 0 ? half : -half), center.y + ((i & 2) != 0 ? half : -half),
++                 center.z + ((i & 4) != 0 ? half : -half)};
++  };
++  constexpr int Faces[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
++  std::vector<Point> corners;
++  for (const auto& face : Faces) {
++    for (const int i : {0, 1, 2, 0, 2, 3}) {
++      corners.push_back(corner(face[i]));
++    }
++  }
++  return corners;
++}
++
++// A dome like the game's: rings of points from a point below to one above, flatter at the bottom.
++std::vector<Point> dome(float radius, float turn = 0.f) {
++  constexpr int Rings = 8;
++  constexpr int Around = 16;
++  const auto at = [&](int ring, int side) -> Point {
++    if (ring == 0) {
++      return {0.f, -0.2f * radius, 0.f};
++    }
++    if (ring == Rings) {
++      return {0.f, radius, 0.f};
++    }
++    const float up = -0.2f + 1.57f * static_cast<float>(ring - 1) / static_cast<float>(Rings - 1);
++    const float round = turn + 6.2831853f * static_cast<float>(side % Around) / static_cast<float>(Around);
++    return {radius * std::cos(up) * std::cos(round), radius * std::sin(up), radius * std::cos(up) * std::sin(round)};
++  };
++  std::vector<Point> corners;
++  for (int ring = 0; ring < Rings; ++ring) {
++    for (int side = 0; side < Around; ++side) {
++      const Point points[4] = {at(ring, side), at(ring, side + 1), at(ring + 1, side + 1), at(ring + 1, side)};
++      if (ring != 0) {
++        corners.insert(corners.end(), {points[0], points[1], points[2]});
++      }
++      if (ring != Rings - 1) {
++        corners.insert(corners.end(), {points[0], points[2], points[3]});
++      }
++    }
++  }
++  return corners;
++}
++
++constexpr auto AsItIs = [](const Point& point) { return point; };
++constexpr auto Moved(float x, float y, float z) {
++  return [=](const Point& point) { return Point{point.x + x, point.y + y, point.z + z}; };
++}
++} // namespace
++
++TEST(Shell, AClosedSurfaceAroundTheCameraIsOne) {
++  Shell shell;
++  EXPECT_TRUE(shell.make(box(10.f), AsItIs));
++  EXPECT_FLOAT_EQ(shell.nearest(), 10.f);
++  EXPECT_TRUE(shell.make(dome(100.f), AsItIs));
++  // The camera is not in the middle of it, nor has to be.
++  EXPECT_TRUE(shell.make(box(10.f), Moved(8.f, -3.f, 5.f)));
++  EXPECT_FLOAT_EQ(shell.nearest(), 2.f);
++}
++
++TEST(Shell, WhatHasAHoleIsNot) {
++  auto corners = box(10.f);
++  corners.resize(corners.size() - 3);
++  Shell shell;
++  EXPECT_FALSE(shell.make(corners, AsItIs));
++  EXPECT_FALSE(shell.make({}, AsItIs));
++}
++
++TEST(Shell, WhatHasATriangleTheOtherWayRoundIsNot) {
++  auto corners = box(10.f);
++  std::swap(corners[0], corners[1]);
++  Shell shell;
++  EXPECT_FALSE(shell.make(corners, AsItIs));
++}
++
++TEST(Shell, FromOutsideItIsNot) {
++  Shell shell;
++  EXPECT_FALSE(shell.make(box(10.f), Moved(11.f, 0.f, 0.f)));
++  EXPECT_FALSE(shell.make(box(10.f), Moved(0.f, 0.f, -40.f)));
++  // The same triangles again, from inside: only their place has changed.
++  EXPECT_TRUE(shell.make(box(10.f), Moved(9.f, 0.f, 0.f)));
++}
++
++TEST(Shell, ZeroAndMinusZeroAreTheSamePlace) {
++  // A pyramid whose tip and feet have zeros of both signs.
++  const std::vector<Point> corners{{0.f, 5.f, 0.f},  {5.f, -5.f, 0.f},   {-5.f, -5.f, 5.f},
++                                   {-0.f, 5.f, 0.f}, {-5.f, -5.f, 5.f},  {-5.f, -5.f, -5.f},
++                                   {0.f, 5.f, -0.f}, {-5.f, -5.f, -5.f}, {5.f, -5.f, -0.f},
++                                   {5.f, -5.f, 0.f}, {-5.f, -5.f, -5.f}, {-5.f, -5.f, 5.f}};
++  Shell shell;
++  EXPECT_TRUE(shell.make(corners, AsItIs));
++}
++
++TEST(Shell, WhatIsNotANumberIsNot) {
++  // By its bits, and out of the compiler's sight: with -ffast-math it does not even write one down.
++  for (const uint32_t wrong : {0x7fc00000u, 0x7f800000u, 0xff800000u}) {
++    const volatile uint32_t hidden = wrong;
++    const uint32_t bits = hidden;
++    auto corners = box(10.f);
++    for (auto& corner : corners) {
++      if (corner.x > 0.f && corner.y > 0.f && corner.z > 0.f) {
++        std::memcpy(&corner.x, &bits, sizeof(bits));
++      }
++    }
++    Shell shell;
++    EXPECT_FALSE(shell.make(corners, AsItIs));
++  }
++}
++
++TEST(Shell, HidesTheLayersOfASkyBehindIt) {
++  Shell shell;
++  ASSERT_TRUE(shell.make(dome(83.f, 0.3f), AsItIs));
++  EXPECT_TRUE(shell.hides(dome(91.f)));
++  EXPECT_TRUE(shell.hides(dome(98.f, 0.1f)));
++  EXPECT_TRUE(shell.hides(box(200.f)));
++  // The ones inside it are seen, and so is one that is as large.
++  EXPECT_FALSE(shell.hides(dome(79.f)));
++  EXPECT_FALSE(shell.hides(dome(83.f, 0.3f)));
++}
++
++TEST(Shell, HidesFromWhereverTheCameraIs) {
++  const auto away = Moved(-40.f, 3.f, 20.f);
++  Shell shell;
++  ASSERT_TRUE(shell.make(dome(83.f, 0.3f), away));
++  auto behind = dome(91.f);
++  for (auto& corner : behind) {
++    corner = away(corner);
++  }
++  EXPECT_TRUE(shell.hides(behind));
++}
++
++TEST(Shell, DoesNotHideWhatComesThroughIt) {
++  const auto wall = [](float away) {
++    return std::vector<Point>{{-50.f, -50.f, -away}, {50.f, -50.f, -away}, {0.f, 50.f, -away}};
++  };
++  Shell shell;
++  ASSERT_TRUE(shell.make(box(10.f), AsItIs));
++  EXPECT_TRUE(shell.hides(wall(11.f)));
++  EXPECT_FALSE(shell.hides(wall(10.f))); // at the same place
++  EXPECT_FALSE(shell.hides(wall(5.f)));
++  EXPECT_FALSE(shell.hides(box(10.f, {1.f, 0.f, 0.f}))); // one of its sides comes in
++}
+diff --git a/tests/gx_sky_test.cpp b/tests/gx_sky_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_sky_test.cpp
+@@ -0,0 +1,135 @@
++#include "gx_test_common.hpp"
++
++#include "gx/pipeline.hpp"
++
++#include <vector>
++
++namespace aurora::gfx {
++extern std::vector<gx::DrawData> g_testDraws;
++} // namespace aurora::gfx
++
++// A sky is several closed layers around the camera, drawn from the outermost in. What is behind one that nothing
++// shows through is not handed to the card.
++class GXSkyTest : public GXFifoTest {
++protected:
++  void SetUp() override {
++    GXFifoTest::SetUp();
++    GXClearVtxDesc();
++    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++    // What C_MTXPerspective makes for 90 degrees and a square picture, seen from 1 to 1000 away.
++    const f32 projection[4][4] = {
++        {1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, -1.f / 999.f, -1000.f / 999.f}, {0.f, 0.f, -1.f, 0.f}};
++    GXSetProjection(projection, GX_PERSPECTIVE);
++    const f32 place[3][4] = {{1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 1.f, 0.f}};
++    GXLoadPosMtxImm(place, GX_PNMTX0);
++    GXSetCurrentMtx(GX_PNMTX0);
++    GXSetCullMode(GX_CULL_NONE);
++    GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
++    GXSetColorUpdate(GX_TRUE);
++    GXSetDstAlpha(GX_FALSE, 0);
++    solid();
++  }
++
++  static void solid() { GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_COPY); }
++  static void seen_through() { GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_COPY); }
++
++  // A box around the camera, or without one of its sides.
++  static void layer(float half, int sides = 6) {
++    constexpr int Faces[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
++    GXBegin(GX_TRIANGLES, GX_VTXFMT0, static_cast<u16>(36));
++    for (int side = 0; side < 6; ++side) {
++      for (const int i : {0, 1, 2, 0, 2, 3}) {
++        const int corner = Faces[side < sides ? side : 0][i];
++        GXPosition3f32((corner & 1) != 0 ? half : -half, (corner & 2) != 0 ? half : -half,
++                       (corner & 4) != 0 ? half : -half);
++      }
++    }
++    GXEnd();
++  }
++
++  // Which of the draws are left out.
++  std::vector<bool> left_out() {
++    const auto bytes = flush_and_capture();
++    aurora::gfx::g_testDraws.clear();
++    decode_fifo(bytes);
++    std::vector<bool> result;
++    for (const auto& draw : aurora::gfx::g_testDraws) {
++      result.push_back(draw.unseen);
++    }
++    return result;
++  }
++};
++
++TEST_F(GXSkyTest, ASolidLayerHidesAllBeforeIt) {
++  seen_through();
++  layer(100.f);
++  layer(90.f);
++  layer(80.f);
++  solid();
++  layer(70.f);
++  seen_through();
++  layer(60.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{true, true, true, false, false}));
++}
++
++TEST_F(GXSkyTest, WithoutOneNothingIsLeftOut) {
++  seen_through();
++  layer(100.f);
++  layer(90.f);
++  layer(80.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false, false}));
++}
++
++TEST_F(GXSkyTest, WhatIsInFrontStays) {
++  seen_through();
++  layer(100.f);
++  layer(60.f);
++  solid();
++  layer(70.f);
++  // The one at 60 is in front, and it was blended with the one before it.
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false, false}));
++}
++
++TEST_F(GXSkyTest, SomethingElseInBetweenKeepsThem) {
++  layer(100.f);
++  layer(5.f, 5); // it does not go around
++  layer(70.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false, false}));
++}
++
++TEST_F(GXSkyTest, ALayerWithAHoleHidesNothing) {
++  layer(100.f);
++  layer(70.f, 5);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
++}
++
++TEST_F(GXSkyTest, ItHasToCoverWhateverTheOthersWrote) {
++  layer(100.f);
++  GXSetCullMode(GX_CULL_BACK); // which leaves out the ones that look the other way
++  layer(70.f);
++  GXSetCullMode(GX_CULL_NONE);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
++
++  layer(100.f);
++  GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE); // the depth of the others would be missed
++  layer(70.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
++
++  GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE); // drawn over whatever was in front
++  layer(100.f);
++  GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
++  layer(70.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
++
++  GXSetColorUpdate(GX_FALSE);
++  layer(70.f);
++  GXSetColorUpdate(GX_TRUE);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false}));
++}
++
++TEST_F(GXSkyTest, NothingOfItMayBeNearerThanThePictureBegins) {
++  layer(100.f);
++  layer(1.5f); // its corners are past the near plane, its sides are not
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
++}

@@ -576,6 +576,17 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-short-alpha-test.patch`: la prueba de transparencia de cada
   píxel en la tercera parte de los pasos. Se compara el alfa con la mitad entre dos números
   en vez de redondearlo primero, que es lo mismo.
+- `patches/wiicompiled/aurora-hidden-sky.patch`: el cielo se pinta una sola vez. Son varias
+  cúpulas alrededor de la cámara, cada una dentro de la anterior y dibujadas de la más
+  lejana a la más cercana: un degradado, las estrellas y dos de nubes, y cada una ocupa la
+  imagen entera. De día nada se ve a través de las primeras nubes, así que las tres de
+  atrás se pintaban para nada: tres de cada ocho píxeles que se pintaban en la granja.
+  Ninguna tarjeta puede saberlo, porque cada cúpula queda delante de lo que ya hay. Ahora,
+  cuando un dibujo se cierra alrededor de la cámara (`Shell`, en `lib/gx/shell.hpp`), no
+  deja ver nada a través (`nothing_shows_through`, con el alfa más bajo que puede salir de
+  sus etapas TEV, `lib/gx/alpha_range.hpp`) y los que van justo antes quedan todos detrás de
+  él, esos no se mandan a la tarjeta (`hide_what_is_behind`). De noche se ven las estrellas
+  y se dibuja todo como siempre. En una AYN Thor a 3x son 0.8 ms menos por imagen.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1609,6 +1620,17 @@ instead of stretches:
 - `patches/wiicompiled/aurora-short-alpha-test.patch`: the transparency test of each pixel
   in a third of the steps. The alpha is compared with the half between two numbers instead
   of being rounded first, which is the same.
+- `patches/wiicompiled/aurora-hidden-sky.patch`: the sky is painted once. It is several
+  domes around the camera, each inside the one before and drawn from the farthest to the
+  nearest: a gradient, the stars and two of clouds, each as large as the picture. By day
+  nothing shows through the first clouds, so the three behind them were painted for
+  nothing: three of every eight pixels painted on the farm. No card can tell, because each
+  dome is in front of what is there already. Now, when a draw closes up around the camera
+  (`Shell`, in `lib/gx/shell.hpp`), nothing shows through it (`nothing_shows_through`, with
+  the least alpha that can come out of its TEV stages, `lib/gx/alpha_range.hpp`) and the
+  ones right before it are all behind it, those are not handed to the card
+  (`hide_what_is_behind`). At night the stars show and everything is drawn as always. On an
+  AYN Thor at 3x it takes 0.8 ms off each picture.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
