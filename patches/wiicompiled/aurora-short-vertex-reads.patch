@@ -1,0 +1,244 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 8f9801e..57d290c 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -759,6 +759,13 @@ std::string imm_array_start(GXAttr attr) noexcept {
+   return fmt::format("imm.array_start{}.{}", idx / 4, "xyzw"[idx % 4]);
+ }
+ 
++// What both can be divided by, up to four. The vertices of a draw and each of the game's arrays start at a whole
++// word of their buffer, so this is how whatever comes every `stride` bytes from `offset` on is aligned in it.
++constexpr u32 alignment_of(u32 stride, u32 offset) noexcept {
++  const u32 bits = stride | offset | 4u;
++  return bits & (~bits + 1u);
++}
++
+ auto attr_address(const AttrConfig& mapping, GXAttr attr, std::string_view vidx, u32 vtxStride, u32 dlExtra, u32 within)
+     -> AttrAddress {
+   const u32 dlOffset = mapping.offset + dlExtra;
+@@ -770,14 +777,40 @@ auto attr_address(const AttrConfig& mapping, GXAttr attr, std::string_view vidx,
+   }
+ 
+   if (mapping.attrType == GX_INDEX16) {
+-    return {fmt::format("{} + raw_fetch_u16_1(&vbuf, imm.vtx_start + {} * {}u + {}u, false) * {}u + {}u",
+-                        imm_array_start(attr), vidx, vtxStride, dlOffset, mapping.stride, within),
+-            "abuf"sv, mapping.le};
++    // An index that does not go from one word into the next takes a single read.
++    const bool inOneWord = alignment_of(vtxStride, dlOffset) >= 2;
++    const auto index = inOneWord
++                           ? fmt::format("aligned_index(&vbuf, imm.vtx_start + {} * {}u + {}u)", vidx, vtxStride, dlOffset)
++                           : fmt::format("raw_fetch_u16_1(&vbuf, imm.vtx_start + {} * {}u + {}u, false)", vidx,
++                                         vtxStride, dlOffset);
++    return {fmt::format("{} + {} * {}u + {}u", imm_array_start(attr), index, mapping.stride, within), "abuf"sv,
++            mapping.le};
+   }
+ 
+   return {fmt::format("imm.vtx_start + {} * {}u + {}u", vidx, vtxStride, dlOffset + within), "vbuf"sv, false};
+ }
+ 
++// The same for what is made of whole words that start where a word does, as nearly all of a model is: each one is
++// read as it is, instead of being looked for in two. A phone's card feels it, because it goes through a vertex
++// again for every tile of the picture its triangle is in. Nothing if the attribute is something else.
++auto whole_word_load(const ShaderConfig& config, GXAttr attr, const AttrAddress& address) -> std::string {
++  const auto& mapping = config.attrs[attr];
++  const u32 alignment =
++      mapping.attrType == GX_DIRECT ? alignment_of(config.vtxStride, mapping.offset) : alignment_of(mapping.stride, 0);
++  if (alignment != 4) {
++    return {};
++  }
++  if ((attr == GX_VA_CLR0 || attr == GX_VA_CLR1) && mapping.compType == GX_RGBA8) {
++    return fmt::format("unpack4x8unorm(aligned_word(&{}, ({}) >> 2u))", address.buf, address.offs);
++  }
++  const bool numbers = attr == GX_VA_POS || attr == GX_VA_NRM || (attr >= GX_VA_TEX0 && attr <= GX_VA_TEX7);
++  const u32 count = attr == GX_VA_NRM ? std::min<u32>(mapping.cnt, 3) : mapping.cnt;
++  if (!numbers || mapping.compType != GX_F32 || count < 1 || count > 3) {
++    return {};
++  }
++  return fmt::format("aligned_f32_{}(&{}, ({}) >> 2u, {})", count, address.buf, address.offs, address.le);
++}
++
+ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -> std::string {
+   const auto& mapping = config.attrs[attr];
+ 
+@@ -785,7 +818,9 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
+     return vtx_attr(config, attr);
+   }
+ 
+-  const auto [offs, buf, le] = attr_address(mapping, attr, vidx, config.vtxStride, 0u, 0u);
++  const auto address = attr_address(mapping, attr, vidx, config.vtxStride, 0u, 0u);
++  const auto& [offs, buf, le] = address;
++  const auto wholeWords = whole_word_load(config, attr, address);
+ 
+   switch (attr) {
+   case GX_VA_PNMTXIDX:
+@@ -800,7 +835,7 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
+   case GX_VA_TEX7MTXIDX:
+     return fmt::format("(raw_fetch_u8_1(&{}, {}) & 0x3fu)", buf, offs);
+   case GX_VA_POS: {
+-    const auto posLoad = fetch_attr(mapping, buf, offs, le);
++    const auto posLoad = !wholeWords.empty() ? wholeWords : fetch_attr(mapping, buf, offs, le);
+ 
+     if (mapping.cnt == 2) {
+       return fmt::format("vec3f({}, 0.0)", posLoad);
+@@ -810,6 +845,9 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
+   }
+ 
+   case GX_VA_NRM:
++    if (!wholeWords.empty()) {
++      return wholeWords;
++    }
+     // NBT: normal only here; binormal/tangent loaded via attr_load_nbt_slice
+     if (mapping.cnt > 3) {
+       auto nrmMapping = mapping;
+@@ -820,7 +858,7 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
+     return fetch_attr(mapping, buf, offs, le);
+   case GX_VA_CLR0:
+   case GX_VA_CLR1:
+-    return fetch_color_attr(mapping, buf, offs, le);
++    return !wholeWords.empty() ? wholeWords : fetch_color_attr(mapping, buf, offs, le);
+   case GX_VA_TEX0:
+   case GX_VA_TEX1:
+   case GX_VA_TEX2:
+@@ -829,7 +867,7 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
+   case GX_VA_TEX5:
+   case GX_VA_TEX6:
+   case GX_VA_TEX7: {
+-    const auto texLoad = fetch_attr(mapping, buf, offs, le);
++    const auto texLoad = !wholeWords.empty() ? wholeWords : fetch_attr(mapping, buf, offs, le);
+ 
+     if (mapping.cnt == 1) {
+       return fmt::format("vec2f({}, 0.0)", texLoad);
+@@ -984,20 +1022,19 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+             : fmt::format("vec4f(vec3f((material * (lacc + (lacc >> {}))) >> {}) / 255.0, 1.0)", shift7, shift8);
+   return fmt::format(R"""(
+     {{
+-      var lighting = {8}(round({4}{6} * 255.0));
+-      for (var i = 0u; i < {1}u; i++) {{
+-          if ((ubuf.lightState{0}{7} & (1u << i)) == 0u) {{ continue; }}
+-          var light = ubuf.lights[i];{5}
+-          var attn: f32;{2}
+-          var diff = {3};
+-          lighting = lighting + {8}(round(attn * diff * light.color{6} * 255.0));
++      var lighting = {7}(round({3}{5} * 255.0));
++      for (var lights = ubuf.lightState{0}{6}; lights != 0u; lights = lights >> 4u) {{
++          var light = ubuf.lights[(lights & 15u) - 1u];{4}
++          var attn: f32;{1}
++          var diff = {2};
++          lighting = lighting + {7}(round(attn * diff * light.color{5} * 255.0));
+       }}
+-      let lacc = clamp(lighting, {9}, {10});
+-      let material = {8}(round({11}{6} * 255.0));
+-      {12} = {13};
++      let lacc = clamp(lighting, {8}, {9});
++      let material = {7}(round({10}{5} * 255.0));
++      {11} = {12};
+     }})""",
+-                     i, GX::MaxLights, lightAttnFn, lightDiffFn, ambSrc, lightDirSetup, swizzle,
+-                     alpha ? "a"sv : ""sv, intType, intZero, intMax, matSrc, outputTarget, outputValue);
++                     i, lightAttnFn, lightDiffFn, ambSrc, lightDirSetup, swizzle, alpha ? "a"sv : ""sv, intType, intZero,
++                     intMax, matSrc, outputTarget, outputValue);
+ }
+ 
+ absl::flat_hash_set<gfx::ShaderRef> s_seenShaders;
+@@ -1965,6 +2002,12 @@ fn load_word(p: ptr<storage, array<u32>>, word_idx: u32) -> u32 {{
+   return 0u;
+ }}
+ 
++// A word that is known to be there. Without the jump above, which costs a phone's card more than the read; what
++// holds an index inside the buffer is what a browser puts around every read of a page's own programs.
++fn aligned_word(p: ptr<storage, array<u32>>, word_idx: u32) -> u32 {{
++  return p[min(word_idx, arrayLength(p) - 1u)];
++}}
++
+ fn load_u8(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {{
+   let word = load_word(p, byte_off / 4u);
+   let shift = (byte_off & 3u) * 8u;
+@@ -2203,6 +2246,26 @@ fn fetch_s16_4(p: ptr<storage, array<u32>>, byte_off: u32, frac: u32, le: bool)
+   return vec4f(v) / f32(1u << frac);
+ }}
+ 
++fn aligned_index(p: ptr<storage, array<u32>>, byte_off: u32) -> u32 {{
++  return bswap16((aligned_word(p, byte_off >> 2u) >> ((byte_off & 2u) * 8u)) & 0xFFFFu, false);
++}}
++
++fn aligned_f32_1(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> f32 {{
++  return bitcast<f32>(bswap32(aligned_word(p, word_idx), le));
++}}
++
++fn aligned_f32_2(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec2f {{
++  return vec2f(aligned_f32_1(p, word_idx, le), aligned_f32_1(p, word_idx + 1u, le));
++}}
++
++fn aligned_f32_3(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec3f {{
++  return vec3f(
++    aligned_f32_1(p, word_idx, le),
++    aligned_f32_1(p, word_idx + 1u, le),
++    aligned_f32_1(p, word_idx + 2u, le),
++  );
++}}
++
+ fn fetch_f32_1(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> f32 {{
+   return raw_fetch_f32_1(p, byte_off, le);
+ }}
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index 294ee1c..c7fd68f 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -474,9 +474,9 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+     for (const auto& light : g_gxState.lights) {
+       buf.append(prepare_shader_light(light));
+     }
+-    // Light state for all channels
++    // The lights that are on for each channel
+     for (int i = 0; i < 4; ++i) {
+-      buf.append<u32>(g_gxState.colorChannelState[i].lightMask.to_ulong());
++      buf.append<u32>(light_list(static_cast<u32>(g_gxState.colorChannelState[i].lightMask.to_ulong())));
+     }
+   }
+   for (int i = 0; i < info.sampledColorChannels.size(); ++i) {
+diff --git a/lib/gx/shader_info.hpp b/lib/gx/shader_info.hpp
+index 964d181..c9d5136 100644
+--- a/lib/gx/shader_info.hpp
++++ b/lib/gx/shader_info.hpp
+@@ -9,4 +9,16 @@ gfx::Range build_uniform(const ShaderInfo& info) noexcept;
+ // staging memory is write-combined and very slow to read.
+ gfx::Range build_uniform(const ShaderInfo& info, ByteBuffer& scratch) noexcept;
+ u8 color_channel(GXChannelID id) noexcept;
++// The lights that are on in a mask, four bits for each: its number, counting from 1. After the last of them there
++// is only 0, so the vertex program goes from one to the next and never looks at a light that is off.
++constexpr u32 light_list(u32 mask) noexcept {
++  static_assert(GX::MaxLights <= 8);
++  u32 list = 0;
++  for (u32 light = GX::MaxLights; light != 0; --light) {
++    if ((mask & (1u << (light - 1))) != 0) {
++      list = list << 4 | light;
++    }
++  }
++  return list;
++}
+ }; // namespace aurora::gx
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -7,6 +7,7 @@
+ #include "gx_test_common.hpp"
+ #include "__gx.h"
+ #include "gx/regs.hpp"
++#include "gx/shader_info.hpp"
+ 
+ #define SDL_MAIN_HANDLED
+ #include <SDL3/SDL_main.h>
+@@ -4237,3 +4238,13 @@
+   decode_fifo(bytes);
+   EXPECT_TRUE(aurora::gfx::depth_peek::testing::snapshot_requested());
+ }
++
++// The lights of a channel as the vertex program goes through them: four bits for each, from the lowest one.
++TEST(GXLightList, HasOnlyTheOnesThatAreOn) {
++  using aurora::gx::light_list;
++  EXPECT_EQ(light_list(0b00000000), 0x0u);
++  EXPECT_EQ(light_list(0b00000001), 0x1u);
++  EXPECT_EQ(light_list(0b10000000), 0x8u);
++  EXPECT_EQ(light_list(0b10010010), 0x852u);
++  EXPECT_EQ(light_list(0b11111111), 0x87654321u);
++}

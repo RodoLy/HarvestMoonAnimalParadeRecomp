@@ -587,6 +587,14 @@ explícita en lugar de tramos:
   sus etapas TEV, `lib/gx/alpha_range.hpp`) y los que van justo antes quedan todos detrás de
   él, esos no se mandan a la tarjeta (`hide_what_is_behind`). De noche se ven las estrellas
   y se dibuja todo como siempre. En una AYN Thor a 3x son 0.8 ms menos por imagen.
+- `patches/wiicompiled/aurora-short-vertex-reads.patch`: los vértices se leen en una cuarta
+  parte de los pasos. El programa de los vértices buscaba cada número en dos palabras de la
+  memoria, con un salto antes de cada lectura, y pasaba por las ocho luces aunque solo
+  hubiera una encendida. Casi todo lo de un modelo empieza justo donde empieza una palabra,
+  así que ahora se lee directo (`whole_word_load`), y las luces llegan como la lista de las
+  encendidas (`light_list`). La tarjeta de un teléfono divide la imagen en cuadros y pasa
+  otra vez por cada vértice en cada cuadro que toca, así que ahí pesa mucho: en una AYN Thor
+  a 3x, la escena de la granja bajó de 12.5 a 8.0 ms.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1631,6 +1639,14 @@ instead of stretches:
   ones right before it are all behind it, those are not handed to the card
   (`hide_what_is_behind`). At night the stars show and everything is drawn as always. On an
   AYN Thor at 3x it takes 0.8 ms off each picture.
+- `patches/wiicompiled/aurora-short-vertex-reads.patch`: the vertices are read in a quarter
+  of the steps. The vertex program looked for each number in two words of memory, with a
+  jump before every read, and went through the eight lights even when only one was on.
+  Nearly everything in a model starts right where a word does, so now it is read as it is
+  (`whole_word_load`), and the lights come as the list of those that are on (`light_list`).
+  A phone's card splits the picture into tiles and goes through a vertex again for each tile
+  it touches, so there it weighs a lot: on an AYN Thor at 3x, the scene of the farm went
+  from 12.5 to 8.0 ms.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
