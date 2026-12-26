@@ -1,0 +1,26 @@
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index d21dd43..4c40ecb 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -672,8 +672,19 @@ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, const gfx::Ren
+                          : wgpu::ColorWriteMask::None,
+     };
+   }
+-  colorTargets[gfx::SceneColorAttachmentIndex].blend = &blendState;
+-  colorTargets[gfx::SceneColorAttachmentIndex].writeMask = to_write_mask(options.colorUpdate, options.alphaUpdate);
++  // A draw that replaces what is under it does not blend at all. Blending it as one times itself plus nothing
++  // gives the same picture, but the card then reads what is under it, and a phone's card also stops leaving
++  // out what opaque things hide.
++  const auto replaces = [](const wgpu::BlendComponent& component) {
++    return component.operation == wgpu::BlendOperation::Add && component.srcFactor == wgpu::BlendFactor::One &&
++           component.dstFactor == wgpu::BlendFactor::Zero;
++  };
++  auto& sceneColor = colorTargets[gfx::SceneColorAttachmentIndex];
++  sceneColor.writeMask = to_write_mask(options.colorUpdate, options.alphaUpdate);
++  sceneColor.blend = (!options.colorUpdate || replaces(blendState.color)) &&
++                             (!options.alphaUpdate || replaces(blendState.alpha))
++                         ? nullptr
++                         : &blendState;
+   const wgpu::FragmentState fragmentState{
+       .module = shader,
+       .entryPoint = "fs_main",
