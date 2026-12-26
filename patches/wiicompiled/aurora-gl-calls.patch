@@ -1,0 +1,1293 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+index 6008505..59ac3ed 100644
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -134,6 +134,7 @@ if (AURORA_ENABLE_GX)
+         endif ()
+         if (DAWN_ENABLE_OPENGLES)
+             target_compile_definitions(aurora_core PRIVATE DAWN_ENABLE_BACKEND_OPENGLES)
++            target_sources(aurora_core PRIVATE lib/webgpu/gl_calls.cpp)
+         endif ()
+     endif ()
+     if (DAWN_ENABLE_NULL)
+diff --git a/lib/webgpu/gl_calls.cpp b/lib/webgpu/gl_calls.cpp
+new file mode 100644
+index 0000000..6bbfc21
+--- /dev/null
++++ b/lib/webgpu/gl_calls.cpp
+@@ -0,0 +1,882 @@
++// What Dawn tells OpenGL ES, without what OpenGL ES already knows.
++//
++// Dawn's OpenGL renderer sets everything again for each pipeline and each texture, whether it changed or not. On the
++// farm that is some 7900 calls a picture for 560 draws, and a third of them give a texture the same six settings it
++// has had since it was made. A phone's driver goes over all of that on the processor: with 120 FPS chosen, an AYN
++// Thor spent 32 of every 33 ms in it with the graphics card half idle.
++//
++// So these functions stand in front of the driver's. Each remembers what it was last told and passes on only what is
++// different. What is not known (a new context, something set in a way that is not followed here) is passed on, so the
++// driver always ends up as if it had been told everything.
++
++#include "gl_calls.hpp"
++
++#ifdef DAWN_ENABLE_BACKEND_OPENGLES
++
++#include <SDL3/SDL_loadso.h>
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <memory>
++#include <mutex>
++#include <string_view>
++#include <type_traits>
++#include <unordered_map>
++#include <unordered_set>
++
++namespace aurora::webgpu::gl_calls {
++namespace {
++
++// OpenGL's types and numbers, to not need its headers.
++using Enum = unsigned int;
++using Name = unsigned int;
++using Mask = unsigned int;
++using Bool = unsigned char;
++using Size = int;
++using Offset = std::ptrdiff_t;
++
++constexpr Enum GL_FRONT = 0x0404, GL_BACK = 0x0405, GL_FRONT_AND_BACK = 0x0408;
++constexpr Enum GL_BLEND = 0x0BE2;
++constexpr Enum GL_TEXTURE0 = 0x84C0;
++constexpr Enum GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_CUBE_MAP = 0x8513, GL_TEXTURE_2D_ARRAY = 0x8C1A,
++               GL_TEXTURE_CUBE_MAP_ARRAY = 0x9009, GL_TEXTURE_2D_MULTISAMPLE = 0x9100;
++constexpr Enum GL_TEXTURE_BASE_LEVEL = 0x813C, GL_TEXTURE_MAX_LEVEL = 0x813D, GL_TEXTURE_SWIZZLE_R = 0x8E42,
++               GL_TEXTURE_SWIZZLE_A = 0x8E45, GL_DEPTH_STENCIL_TEXTURE_MODE = 0x90EA;
++constexpr Enum GL_UNIFORM_BUFFER = 0x8A11, GL_SHADER_STORAGE_BUFFER = 0x90D2, GL_ELEMENT_ARRAY_BUFFER = 0x8893;
++
++// Something that OpenGL was told, if it is known.
++template <typename T>
++class Known {
++public:
++  // Takes note of what it is told now. Whether that is news.
++  bool changes(const T& value) noexcept {
++    if (m_known && m_value == value) {
++      return false;
++    }
++    m_value = value;
++    m_known = true;
++    return true;
++  }
++  bool is(const T& value) const noexcept { return m_known && m_value == value; }
++  const T* value() const noexcept { return m_known ? &m_value : nullptr; }
++  void forget() noexcept { m_known = false; }
++
++private:
++  T m_value{};
++  bool m_known = false;
++};
++
++constexpr size_t MaxUnits = 96;
++constexpr size_t MaxColors = 8;
++constexpr size_t MaxBindings = 64;
++constexpr size_t MaxWords = 32;
++constexpr std::array TextureTargets{GL_TEXTURE_2D,       GL_TEXTURE_2D_ARRAY,       GL_TEXTURE_3D,
++                                    GL_TEXTURE_CUBE_MAP, GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_2D_MULTISAMPLE};
++
++struct Unit {
++  std::array<Known<Name>, TextureTargets.size()> textures;
++  Known<Name> sampler;
++};
++
++struct Switch {
++  Enum what = 0;
++  Known<bool> on;
++};
++
++struct Piece { // of a buffer
++  Name buffer = 0;
++  Offset offset = 0;
++  Offset size = 0;
++  bool operator==(const Piece&) const = default;
++};
++
++struct Side { // of a triangle, for the stencil
++  Known<std::array<Enum, 3>> operations;
++  Known<std::array<unsigned, 3>> function;
++  Known<Mask> mask;
++};
++
++struct Color { // that is drawn to
++  Known<bool> blends;
++  Known<std::array<Enum, 4>> factors;
++  Known<std::array<Enum, 2>> equations;
++  Known<unsigned> mask;
++};
++
++// The settings of a texture that Dawn gives with each use of it, in the order of setting_of.
++using TextureSettings = std::array<Known<int>, 7>;
++
++size_t setting_of(Enum what) noexcept {
++  switch (what) {
++  case GL_TEXTURE_BASE_LEVEL:
++    return 0;
++  case GL_TEXTURE_MAX_LEVEL:
++    return 1;
++  case GL_DEPTH_STENCIL_TEXTURE_MODE:
++    return 2;
++  default:
++    return what >= GL_TEXTURE_SWIZZLE_R && what <= GL_TEXTURE_SWIZZLE_A ? 3 + (what - GL_TEXTURE_SWIZZLE_R) : SIZE_MAX;
++  }
++}
++
++// What is known of the state of a context.
++struct State {
++  Known<Enum> unit;
++  std::array<Unit, MaxUnits> units;
++  std::array<Switch, 24> switches;
++  std::array<Color, MaxColors> colors;
++  std::array<Side, 2> sides; // front and back
++  std::array<std::array<Known<Piece>, MaxBindings>, 2> pieces; // of uniform and of storage buffers
++  Known<Name> program;
++  Known<Name> vertexArray;
++  Known<Name> plainElements; // the index buffer of Context::plainArray
++  Known<Bool> depthMask;
++  Known<Enum> depthFunction;
++  Known<Enum> frontFace;
++  Known<Enum> culledFace;
++  Known<Mask> sampleMask;
++  Known<std::array<int, 4>> viewport;
++  Known<std::array<int, 4>> scissor;
++  Known<std::array<uint32_t, 2>> depthRange; // the bits of its numbers, like the next one
++  Known<std::array<uint32_t, 4>> blendColor;
++
++  std::unordered_map<Name, TextureSettings> textures;
++  std::unordered_map<Name, std::array<Known<uint32_t>, MaxWords>> words; // the uniforms of a program
++};
++
++struct Context : State {
++  // The pipelines that read their vertices in the shader need no vertex array of their own, just one without
++  // attributes: this one is for all of them.
++  Name plainArray = 0;
++  std::unordered_set<Name> arraysWithAttributes;
++  Name askedArray = 0; // the one that Dawn has asked for: plainArray may be in its place
++  uint64_t lastTurn = 0;
++};
++
++std::mutex s_contextsMutex;
++std::unordered_map<void*, std::unique_ptr<Context>> s_contexts;
++// The one of this thread.
++thread_local Context* t_context = nullptr;
++// How many times a context was taken or let go.
++std::atomic_uint64_t s_turns{0};
++
++// Contexts share their textures, buffers and programs, and what another one does to them is seen only after they are
++// bound again. So what is known holds for as long as no other context has had a turn.
++void turn_of(Context& context) noexcept {
++  const uint64_t turn = s_turns.fetch_add(1, std::memory_order_relaxed) + 1;
++  if (context.lastTurn + 1 != turn) {
++    static_cast<State&>(context) = {};
++  }
++  context.lastTurn = turn;
++}
++
++// The driver's functions.
++struct {
++  unsigned (*makeCurrent)(void*, void*, void*, void*);
++  unsigned (*destroyContext)(void*, void*);
++  void (*activeTexture)(Enum);
++  void (*bindTexture)(Enum, Name);
++  void (*bindSampler)(Name, Name);
++  void (*texParameteri)(Enum, Enum, int);
++  void (*texParameterf)(Enum, Enum, float);
++  void (*texParameteriv)(Enum, Enum, const int*);
++  void (*texParameterfv)(Enum, Enum, const float*);
++  void (*texParameterIiv)(Enum, Enum, const int*);
++  void (*texParameterIuiv)(Enum, Enum, const unsigned*);
++  void (*deleteTextures)(Size, const Name*);
++  void (*deleteSamplers)(Size, const Name*);
++  void (*enable)(Enum);
++  void (*disable)(Enum);
++  void (*enablei)(Enum, unsigned);
++  void (*disablei)(Enum, unsigned);
++  void (*depthMask)(Bool);
++  void (*depthFunc)(Enum);
++  void (*depthRangef)(float, float);
++  void (*frontFace)(Enum);
++  void (*cullFace)(Enum);
++  void (*sampleMaski)(unsigned, Mask);
++  void (*viewport)(int, int, Size, Size);
++  void (*scissor)(int, int, Size, Size);
++  void (*colorMask)(Bool, Bool, Bool, Bool);
++  void (*colorMaski)(unsigned, Bool, Bool, Bool, Bool);
++  void (*blendColor)(float, float, float, float);
++  void (*blendFunc)(Enum, Enum);
++  void (*blendFuncSeparate)(Enum, Enum, Enum, Enum);
++  void (*blendFunci)(unsigned, Enum, Enum);
++  void (*blendFuncSeparatei)(unsigned, Enum, Enum, Enum, Enum);
++  void (*blendEquation)(Enum);
++  void (*blendEquationSeparate)(Enum, Enum);
++  void (*blendEquationi)(unsigned, Enum);
++  void (*blendEquationSeparatei)(unsigned, Enum, Enum);
++  void (*stencilMask)(Mask);
++  void (*stencilMaskSeparate)(Enum, Mask);
++  void (*stencilFunc)(Enum, int, Mask);
++  void (*stencilFuncSeparate)(Enum, Enum, int, Mask);
++  void (*stencilOp)(Enum, Enum, Enum);
++  void (*stencilOpSeparate)(Enum, Enum, Enum, Enum);
++  void (*useProgram)(Name);
++  void (*linkProgram)(Name);
++  void (*programBinary)(Name, Enum, const void*, Size);
++  void (*deleteProgram)(Name);
++  void (*uniform1ui)(int, unsigned);
++  void (*uniform1uiv)(int, Size, const unsigned*);
++  void (*programUniform1ui)(Name, int, unsigned);
++  void (*programUniform1uiv)(Name, int, Size, const unsigned*);
++  void (*genVertexArrays)(Size, Name*);
++  void (*bindVertexArray)(Name);
++  void (*enableVertexAttribArray)(unsigned);
++  void (*deleteVertexArrays)(Size, const Name*);
++  void (*bindBuffer)(Enum, Name);
++  void (*bindBufferBase)(Enum, unsigned, Name);
++  void (*bindBufferRange)(Enum, unsigned, Name, Offset, Offset);
++  void (*deleteBuffers)(Size, const Name*);
++} driver{};
++
++template <typename... Floats>
++auto bits(Floats... values) noexcept {
++  std::array<uint32_t, sizeof...(values)> result;
++  const std::array all{values...};
++  std::memcpy(result.data(), all.data(), sizeof(result));
++  return result;
++}
++
++size_t target_index(Enum target) noexcept {
++  return static_cast<size_t>(std::find(TextureTargets.begin(), TextureTargets.end(), target) - TextureTargets.begin());
++}
++
++// The contexts
++
++unsigned make_current(void* display, void* draw, void* read, void* handle) {
++  const unsigned made = driver.makeCurrent(display, draw, read, handle);
++  if (made == 0) {
++    return made;
++  }
++  Context* context = nullptr;
++  if (handle != nullptr) {
++    std::lock_guard lock{s_contextsMutex};
++    auto& each = s_contexts[handle];
++    if (each == nullptr) {
++      each = std::make_unique<Context>();
++    }
++    context = each.get();
++  }
++  if (Context* const before = t_context; before != nullptr && before != context) {
++    turn_of(*before);
++  }
++  if (context != nullptr) {
++    turn_of(*context);
++  }
++  t_context = context;
++  return made;
++}
++
++unsigned destroy_context(void* display, void* handle) {
++  {
++    std::lock_guard lock{s_contextsMutex};
++    if (const auto it = s_contexts.find(handle); it != s_contexts.end()) {
++      if (t_context == it->second.get()) {
++        t_context = nullptr;
++      }
++      s_contexts.erase(it);
++    }
++  }
++  return driver.destroyContext(display, handle);
++}
++
++// Textures
++
++void active_texture(Enum unit) {
++  if (t_context == nullptr || t_context->unit.changes(unit)) {
++    driver.activeTexture(unit);
++  }
++}
++
++// What is known of the unit that is being told, if it is known which one it is.
++Unit* current_unit() noexcept {
++  const Enum* unit = t_context != nullptr ? t_context->unit.value() : nullptr;
++  return unit != nullptr && *unit - GL_TEXTURE0 < MaxUnits ? &t_context->units[*unit - GL_TEXTURE0] : nullptr;
++}
++
++void bind_texture(Enum target, Name texture) {
++  Unit* unit = current_unit();
++  const size_t index = target_index(target);
++  if (unit == nullptr || index == TextureTargets.size() || unit->textures[index].changes(texture)) {
++    driver.bindTexture(target, texture);
++  }
++}
++
++void bind_sampler(Name unit, Name sampler) {
++  if (t_context == nullptr || unit >= MaxUnits || t_context->units[unit].sampler.changes(sampler)) {
++    driver.bindSampler(unit, sampler);
++  }
++}
++
++// The texture that is being told, if it is known.
++const Name* current_texture(Enum target) noexcept {
++  const Unit* unit = current_unit();
++  const size_t index = target_index(target);
++  return unit != nullptr && index != TextureTargets.size() ? unit->textures[index].value() : nullptr;
++}
++
++void tex_parameter(Enum target, Enum what, int value) {
++  const size_t setting = setting_of(what);
++  const Name* texture = setting != SIZE_MAX ? current_texture(target) : nullptr;
++  if (texture == nullptr || t_context->textures[*texture][setting].changes(value)) {
++    driver.texParameteri(target, what, value);
++  }
++}
++
++// The other ways of telling a texture something.
++void texture_unknown(Enum target) noexcept {
++  if (t_context != nullptr) {
++    if (const Name* texture = current_texture(target)) {
++      t_context->textures.erase(*texture);
++    } else {
++      t_context->textures.clear();
++    }
++  }
++}
++
++template <auto Real, typename Value>
++void tex_parameters(Enum target, Enum what, Value value) {
++  (driver.*Real)(target, what, value);
++  texture_unknown(target);
++}
++
++void delete_textures(Size count, const Name* names) {
++  if (t_context != nullptr) {
++    for (Size i = 0; i < count; ++i) {
++      for (auto& unit : t_context->units) {
++        for (auto& each : unit.textures) {
++          if (each.is(names[i])) {
++            each.changes(0); // OpenGL takes it out of where it was
++          }
++        }
++      }
++      t_context->textures.erase(names[i]);
++    }
++  }
++  driver.deleteTextures(count, names);
++}
++
++void delete_samplers(Size count, const Name* names) {
++  if (t_context != nullptr) {
++    for (Size i = 0; i < count; ++i) {
++      for (auto& unit : t_context->units) {
++        if (unit.sampler.is(names[i])) {
++          unit.sampler.changes(0);
++        }
++      }
++    }
++  }
++  driver.deleteSamplers(count, names);
++}
++
++// What is on or off
++
++bool switches(Enum what, bool on) noexcept {
++  if (t_context == nullptr) {
++    return true;
++  }
++  if (what == GL_BLEND) { // of all the colors at once
++    bool news = false;
++    for (auto& color : t_context->colors) {
++      news |= color.blends.changes(on);
++    }
++    return news;
++  }
++  for (auto& each : t_context->switches) {
++    if (each.what == what || each.what == 0) {
++      each.what = what;
++      return each.on.changes(on);
++    }
++  }
++  return true;
++}
++
++bool switches(Enum what, unsigned index, bool on) noexcept {
++  if (t_context == nullptr) {
++    return true;
++  }
++  if (what == GL_BLEND && index < MaxColors) {
++    return t_context->colors[index].blends.changes(on);
++  }
++  for (auto& each : t_context->switches) {
++    if (each.what == what) {
++      each.on.forget();
++    }
++  }
++  return true;
++}
++
++void enable(Enum what) {
++  if (switches(what, true)) {
++    driver.enable(what);
++  }
++}
++
++void disable(Enum what) {
++  if (switches(what, false)) {
++    driver.disable(what);
++  }
++}
++
++void enable_one(Enum what, unsigned index) {
++  if (switches(what, index, true)) {
++    driver.enablei(what, index);
++  }
++}
++
++void disable_one(Enum what, unsigned index) {
++  if (switches(what, index, false)) {
++    driver.disablei(what, index);
++  }
++}
++
++// Depth, faces and the rest of what there is one of
++
++template <auto Real, auto Field, typename Value>
++void single(Value value) {
++  if (t_context == nullptr || (t_context->*Field).changes(value)) {
++    (driver.*Real)(value);
++  }
++}
++
++template <auto Real, auto Field>
++void rectangle(int x, int y, Size width, Size height) {
++  if (t_context == nullptr || (t_context->*Field).changes({x, y, width, height})) {
++    (driver.*Real)(x, y, width, height);
++  }
++}
++
++void depth_range(float near, float far) {
++  if (t_context == nullptr || t_context->depthRange.changes(bits(near, far))) {
++    driver.depthRangef(near, far);
++  }
++}
++
++void sample_mask(unsigned word, Mask mask) {
++  if (t_context == nullptr || word != 0 || t_context->sampleMask.changes(mask)) {
++    driver.sampleMaski(word, mask);
++  }
++}
++
++void blend_color(float red, float green, float blue, float alpha) {
++  if (t_context == nullptr || t_context->blendColor.changes(bits(red, green, blue, alpha))) {
++    driver.blendColor(red, green, blue, alpha);
++  }
++}
++
++// The colors that are drawn to
++
++// Tells one of them something, or all of them: whether that is news for any.
++template <auto Field, typename Value>
++bool color_changes(const Value& value) noexcept {
++  if (t_context == nullptr) {
++    return true;
++  }
++  bool news = false;
++  for (auto& color : t_context->colors) {
++    news |= (color.*Field).changes(value);
++  }
++  return news;
++}
++
++template <auto Field, typename Value>
++bool color_changes(unsigned index, const Value& value) noexcept {
++  return t_context == nullptr || index >= MaxColors || (t_context->colors[index].*Field).changes(value);
++}
++
++unsigned channels(Bool red, Bool green, Bool blue, Bool alpha) noexcept {
++  return (red != 0 ? 1u : 0u) | (green != 0 ? 2u : 0u) | (blue != 0 ? 4u : 0u) | (alpha != 0 ? 8u : 0u);
++}
++
++void color_mask(Bool red, Bool green, Bool blue, Bool alpha) {
++  if (color_changes<&Color::mask>(channels(red, green, blue, alpha))) {
++    driver.colorMask(red, green, blue, alpha);
++  }
++}
++
++void color_mask_one(unsigned index, Bool red, Bool green, Bool blue, Bool alpha) {
++  if (color_changes<&Color::mask>(index, channels(red, green, blue, alpha))) {
++    driver.colorMaski(index, red, green, blue, alpha);
++  }
++}
++
++void blend_func(Enum source, Enum target) {
++  if (color_changes<&Color::factors>(std::array{source, target, source, target})) {
++    driver.blendFunc(source, target);
++  }
++}
++
++void blend_func_separate(Enum source, Enum target, Enum sourceAlpha, Enum targetAlpha) {
++  if (color_changes<&Color::factors>(std::array{source, target, sourceAlpha, targetAlpha})) {
++    driver.blendFuncSeparate(source, target, sourceAlpha, targetAlpha);
++  }
++}
++
++void blend_func_one(unsigned index, Enum source, Enum target) {
++  if (color_changes<&Color::factors>(index, std::array{source, target, source, target})) {
++    driver.blendFunci(index, source, target);
++  }
++}
++
++void blend_func_separate_one(unsigned index, Enum source, Enum target, Enum sourceAlpha, Enum targetAlpha) {
++  if (color_changes<&Color::factors>(index, std::array{source, target, sourceAlpha, targetAlpha})) {
++    driver.blendFuncSeparatei(index, source, target, sourceAlpha, targetAlpha);
++  }
++}
++
++void blend_equation(Enum equation) {
++  if (color_changes<&Color::equations>(std::array{equation, equation})) {
++    driver.blendEquation(equation);
++  }
++}
++
++void blend_equation_separate(Enum equation, Enum alpha) {
++  if (color_changes<&Color::equations>(std::array{equation, alpha})) {
++    driver.blendEquationSeparate(equation, alpha);
++  }
++}
++
++void blend_equation_one(unsigned index, Enum equation) {
++  if (color_changes<&Color::equations>(index, std::array{equation, equation})) {
++    driver.blendEquationi(index, equation);
++  }
++}
++
++void blend_equation_separate_one(unsigned index, Enum equation, Enum alpha) {
++  if (color_changes<&Color::equations>(index, std::array{equation, alpha})) {
++    driver.blendEquationSeparatei(index, equation, alpha);
++  }
++}
++
++// The stencil
++
++template <auto Field, typename Value>
++bool side_changes(Enum face, const Value& value) noexcept {
++  if (t_context == nullptr) {
++    return true;
++  }
++  bool news = false;
++  if (face == GL_FRONT || face == GL_FRONT_AND_BACK) {
++    news |= (t_context->sides[0].*Field).changes(value);
++  }
++  if (face == GL_BACK || face == GL_FRONT_AND_BACK) {
++    news |= (t_context->sides[1].*Field).changes(value);
++  }
++  return news;
++}
++
++void stencil_mask(Mask mask) {
++  if (side_changes<&Side::mask>(GL_FRONT_AND_BACK, mask)) {
++    driver.stencilMask(mask);
++  }
++}
++
++void stencil_mask_separate(Enum face, Mask mask) {
++  if (side_changes<&Side::mask>(face, mask)) {
++    driver.stencilMaskSeparate(face, mask);
++  }
++}
++
++void stencil_func(Enum function, int reference, Mask mask) {
++  if (side_changes<&Side::function>(GL_FRONT_AND_BACK, std::array{function, static_cast<unsigned>(reference), mask})) {
++    driver.stencilFunc(function, reference, mask);
++  }
++}
++
++void stencil_func_separate(Enum face, Enum function, int reference, Mask mask) {
++  if (side_changes<&Side::function>(face, std::array{function, static_cast<unsigned>(reference), mask})) {
++    driver.stencilFuncSeparate(face, function, reference, mask);
++  }
++}
++
++void stencil_op(Enum fails, Enum depthFails, Enum passes) {
++  if (side_changes<&Side::operations>(GL_FRONT_AND_BACK, std::array{fails, depthFails, passes})) {
++    driver.stencilOp(fails, depthFails, passes);
++  }
++}
++
++void stencil_op_separate(Enum face, Enum fails, Enum depthFails, Enum passes) {
++  if (side_changes<&Side::operations>(face, std::array{fails, depthFails, passes})) {
++    driver.stencilOpSeparate(face, fails, depthFails, passes);
++  }
++}
++
++// Programs and their uniforms
++
++void program_unknown(Name program) noexcept {
++  if (t_context != nullptr) {
++    t_context->words.erase(program);
++  }
++}
++
++void link_program(Name program) {
++  driver.linkProgram(program);
++  program_unknown(program);
++}
++
++void program_binary(Name program, Enum format, const void* data, Size size) {
++  driver.programBinary(program, format, data, size);
++  program_unknown(program);
++}
++
++void delete_program(Name program) {
++  if (t_context != nullptr && t_context->program.is(program)) {
++    t_context->program.forget(); // it stays in use until another one is, and then its name is free
++  }
++  program_unknown(program);
++  driver.deleteProgram(program);
++}
++
++// Whether any of these words of the program in use is news.
++bool words_change(int location, Size count, const unsigned* values) noexcept {
++  const Name* program = t_context != nullptr ? t_context->program.value() : nullptr;
++  if (program == nullptr || location < 0 || count < 0 || static_cast<size_t>(location) + static_cast<size_t>(count) > MaxWords) {
++    return true;
++  }
++  auto& words = t_context->words[*program];
++  bool news = false;
++  for (Size i = 0; i < count; ++i) {
++    news |= words[static_cast<size_t>(location + i)].changes(values[i]);
++  }
++  return news;
++}
++
++void uniform(int location, unsigned value) {
++  if (words_change(location, 1, &value)) {
++    driver.uniform1ui(location, value);
++  }
++}
++
++void uniforms(int location, Size count, const unsigned* values) {
++  if (words_change(location, count, values)) {
++    driver.uniform1uiv(location, count, values);
++  }
++}
++
++void program_uniform(Name program, int location, unsigned value) {
++  driver.programUniform1ui(program, location, value);
++  program_unknown(program);
++}
++
++void program_uniforms(Name program, int location, Size count, const unsigned* values) {
++  driver.programUniform1uiv(program, location, count, values);
++  program_unknown(program);
++}
++
++// Vertex arrays
++
++void use_vertex_array(Context& context, Name array) {
++  if (context.vertexArray.changes(array)) {
++    driver.bindVertexArray(array);
++  }
++}
++
++void bind_vertex_array(Name array) {
++  Context* const context = t_context;
++  if (context == nullptr) {
++    driver.bindVertexArray(array);
++    return;
++  }
++  context->askedArray = array;
++  if (array != 0 && !context->arraysWithAttributes.contains(array)) {
++    if (context->plainArray == 0) {
++      driver.genVertexArrays(1, &context->plainArray);
++    }
++    array = context->plainArray;
++  }
++  use_vertex_array(*context, array);
++}
++
++void enable_vertex_attribute(unsigned index) {
++  if (Context* const context = t_context; context != nullptr && context->askedArray != 0) {
++    context->arraysWithAttributes.insert(context->askedArray);
++    use_vertex_array(*context, context->askedArray);
++  }
++  driver.enableVertexAttribArray(index);
++}
++
++void delete_vertex_arrays(Size count, const Name* names) {
++  if (Context* const context = t_context) {
++    for (Size i = 0; i < count; ++i) {
++      context->arraysWithAttributes.erase(names[i]);
++      if (context->vertexArray.is(names[i])) {
++        context->vertexArray.changes(0);
++      }
++    }
++  }
++  driver.deleteVertexArrays(count, names);
++}
++
++// The index buffer is a part of the vertex array.
++void bind_buffer(Enum target, Name buffer) {
++  Context* const context = t_context;
++  if (target != GL_ELEMENT_ARRAY_BUFFER || context == nullptr || context->plainArray == 0 ||
++      !context->vertexArray.is(context->plainArray) || context->plainElements.changes(buffer)) {
++    driver.bindBuffer(target, buffer);
++  }
++}
++
++// Pieces of buffers
++
++bool piece_changes(Enum target, unsigned index, const Piece& piece) noexcept {
++  if (t_context == nullptr || index >= MaxBindings || (target != GL_UNIFORM_BUFFER && target != GL_SHADER_STORAGE_BUFFER)) {
++    return true;
++  }
++  return t_context->pieces[target == GL_UNIFORM_BUFFER ? 0 : 1][index].changes(piece);
++}
++
++void bind_buffer_base(Enum target, unsigned index, Name buffer) {
++  if (piece_changes(target, index, {buffer, 0, -1})) {
++    driver.bindBufferBase(target, index, buffer);
++  }
++}
++
++void bind_buffer_range(Enum target, unsigned index, Name buffer, Offset offset, Offset size) {
++  if (piece_changes(target, index, {buffer, offset, size})) {
++    driver.bindBufferRange(target, index, buffer, offset, size);
++  }
++}
++
++void delete_buffers(Size count, const Name* names) {
++  if (Context* const context = t_context) {
++    const auto deleted = [&](Name buffer) { return std::find(names, names + count, buffer) != names + count; };
++    for (auto& target : context->pieces) {
++      for (auto& each : target) {
++        if (const Piece* piece = each.value(); piece != nullptr && deleted(piece->buffer)) {
++          each.forget();
++        }
++      }
++    }
++    if (const Name* elements = context->plainElements.value(); elements != nullptr && deleted(*elements)) {
++      context->plainElements.forget();
++    }
++  }
++  driver.deleteBuffers(count, names);
++}
++
++// Every function that goes through here
++struct Entry {
++  std::string_view name;
++  Function* real;
++  Function instead;
++};
++
++template <typename F>
++Entry entry(std::string_view name, F*& real, std::type_identity_t<F>* instead) noexcept {
++  return {name, reinterpret_cast<Function*>(&real), reinterpret_cast<Function>(instead)};
++}
++
++using Driver = decltype(driver);
++
++const auto& entries() noexcept {
++  static const std::array all{
++      entry("eglMakeCurrent", driver.makeCurrent, make_current),
++      entry("eglDestroyContext", driver.destroyContext, destroy_context),
++      entry("glActiveTexture", driver.activeTexture, active_texture),
++      entry("glBindTexture", driver.bindTexture, bind_texture),
++      entry("glBindSampler", driver.bindSampler, bind_sampler),
++      entry("glTexParameteri", driver.texParameteri, tex_parameter),
++      entry("glTexParameterf", driver.texParameterf, tex_parameters<&Driver::texParameterf, float>),
++      entry("glTexParameteriv", driver.texParameteriv, tex_parameters<&Driver::texParameteriv, const int*>),
++      entry("glTexParameterfv", driver.texParameterfv, tex_parameters<&Driver::texParameterfv, const float*>),
++      entry("glTexParameterIiv", driver.texParameterIiv, tex_parameters<&Driver::texParameterIiv, const int*>),
++      entry("glTexParameterIuiv", driver.texParameterIuiv, tex_parameters<&Driver::texParameterIuiv, const unsigned*>),
++      entry("glDeleteTextures", driver.deleteTextures, delete_textures),
++      entry("glDeleteSamplers", driver.deleteSamplers, delete_samplers),
++      entry("glEnable", driver.enable, enable),
++      entry("glDisable", driver.disable, disable),
++      entry("glEnablei", driver.enablei, enable_one),
++      entry("glDisablei", driver.disablei, disable_one),
++      entry("glDepthMask", driver.depthMask, single<&Driver::depthMask, &State::depthMask, Bool>),
++      entry("glDepthFunc", driver.depthFunc, single<&Driver::depthFunc, &State::depthFunction, Enum>),
++      entry("glDepthRangef", driver.depthRangef, depth_range),
++      entry("glFrontFace", driver.frontFace, single<&Driver::frontFace, &State::frontFace, Enum>),
++      entry("glCullFace", driver.cullFace, single<&Driver::cullFace, &State::culledFace, Enum>),
++      entry("glSampleMaski", driver.sampleMaski, sample_mask),
++      entry("glViewport", driver.viewport, rectangle<&Driver::viewport, &State::viewport>),
++      entry("glScissor", driver.scissor, rectangle<&Driver::scissor, &State::scissor>),
++      entry("glColorMask", driver.colorMask, color_mask),
++      entry("glColorMaski", driver.colorMaski, color_mask_one),
++      entry("glBlendColor", driver.blendColor, blend_color),
++      entry("glBlendFunc", driver.blendFunc, blend_func),
++      entry("glBlendFuncSeparate", driver.blendFuncSeparate, blend_func_separate),
++      entry("glBlendFunci", driver.blendFunci, blend_func_one),
++      entry("glBlendFuncSeparatei", driver.blendFuncSeparatei, blend_func_separate_one),
++      entry("glBlendEquation", driver.blendEquation, blend_equation),
++      entry("glBlendEquationSeparate", driver.blendEquationSeparate, blend_equation_separate),
++      entry("glBlendEquationi", driver.blendEquationi, blend_equation_one),
++      entry("glBlendEquationSeparatei", driver.blendEquationSeparatei, blend_equation_separate_one),
++      entry("glStencilMask", driver.stencilMask, stencil_mask),
++      entry("glStencilMaskSeparate", driver.stencilMaskSeparate, stencil_mask_separate),
++      entry("glStencilFunc", driver.stencilFunc, stencil_func),
++      entry("glStencilFuncSeparate", driver.stencilFuncSeparate, stencil_func_separate),
++      entry("glStencilOp", driver.stencilOp, stencil_op),
++      entry("glStencilOpSeparate", driver.stencilOpSeparate, stencil_op_separate),
++      entry("glUseProgram", driver.useProgram, single<&Driver::useProgram, &State::program, Name>),
++      entry("glLinkProgram", driver.linkProgram, link_program),
++      entry("glProgramBinary", driver.programBinary, program_binary),
++      entry("glDeleteProgram", driver.deleteProgram, delete_program),
++      entry("glUniform1ui", driver.uniform1ui, uniform),
++      entry("glUniform1uiv", driver.uniform1uiv, uniforms),
++      entry("glProgramUniform1ui", driver.programUniform1ui, program_uniform),
++      entry("glProgramUniform1uiv", driver.programUniform1uiv, program_uniforms),
++      entry("glGenVertexArrays", driver.genVertexArrays, nullptr),
++      entry("glBindVertexArray", driver.bindVertexArray, bind_vertex_array),
++      entry("glEnableVertexAttribArray", driver.enableVertexAttribArray, enable_vertex_attribute),
++      entry("glDeleteVertexArrays", driver.deleteVertexArrays, delete_vertex_arrays),
++      entry("glBindBuffer", driver.bindBuffer, bind_buffer),
++      entry("glBindBufferBase", driver.bindBufferBase, bind_buffer_base),
++      entry("glBindBufferRange", driver.bindBufferRange, bind_buffer_range),
++      entry("glDeleteBuffers", driver.deleteBuffers, delete_buffers),
++  };
++  return all;
++}
++
++Finder s_systemFinder = nullptr;
++
++Function find(const char* name) {
++  const Function real = s_systemFinder(name);
++  if (real == nullptr) {
++    return nullptr;
++  }
++  for (const auto& each : entries()) {
++    if (each.name == name) {
++      *each.real = real;
++      return each.instead != nullptr ? each.instead : real;
++    }
++  }
++  return real;
++}
++
++} // namespace
++
++Finder in_front_of(Finder system) noexcept {
++  s_systemFinder = system;
++  return system != nullptr ? find : nullptr;
++}
++
++Finder finder() noexcept {
++  static const auto system = []() -> Finder {
++    for (const char* name : {"libEGL.so", "libEGL.so.1"}) {
++      if (SDL_SharedObject* library = SDL_LoadObject(name)) {
++        if (const auto found = SDL_LoadFunction(library, "eglGetProcAddress")) {
++          return reinterpret_cast<Finder>(found); // it stays loaded, as its functions are in use until the end
++        }
++        SDL_UnloadObject(library);
++      }
++    }
++    return nullptr;
++  }();
++  return in_front_of(system);
++}
++
++} // namespace aurora::webgpu::gl_calls
++
++#endif
+diff --git a/lib/webgpu/gl_calls.hpp b/lib/webgpu/gl_calls.hpp
+new file mode 100644
+index 0000000..3a7d623
+--- /dev/null
++++ b/lib/webgpu/gl_calls.hpp
+@@ -0,0 +1,15 @@
++#pragma once
++
++namespace aurora::webgpu::gl_calls {
++
++using Function = void (*)();
++using Finder = Function (*)(const char* name);
++
++// Where the OpenGL ES renderer gets the driver's functions from. The ones that set something pass on only what
++// changes (gl_calls.cpp). Null if the system has no OpenGL ES to give.
++Finder finder() noexcept;
++
++// The same over other functions than the system's, for the tests.
++Finder in_front_of(Finder system) noexcept;
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index a5cb245..39e268c 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -28,6 +28,7 @@
+ #include "../gfx/render_worker.hpp"
+ #include "../internal.hpp"
+ #include "../window.hpp"
++#include "gl_calls.hpp"
+ #include "gpu_prof.hpp"
+ #include "screen_turn.hpp"
+ 
+@@ -37,6 +38,9 @@
+ #include "../dawn/TracyPlatform.hpp"
+ #ifndef __MINGW32__
+ #include <dawn/native/DawnNative.h>
++#ifdef DAWN_ENABLE_BACKEND_OPENGLES
++#include <dawn/native/OpenGLBackend.h>
++#endif
+ #endif
+ #endif
+ 
+@@ -1236,12 +1240,20 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     return false;
+   }
+   {
+-    const wgpu::RequestAdapterOptions options{
++    wgpu::RequestAdapterOptions options{
+         .featureLevel = wgpu::FeatureLevel::Compatibility,
+         .powerPreference = wgpu::PowerPreference::HighPerformance,
+         .backendType = backend,
+         .compatibleSurface = g_surface,
+     };
++#if defined(DAWN_ENABLE_BACKEND_OPENGLES) && !defined(__MINGW32__)
++    dawn::native::opengl::RequestAdapterOptionsGetGLProc glFunctions;
++    glFunctions.getProc = backend == wgpu::BackendType::OpenGLES ? gl_calls::finder() : nullptr;
++    glFunctions.display = nullptr;
++    if (glFunctions.getProc != nullptr) {
++      options.nextInChain = &glFunctions;
++    }
++#endif
+     Log.info("Requesting adapter\n  Feature level: {}\n  Power preference: {}\n  Backend: {}\n  Compatible surface: {}",
+              magic_enum::enum_name(options.featureLevel), magic_enum::enum_name(options.powerPreference),
+              magic_enum::enum_name(options.backendType), static_cast<bool>(options.compatibleSurface));
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -115,6 +115,16 @@
+ target_include_directories(screen_pictures_tests PRIVATE ../lib)
+ target_link_libraries(screen_pictures_tests PRIVATE gtest gtest_main)
+ gtest_discover_tests(screen_pictures_tests)
++
++add_executable(gl_calls_tests
++  gl_calls_test.cpp
++  ../lib/webgpu/gl_calls.cpp
++)
++target_include_directories(gl_calls_tests PRIVATE ../lib)
++target_compile_definitions(gl_calls_tests PRIVATE DAWN_ENABLE_BACKEND_OPENGLES)
++target_link_libraries(gl_calls_tests PRIVATE gtest gtest_main ${AURORA_SDL3_TARGET})
++aurora_copy_runtime_dlls(gl_calls_tests)
++gtest_discover_tests(gl_calls_tests)
+ 
+ if (AURORA_ENABLE_GX)
+   # GX FIFO round-trip tests
+diff --git a/tests/gl_calls_test.cpp b/tests/gl_calls_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gl_calls_test.cpp
+@@ -0,0 +1,303 @@
++#include "webgpu/gl_calls.hpp"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <cstring>
++#include <string>
++#include <vector>
++
++namespace gl_calls = aurora::webgpu::gl_calls;
++
++namespace {
++constexpr unsigned TEXTURE0 = 0x84C0, TEXTURE_2D = 0x0DE1, BASE_LEVEL = 0x813C, MAX_LEVEL = 0x813D, MIN_FILTER = 0x2801;
++constexpr unsigned BLEND = 0x0BE2, SCISSOR_TEST = 0x0C11, DEPTH_TEST = 0x0B71;
++constexpr unsigned UNIFORM_BUFFER = 0x8A11, ARRAY_BUFFER = 0x8892, ELEMENT_ARRAY_BUFFER = 0x8893;
++constexpr unsigned char On = 1, Off = 0;
++constexpr unsigned FRONT = 0x0404, BACK = 0x0405, FRONT_AND_BACK = 0x0408, ALWAYS = 0x0207, LESS = 0x0201;
++
++// What reached the driver.
++std::vector<std::string> s_calls;
++unsigned s_names = 1000; // of what the driver makes
++
++template <typename... T>
++void note(const char* name, T... values) {
++  std::string call = name;
++  ((call += ' ' + std::to_string(static_cast<long long>(values))), ...);
++  s_calls.push_back(call);
++}
++
++#define DRIVER(name, parameters, ...)                                                                                  \
++  void name parameters { note(#name, ##__VA_ARGS__); }
++DRIVER(glActiveTexture, (unsigned unit), unit - TEXTURE0)
++DRIVER(glBindTexture, (unsigned, unsigned texture), texture)
++DRIVER(glBindSampler, (unsigned unit, unsigned sampler), unit, sampler)
++DRIVER(glTexParameteri, (unsigned, unsigned what, int value), what, value)
++DRIVER(glDeleteTextures, (int, const unsigned* names), names[0])
++DRIVER(glEnable, (unsigned what), what)
++DRIVER(glDisable, (unsigned what), what)
++DRIVER(glEnablei, (unsigned what, unsigned index), what, index)
++DRIVER(glDisablei, (unsigned what, unsigned index), what, index)
++DRIVER(glColorMask, (unsigned char r, unsigned char g, unsigned char b, unsigned char a), r, g, b, a)
++DRIVER(glColorMaski, (unsigned i, unsigned char r, unsigned char g, unsigned char b, unsigned char a), i, r, g, b, a)
++DRIVER(glStencilFuncSeparate, (unsigned face, unsigned f, int ref, unsigned mask), face, f, ref, mask)
++DRIVER(glViewport, (int x, int y, int w, int h), x, y, w, h)
++DRIVER(glUseProgram, (unsigned program), program)
++DRIVER(glLinkProgram, (unsigned program), program)
++DRIVER(glDeleteProgram, (unsigned program), program)
++DRIVER(glUniform1uiv, (int at, int count, const unsigned* v), at, count, v[0], count > 1 ? v[1] : 0)
++DRIVER(glBindVertexArray, (unsigned array), array)
++DRIVER(glEnableVertexAttribArray, (unsigned index), index)
++DRIVER(glDeleteVertexArrays, (int, const unsigned* names), names[0])
++DRIVER(glBindBuffer, (unsigned target, unsigned buffer), target, buffer)
++DRIVER(glBindBufferRange, (unsigned, unsigned i, unsigned b, std::ptrdiff_t at, std::ptrdiff_t size), i, b, at, size)
++DRIVER(glDeleteBuffers, (int, const unsigned* names), names[0])
++#undef DRIVER
++void glGenVertexArrays(int count, unsigned* names) {
++  for (int i = 0; i < count; ++i) {
++    names[i] = ++s_names;
++  }
++}
++unsigned eglMakeCurrent(void*, void*, void*, void*) { return 1; }
++
++gl_calls::Function system_function(const char* name) {
++#define FUNCTION(each)                                                                                                 \
++  if (std::strcmp(name, #each) == 0) {                                                                                 \
++    return reinterpret_cast<gl_calls::Function>(each);                                                                 \
++  }
++  FUNCTION(glActiveTexture)
++  FUNCTION(glBindTexture)
++  FUNCTION(glBindSampler)
++  FUNCTION(glTexParameteri)
++  FUNCTION(glDeleteTextures)
++  FUNCTION(glEnable)
++  FUNCTION(glDisable)
++  FUNCTION(glEnablei)
++  FUNCTION(glDisablei)
++  FUNCTION(glColorMask)
++  FUNCTION(glColorMaski)
++  FUNCTION(glStencilFuncSeparate)
++  FUNCTION(glViewport)
++  FUNCTION(glUseProgram)
++  FUNCTION(glLinkProgram)
++  FUNCTION(glDeleteProgram)
++  FUNCTION(glUniform1uiv)
++  FUNCTION(glGenVertexArrays)
++  FUNCTION(glBindVertexArray)
++  FUNCTION(glEnableVertexAttribArray)
++  FUNCTION(glDeleteVertexArrays)
++  FUNCTION(glBindBuffer)
++  FUNCTION(glBindBufferRange)
++  FUNCTION(glDeleteBuffers)
++  FUNCTION(eglMakeCurrent)
++#undef FUNCTION
++  return nullptr;
++}
++
++// The functions that Dawn would get, called with the driver's arguments.
++class GlCalls : public testing::Test {
++protected:
++  void SetUp() override {
++    m_find = gl_calls::in_front_of(system_function);
++    take(this); // a context that no other test had
++    s_calls.clear();
++  }
++
++  template <typename... T>
++  void call(const char* name, T... values) {
++    reinterpret_cast<void (*)(T...)>(m_find(name))(values...);
++  }
++
++  void take(void* context) {
++    reinterpret_cast<unsigned (*)(void*, void*, void*, void*)>(m_find("eglMakeCurrent"))(nullptr, nullptr, nullptr,
++                                                                                         context);
++  }
++
++  // How many calls reached the driver since the last time.
++  static size_t passed() {
++    const size_t count = s_calls.size();
++    s_calls.clear();
++    return count;
++  }
++
++  void bind(unsigned unit, unsigned texture) {
++    call("glActiveTexture", TEXTURE0 + unit);
++    call("glBindTexture", TEXTURE_2D, texture);
++  }
++
++private:
++  gl_calls::Finder m_find = nullptr;
++};
++} // namespace
++
++TEST_F(GlCalls, WhatDoesNotChangeStaysHere) {
++  for (int i = 0; i < 3; ++i) {
++    call("glViewport", 0, 0, 640, 480);
++    call("glEnable", SCISSOR_TEST);
++    call("glDisable", DEPTH_TEST);
++    call("glUseProgram", 7u);
++    call("glBindSampler", 3u, 5u);
++    call("glBindBufferRange", UNIFORM_BUFFER, 0u, 9u, std::ptrdiff_t{256}, std::ptrdiff_t{64});
++  }
++  EXPECT_EQ(passed(), 6u);
++  call("glViewport", 0, 0, 640, 481);
++  call("glDisable", SCISSOR_TEST);
++  call("glUseProgram", 8u);
++  call("glBindSampler", 4u, 5u);
++  call("glBindBufferRange", UNIFORM_BUFFER, 0u, 9u, std::ptrdiff_t{512}, std::ptrdiff_t{64});
++  EXPECT_EQ(passed(), 5u);
++}
++
++TEST_F(GlCalls, EachTextureKeepsItsSettings) {
++  for (int i = 0; i < 2; ++i) {
++    for (const unsigned texture : {11u, 12u}) {
++      bind(0, texture);
++      call("glTexParameteri", TEXTURE_2D, BASE_LEVEL, 0);
++      call("glTexParameteri", TEXTURE_2D, MAX_LEVEL, texture == 11u ? 0 : 5);
++    }
++  }
++  // The unit once, each texture twice, and its two settings the first time.
++  EXPECT_EQ(passed(), 1u + 4u + 4u);
++  // The same one in another unit has them too.
++  bind(1, 12);
++  call("glTexParameteri", TEXTURE_2D, MAX_LEVEL, 5);
++  EXPECT_EQ(passed(), 2u);
++  // What is not followed always goes on.
++  call("glTexParameteri", TEXTURE_2D, MIN_FILTER, 1);
++  call("glTexParameteri", TEXTURE_2D, MIN_FILTER, 1);
++  EXPECT_EQ(passed(), 2u);
++}
++
++TEST_F(GlCalls, ADeletedTextureIsForgotten) {
++  bind(0, 11);
++  call("glTexParameteri", TEXTURE_2D, MAX_LEVEL, 0);
++  const unsigned gone = 11;
++  call("glDeleteTextures", 1, &gone);
++  passed();
++  // Its name can be given to another.
++  bind(0, 11);
++  call("glTexParameteri", TEXTURE_2D, MAX_LEVEL, 0);
++  EXPECT_EQ(s_calls, (std::vector<std::string>{"glBindTexture 11", "glTexParameteri 33085 0"}));
++}
++
++TEST_F(GlCalls, AllColorsAtOnceAndOneByOne) {
++  call("glColorMask", On, On, On, On);
++  call("glColorMaski", 0u, On, On, On, On);
++  EXPECT_EQ(passed(), 1u);
++  call("glColorMaski", 0u, On, On, On, Off);
++  EXPECT_EQ(passed(), 1u);
++  call("glColorMask", On, On, On, On); // one of them is different
++  EXPECT_EQ(passed(), 1u);
++  call("glEnable", BLEND);
++  call("glEnablei", BLEND, 2u);
++  EXPECT_EQ(passed(), 1u);
++  call("glDisablei", BLEND, 2u);
++  call("glEnable", BLEND);
++  EXPECT_EQ(passed(), 2u);
++}
++
++TEST_F(GlCalls, TheStencilHasTwoSides) {
++  call("glStencilFuncSeparate", BACK, ALWAYS, 0, ~0u);
++  call("glStencilFuncSeparate", FRONT, ALWAYS, 0, ~0u);
++  call("glStencilFuncSeparate", FRONT_AND_BACK, ALWAYS, 0, ~0u);
++  EXPECT_EQ(passed(), 2u);
++  call("glStencilFuncSeparate", FRONT, LESS, 0, ~0u);
++  call("glStencilFuncSeparate", BACK, ALWAYS, 0, ~0u);
++  EXPECT_EQ(passed(), 1u);
++}
++
++TEST_F(GlCalls, EachProgramKeepsItsUniforms) {
++  const std::array<unsigned, 2> a{1, 2}, b{1, 3};
++  call("glUseProgram", 7u);
++  call("glUniform1uiv", 0, 2, a.data());
++  call("glUseProgram", 8u);
++  call("glUniform1uiv", 0, 2, b.data());
++  EXPECT_EQ(passed(), 4u);
++  call("glUseProgram", 7u);
++  call("glUniform1uiv", 0, 2, a.data());
++  EXPECT_EQ(passed(), 1u);
++  call("glUniform1uiv", 0, 2, b.data());
++  EXPECT_EQ(passed(), 1u);
++  call("glLinkProgram", 7u); // which clears them
++  call("glUniform1uiv", 0, 2, b.data());
++  EXPECT_EQ(passed(), 2u);
++}
++
++// Another context may have changed the textures and programs that both share, and what it did shows after they are
++// bound again.
++TEST_F(GlCalls, AfterAnotherContextNothingIsKnown) {
++  int other = 0;
++  const auto set = [this] {
++    bind(0, 11);
++    call("glTexParameteri", TEXTURE_2D, MAX_LEVEL, 0);
++    call("glUseProgram", 7u);
++  };
++  set();
++  EXPECT_EQ(passed(), 4u);
++  take(nullptr);
++  take(this);
++  set();
++  EXPECT_EQ(passed(), 0u);
++  take(&other);
++  take(this);
++  set();
++  EXPECT_EQ(passed(), 4u);
++}
++
++TEST_F(GlCalls, OneVertexArrayForAllThatHaveNoAttributes) {
++  std::array<unsigned, 3> arrays{};
++  call("glGenVertexArrays", 3, arrays.data());
++  // The third one has attributes, as ImGui's.
++  call("glBindVertexArray", arrays[2]);
++  call("glEnableVertexAttribArray", 0u);
++  passed();
++
++  call("glBindVertexArray", arrays[0]);
++  call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
++  ASSERT_EQ(s_calls.size(), 2u);
++  const std::string shared = s_calls[0];
++  EXPECT_NE(shared, "glBindVertexArray " + std::to_string(arrays[0]));
++  passed();
++  call("glBindVertexArray", arrays[1]);
++  call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
++  EXPECT_EQ(passed(), 0u);
++
++  call("glBindVertexArray", arrays[2]);
++  call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 22u);
++  EXPECT_EQ(s_calls, (std::vector<std::string>{"glBindVertexArray " + std::to_string(arrays[2]), "glBindBuffer 34963 22"}));
++  passed();
++  // The shared one still has its own index buffer.
++  call("glBindVertexArray", arrays[0]);
++  call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
++  EXPECT_EQ(s_calls, std::vector<std::string>{shared});
++}
++
++TEST_F(GlCalls, ADeletedBufferIsForgotten) {
++  unsigned array = 0;
++  call("glGenVertexArrays", 1, &array);
++  call("glBindVertexArray", array);
++  call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
++  call("glBindBufferRange", UNIFORM_BUFFER, 1u, 21u, std::ptrdiff_t{0}, std::ptrdiff_t{64});
++  const unsigned gone = 21;
++  call("glDeleteBuffers", 1, &gone);
++  passed();
++  call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
++  call("glBindBufferRange", UNIFORM_BUFFER, 1u, 21u, std::ptrdiff_t{0}, std::ptrdiff_t{64});
++  EXPECT_EQ(passed(), 2u);
++}
++
++TEST_F(GlCalls, WithoutAContextEverythingGoesOn) {
++  take(nullptr);
++  for (int i = 0; i < 2; ++i) {
++    call("glUseProgram", 7u);
++    call("glBindBuffer", ARRAY_BUFFER, 3u);
++  }
++  EXPECT_EQ(passed(), 4u);
++}
++
++TEST_F(GlCalls, AFunctionTheDriverLacksIsNotThere) {
++  EXPECT_EQ(gl_calls::in_front_of(system_function)("glBlendFuncSeparatei"), nullptr);
++  EXPECT_EQ(gl_calls::in_front_of(nullptr), nullptr);
++}

@@ -336,6 +336,16 @@ explícita en lugar de tramos:
   «PowerVR» en el nombre): en un Moto G54 (Dimensity 7020, PowerVR
   BXM-8-256) Vulkan perdía casi todas las texturas, la imagen parpadeaba y
   luego quedaba negra, y el mismo teléfono corre bien el juego en Dolphin.
+- `patches/wiicompiled/aurora-gl-calls.patch`: con OpenGL ES, al controlador de la tarjeta solo le
+  llega lo que cambia (`lib/webgpu/gl_calls.cpp`). Dawn se lo vuelve a decir todo en cada pipeline y
+  en cada textura: en la granja eran unas 7900 llamadas por imagen para 560 dibujos, y un tercio de
+  ellas, los mismos seis ajustes de cada textura. El controlador de un teléfono las repasa en el
+  procesador: con 120 FPS elegidos, una AYN Thor gastaba ahí 32 de cada 33 ms, con la tarjeta
+  trabajando a medias. Dawn deja que se le den las funciones de OpenGL
+  (`RequestAdapterOptionsGetGLProc`); las de aurora recuerdan lo último que se dijo en cada contexto
+  y pasan solo lo que es distinto, unas 2000. Lo que no se sabe siempre pasa: un contexto nuevo, o uno
+  después de que otro tocó lo que comparten. Y las pipelines sin atributos de vértices, que son todas
+  las del juego, usan un mismo *vertex array* en lugar de uno cada una.
 - `patches/wiicompiled/aurora-renderer-check.patch` y
   `patches/wiicompiled/runtime-renderer-check.patch` son la red de seguridad
   de la elección automática, en todas las plataformas. Cuando la elección
@@ -1515,6 +1525,15 @@ instead of stretches:
   a Moto G54 (Dimensity 7020, PowerVR BXM-8-256) Vulkan lost most textures,
   the picture flashed and then went black, and the same phone runs the game
   fine in Dolphin.
+- `patches/wiicompiled/aurora-gl-calls.patch`: with OpenGL ES, the graphics driver is only told what
+  changes (`lib/webgpu/gl_calls.cpp`). Dawn tells it everything again for each pipeline and each
+  texture: on the farm that was some 7900 calls a picture for 560 draws, a third of them the same six
+  settings of each texture. A phone's driver goes over them on the processor: with 120 FPS chosen, an
+  AYN Thor spent 32 of every 33 ms there, with the card half idle. Dawn lets whoever uses it hand it
+  OpenGL's functions (`RequestAdapterOptionsGetGLProc`); aurora's remember what each context was last
+  told and pass on only what is different, some 2000. What is not known always goes on: a new context,
+  or one after another touched what they share. And the pipelines without vertex attributes, which are
+  all of the game's, use one vertex array between them instead of one each.
 - `patches/wiicompiled/aurora-renderer-check.patch` and
   `patches/wiicompiled/runtime-renderer-check.patch` are the automatic
   renderer choice's safety net, on every platform. When the automatic choice
