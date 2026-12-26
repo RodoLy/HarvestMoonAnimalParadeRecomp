@@ -1,0 +1,153 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index bf6184f..6739d64 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -790,6 +790,42 @@ auto attr_address(const AttrConfig& mapping, GXAttr attr, std::string_view vidx,
+   return {fmt::format("imm.vtx_start + {} * {}u + {}u", vidx, vtxStride, dlOffset + within), "vbuf"sv, false};
+ }
+ 
++// Two or three whole words in a row, for whole_word_load.
++//
++// When they are held inside the buffer all at once a card can read them as one, which on an Adreno 740 takes a tenth
++// off the scene. But the drivers of some Adreno cards got the vertices wrong when they were left to join their reads
++// (see load_word below), so on those each word is held on its own. The 740 is the one where the pictures were
++// compared, with Vulkan.
++std::string_view aligned_vector_reads() noexcept {
++  const auto& card = webgpu::g_adapterInfo;
++  const bool together = !webgpu::is_adreno(card) || (webgpu::adreno_model(card) == 740 &&
++                                                     card.backendType == wgpu::BackendType::Vulkan);
++  if (together) {
++    return R"""(fn aligned_f32_2(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec2f {
++  let first = min(word_idx, arrayLength(p) - 2u);
++  return bitcast<vec2f>(vec2u(bswap32(p[first], le), bswap32(p[first + 1u], le)));
++}
++
++fn aligned_f32_3(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec3f {
++  let first = min(word_idx, arrayLength(p) - 3u);
++  return bitcast<vec3f>(vec3u(bswap32(p[first], le), bswap32(p[first + 1u], le), bswap32(p[first + 2u], le)));
++}
++)"""sv;
++  }
++  return R"""(fn aligned_f32_2(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec2f {
++  return vec2f(aligned_f32_1(p, word_idx, le), aligned_f32_1(p, word_idx + 1u, le));
++}
++
++fn aligned_f32_3(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec3f {
++  return vec3f(
++    aligned_f32_1(p, word_idx, le),
++    aligned_f32_1(p, word_idx + 1u, le),
++    aligned_f32_1(p, word_idx + 2u, le),
++  );
++}
++)"""sv;
++}
++
+ // The same for what is made of whole words that start where a word does, as nearly all of a model is: each one is
+ // read as it is, instead of being looked for in two. A phone's card feels it, because it goes through a vertex
+ // again for every tile of the picture its triangle is in. Nothing if the attribute is something else.
+@@ -2284,18 +2320,7 @@ fn aligned_f32_1(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> f32 {{
+   return bitcast<f32>(bswap32(aligned_word(p, word_idx), le));
+ }}
+ 
+-fn aligned_f32_2(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec2f {{
+-  return vec2f(aligned_f32_1(p, word_idx, le), aligned_f32_1(p, word_idx + 1u, le));
+-}}
+-
+-fn aligned_f32_3(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec3f {{
+-  return vec3f(
+-    aligned_f32_1(p, word_idx, le),
+-    aligned_f32_1(p, word_idx + 1u, le),
+-    aligned_f32_1(p, word_idx + 2u, le),
+-  );
+-}}
+-
++{12}
+ fn fetch_f32_1(p: ptr<storage, array<u32>>, byte_off: u32, le: bool) -> f32 {{
+   return raw_fetch_f32_1(p, byte_off, le);
+ }}
+@@ -2414,7 +2439,8 @@ fn fs_main(in: VertexOutput) -> {10} {{{6}{5}{11}
+ }}
+ )""",
+                   uniBufAttrs, texBindings, vtxOutAttrs, vtxInAttrs, vtxXfrAttrs, fragmentFn, fragmentFnPre,
+-                  vtxXfrAttrsPre, uniformPre, fragmentOutput, fragmentOutputType, fragmentReturn);
++                  vtxXfrAttrsPre, uniformPre, fragmentOutput, fragmentOutputType, fragmentReturn,
++                  aligned_vector_reads());
+   if (dstAlphaMode == DstAlphaMode::DualSource) {
+     shaderSource.insert(0, "enable dual_source_blending;\n");
+   }
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index a599ad8..e2c4703 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1094,30 +1094,39 @@ void forget_renderer_failures() {
+   write_renderer_check();
+ }
+ 
+-#ifdef ANDROID
+-namespace {
+-// An Adreno of the 7xx series (Adreno 710 to 750: Snapdragon 7s Gen 2, 8 Gen 1, 8+ Gen 1, 7+ Gen 2,
+-// 8 Gen 2, 8 Gen 3...), from the name its driver gives, as "Adreno (TM) 730".
+-bool is_adreno_7xx(const wgpu::AdapterInfo& info) {
+-  constexpr uint32_t QualcommPciVendorId = 0x5143;
+-  if (info.vendorID != QualcommPciVendorId || info.device.IsUndefined()) {
+-    return false;
++uint32_t adreno_model(const wgpu::AdapterInfo& info) noexcept {
++  if (info.device.IsUndefined()) {
++    return 0;
+   }
+   const std::string_view name{info.device.data, info.device.length};
+   const size_t adreno = name.find("Adreno");
+-  if (adreno == std::string_view::npos) {
+-    return false;
+-  }
+-  const size_t digits = name.find_first_of("0123456789", adreno);
+-  if (digits == std::string_view::npos || digits + 3 > name.size()) {
+-    return false;
++  const size_t digits = adreno != std::string_view::npos ? name.find_first_of("0123456789", adreno) : adreno;
++  if (digits == std::string_view::npos) {
++    return 0;
+   }
+-  int model = 0;
++  uint32_t model = 0;
+   size_t i = digits;
+   for (; i < name.size() && i < digits + 4 && name[i] >= '0' && name[i] <= '9'; ++i) {
+-    model = model * 10 + (name[i] - '0');
++    model = model * 10 + static_cast<uint32_t>(name[i] - '0');
+   }
+-  return i - digits == 3 && model >= 700 && model <= 799;
++  return i - digits == 3 ? model : 0;
++}
++
++bool is_adreno(const wgpu::AdapterInfo& info) noexcept {
++  constexpr uint32_t QualcommPciVendorId = 0x5143;
++  constexpr uint32_t QualcommAcpiVendorId = 0x4D4F4351; // "QCOM"
++  return info.vendorID == QualcommPciVendorId || info.vendorID == QualcommAcpiVendorId ||
++         (!info.device.IsUndefined() &&
++          std::string_view{info.device.data, info.device.length}.find("Adreno") != std::string_view::npos);
++}
++
++#ifdef ANDROID
++namespace {
++// An Adreno of the 7xx series (Adreno 710 to 750: Snapdragon 7s Gen 2, 8 Gen 1, 8+ Gen 1, 7+ Gen 2,
++// 8 Gen 2, 8 Gen 3...).
++bool is_adreno_7xx(const wgpu::AdapterInfo& info) {
++  const uint32_t model = adreno_model(info);
++  return is_adreno(info) && model >= 700 && model <= 799;
+ }
+ 
+ // An Imagination PowerVR GPU (MediaTek Dimensity 7020 and 6000-series phones such as the Moto G54,
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index a32ef99..f9c9686 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -67,6 +67,10 @@ extern wgpu::RenderPipeline g_CopyPremultipliedAlphaPipeline;
+ extern wgpu::BindGroup g_CopyBindGroup;
+ extern wgpu::Instance g_instance;
+ extern wgpu::AdapterInfo g_adapterInfo;
++// Whether a card is a Qualcomm Adreno, and which one when its driver tells by three digits, as in "Adreno (TM) 740".
++// Otherwise 0.
++bool is_adreno(const wgpu::AdapterInfo& info) noexcept;
++uint32_t adreno_model(const wgpu::AdapterInfo& info) noexcept;
+ // The graphics card's own memory in bytes, as its driver tells it; 0 when it does not (OpenGL).
+ extern uint64_t g_cardMemory;
+ extern bool g_hasCoreFeatures;

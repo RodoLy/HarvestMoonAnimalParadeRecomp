@@ -601,6 +601,14 @@ explícita en lugar de tramos:
   (`lit_together`, en `lib/gx/shader_info.hpp`) pasa una sola vez por las de los dos, y cada
   luz lleva anotado para cuál es.
   En una AYN Thor a 3x son 0.1 ms menos por imagen.
+- `patches/wiicompiled/aurora-joined-vertex-reads.patch`: los números de un vértice que van
+  seguidos, como las tres coordenadas de su posición, se leen juntos. Cada uno se mantenía
+  dentro del búfer por su cuenta, y así la tarjeta tenía que leerlos de uno en uno; si se
+  mantienen dentro todos a la vez, los lee como uno solo (`aligned_vector_reads`).
+  En una AYN Thor a 3x son 0.14 ms menos por imagen.
+  Los controladores de algunas tarjetas Adreno sacaban los vértices de su lugar cuando se les
+  dejaba juntar lecturas, así que en ellas solo se hace en la 740 con Vulkan, donde se
+  compararon las imágenes.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1659,6 +1667,13 @@ instead of stretches:
   (`lit_together`, in `lib/gx/shader_info.hpp`) it goes once through those of both, and each
   light says which it is for.
   On an AYN Thor at 3x it takes 0.1 ms off each picture.
+- `patches/wiicompiled/aurora-joined-vertex-reads.patch`: the numbers of a vertex that come in
+  a row, such as the three coordinates of its position, are read together. Each was held
+  inside the buffer on its own, so the card had to read them one by one; held inside all at
+  once, it reads them as one (`aligned_vector_reads`).
+  On an AYN Thor at 3x it takes 0.14 ms off each picture.
+  The drivers of some Adreno cards put vertices out of place when they were left to join reads, so among those it
+  is only done on the 740 with Vulkan, where the pictures were compared.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
