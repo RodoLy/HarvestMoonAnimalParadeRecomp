@@ -650,6 +650,13 @@ explícita en lugar de tramos:
   ochocientos en cada imagen: hay menos que escribir, menos que mandar a la tarjeta y menos que
   ella tiene que leer. Las imágenes intermedias mueven las mismas matrices que antes, cada una
   en su nuevo lugar.
+- `patches/wiicompiled/aurora-hidden-draws.patch`: lo que otro dibujo tapa después tampoco se
+  dibuja cuando es solo una parte de la imagen. Para el brillo de las luces el juego va
+  haciendo la imagen cada vez más chica en una esquina de la suya, cada una encima de la
+  anterior, y copia todas. Las pasadas que vuelven a dibujar lo que la imagen ya tenía
+  (`worth_drawing_again`) las dibujaban una sobre otra para que se viera la última. Ahora, en
+  las pasadas de pocos dibujos, se anota por dónde va cada uno (`DrawPlace`) y se quitan los
+  que no dejan nada a la vista en la parte que se va a usar (`forget_hidden_draws`).
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1755,6 +1762,13 @@ instead of stretches:
   eight hundred of them in each picture: there is less to write, less to send to the card and
   less for it to read. The inserted pictures move the same matrices as before, each in its new
   place.
+- `patches/wiicompiled/aurora-hidden-draws.patch`: what a later draw hides is not drawn
+  either when it is only a part of the picture. For the glow of the lights the game makes the
+  picture smaller and smaller in a corner of its own, each one over the one before, and copies
+  all of them. The passes that draw again what the picture had (`worth_drawing_again`) drew
+  them one over another for the last one to be seen. Now, in the passes with few draws, it is
+  noted where each one goes (`DrawPlace`), and those that leave nothing in sight in the part
+  that is going to be used are taken out (`forget_hidden_draws`).
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

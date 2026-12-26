@@ -1,0 +1,737 @@
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index 2d2430a..6f26e57 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -5,6 +5,7 @@
+ #include "tex_palette_conv.hpp"
+ #include "texture.hpp"
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
+@@ -57,6 +58,54 @@ struct Command {
+ 
+ using CommandList = std::vector<Command>;
+ 
++// A part of the picture as the card is told it, which can be in the middle of a pixel.
++struct PictureRect {
++  float left = 0.f;
++  float top = 0.f;
++  float right = 0.f;
++  float bottom = 0.f;
++
++  bool empty() const noexcept { return left >= right || top >= bottom; }
++  bool contains(const PictureRect& other) const noexcept {
++    return left <= other.left && top <= other.top && right >= other.right && bottom >= other.bottom;
++  }
++  bool touches(const PictureRect& other) const noexcept {
++    return left < other.right && other.left < right && top < other.bottom && other.top < bottom;
++  }
++  PictureRect within(const PictureRect& other) const noexcept {
++    return {std::max(left, other.left), std::max(top, other.top), std::min(right, other.right),
++            std::min(bottom, other.bottom)};
++  }
++};
++
++// Where one of the game's draws goes, or a clear of a part, to find the ones that others hide (see
++// forget_hidden_draws).
++struct DrawPlace {
++  uint32_t command = 0;
++  // All it can touch; and what it touches if it stays where the game put it, which is not known while it is held
++  // (see hold_wide_draw).
++  PictureRect reach;
++  PictureRect placed;
++  bool held = false;
++  // The part of that where nothing shows through it: all of it, or none.
++  PictureRect solid;
++  // What it writes besides the colour, and whether it goes by the depth that is there.
++  bool writesAlpha = false;
++  bool writesDepth = false;
++  bool readsDepth = false;
++  // A clear leaves nothing of the depth either, when it writes it.
++  bool clears = false;
++  // `reach` in whole pixels.
++  ClipRect part{};
++};
++
++// A texture of one of the game's copies, and the first command that reads it (each of them, while the pass knows the
++// places of its draws).
++struct CopyRead {
++  const TextureRef* texture = nullptr;
++  uint32_t command = 0;
++};
++
+ struct RenderPass {
+   struct ColorAttachment {
+     ColorAttachmentSemantic semantic = ColorAttachmentSemantic::Auxiliary;
+@@ -123,7 +172,7 @@ struct RenderPass {
+   // of them through a palette, in a texture that is made again along with the copy).
+   uint32_t drawCount = 0;
+   uint32_t vertexCount = 0;
+-  std::vector<const TextureRef*> copiesRead;
++  std::vector<CopyRead> copiesRead;
+   bool readsPalette = false;
+   // Something that only its own code knows how to draw is in it.
+   bool hasCustomDraws = false;
+@@ -139,6 +188,9 @@ struct RenderPass {
+   // own draws did. That takes that they only wrote the colour.
+   enum class Covers : uint8_t { Nothing, Start, All } covers = Covers::Nothing;
+   bool onlyColor = true;
++  // Where each of its draws goes, while they are few and all of them the game's.
++  std::vector<DrawPlace> places;
++  bool knowsPlaces = true;
+   // It draws straight into the texture of its copy, with a depth of its own: there is nothing to copy, and
+   // the game's picture is left as it was.
+   bool straight = false;
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 4bdb71a..9640e46 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -91,6 +91,8 @@ struct FrameRecorder {
+   bool suppressRenderWorker = false;
+   bool normalRequested = false;
+   PictureState picture;
++  // The draw that is about to be recorded, once note_draw_reach has told of it.
++  std::optional<DrawPlace> place;
+ #ifdef AURORA_GFX_DEBUG_GROUPS
+   std::vector<std::string> debugGroupStack;
+ #endif
+@@ -526,11 +528,13 @@ void follow_clear(ClearRequest& request) noexcept {
+     }
+   }
+   if (request.alpha) {
+-    if (request.whole ||
+-        (request.colorValue.w() == picture.color.w() && covers(request.rect, picture.alphaDrawn))) {
++    const bool same = request.colorValue.w() == picture.color.w();
++    if (same && picture.alphaDrawn.width == 0) {
++      request.alpha = false;  // nobody has written any since the last clear
++    } else if (request.whole || (same && covers(request.rect, picture.alphaDrawn))) {
+       picture.color = {picture.color.x(), picture.color.y(), picture.color.z(), request.colorValue.w()};
+       picture.alphaDrawn = {};
+-    } else if (request.colorValue.w() != picture.color.w()) {
++    } else if (!same) {
+       picture.alphaDrawn = both(picture.alphaDrawn, request.rect);
+     }
+   }
+@@ -600,7 +604,56 @@ bool starts_from_nothing(const RenderPass& pass) noexcept {
+ }
+ 
+ bool reads_copy(const RenderPass& pass, const TextureRef& texture) noexcept {
+-  return std::ranges::find(pass.copiesRead, &texture) != pass.copiesRead.end();
++  return std::ranges::find(pass.copiesRead, &texture, &CopyRead::texture) != pass.copiesRead.end();
++}
++
++// Takes out the draws among the first `count` commands that `gone` says, and the viewports and scissors that none of
++// the ones left is drawn with.
++template <typename Gone>
++void take_out_draws(RenderPass& pass, uint32_t count, Gone&& gone) {
++  constexpr uint32_t Out = UINT32_MAX;
++  std::vector<uint32_t> places(pass.commands.size());
++  bool setsViewport = false;
++  bool setsScissor = false;
++  for (uint32_t i = static_cast<uint32_t>(pass.commands.size()); i-- != 0;) {
++    const auto type = pass.commands[i].type;
++    bool out = false;
++    if (type == CommandType::SetViewport) {
++      out = std::exchange(setsViewport, true);
++    } else if (type == CommandType::SetScissor) {
++      out = std::exchange(setsScissor, true);
++    } else if (i < count) {
++      out = gone(i);
++    }
++    if (!out && type != CommandType::SetViewport && type != CommandType::SetScissor) {
++      setsViewport = setsScissor = false;
++    }
++    places[i] = out ? Out : 0;
++  }
++  uint32_t kept = 0;
++  uint32_t repeated = 0;
++  for (uint32_t i = 0; i < places.size(); ++i) {
++    if (places[i] == Out) {
++      continue;
++    }
++    if (kept != i) {
++      pass.commands[kept] = std::move(pass.commands[i]);
++    }
++    places[i] = kept++;
++    repeated += i < pass.repeatedCommands ? 1 : 0;
++  }
++  pass.commands.erase(pass.commands.begin() + kept, pass.commands.end());
++  pass.repeatedCommands = repeated;
++  if (pass.knowsPlaces) {
++    const auto follow = [&](auto& list) {
++      std::erase_if(list, [&](const auto& each) { return places[each.command] == Out; });
++      for (auto& each : list) {
++        each.command = places[each.command];
++      }
++    };
++    follow(pass.places);
++    follow(pass.copiesRead);
++  }
+ }
+ 
+ // One of the pass's own draws hides all there was: it starts from nothing, as the frame does, and with that draw.
+@@ -608,17 +661,7 @@ void forget_hidden_start(RenderPass& pass) {
+   if (!pass.hidesStart) {
+     return;
+   }
+-  const auto hiddenEnd = pass.commands.begin() + pass.hiddenCommands;
+-  // The viewport and the scissor that were set last go on.
+-  CommandList still;
+-  for (const auto type : {CommandType::SetViewport, CommandType::SetScissor}) {
+-    const auto last = std::find_if(std::make_reverse_iterator(hiddenEnd), pass.commands.rend(),
+-                                   [type](const Command& command) { return command.type == type; });
+-    if (last != pass.commands.rend()) {
+-      still.push_back(*last);
+-    }
+-  }
+-  pass.commands.erase(std::ranges::copy(still, pass.commands.begin()).out, hiddenEnd);
++  take_out_draws(pass, pass.hiddenCommands, [](uint32_t) { return true; });
+   pass.repeatedCommands = 0;
+   pass.hiddenCommands = 0;
+   auto& color = pass.colorAttachments[SceneColorAttachmentIndex];
+@@ -626,6 +669,81 @@ void forget_hidden_start(RenderPass& pass) {
+   color.clearValue = g_recorder.picture.color;
+ }
+ 
++// Keeps the place of the draw that is about to be recorded, while they are few.
++void keep_place(RenderPass& pass) {
++  constexpr size_t kFewPlaces = 48;
++  pass.knowsPlaces = pass.knowsPlaces && pass.followed && g_recorder.place && pass.places.size() < kFewPlaces;
++  if (pass.knowsPlaces) {
++    g_recorder.place->command = static_cast<uint32_t>(pass.commands.size());
++    pass.places.push_back(*g_recorder.place);
++  } else {
++    pass.places.clear();
++  }
++  g_recorder.place.reset();
++}
++
++// Takes out the draws that a later one of the pass leaves nothing in sight of, in the part of the picture that is
++// looked at. `depthStays`: somebody needs the depth they leave, too.
++//
++// A game that makes a picture smaller and smaller does it in a corner of this one, over what it left there before,
++// and copies each of them from it. The passes that go on with the picture by drawing again what it had would draw all
++// of them each time, one over another.
++void forget_hidden_draws(RenderPass& pass, const PictureRect& looked, bool depthStays) {
++  if (!pass.knowsPlaces || pass.places.empty()) {
++    return;
++  }
++  // Of the draws after the one that is looked at: what they hide of the colour, and of the alpha too when they write
++  // it; what they clear of the depth; and where they go by the depth.
++  struct Over {
++    PictureRect rect;
++    bool alpha;
++  };
++  std::vector<Over> over;
++  std::vector<PictureRect> cleared;
++  std::vector<PictureRect> readers;
++  std::vector<uint32_t> hidden;
++  for (auto& place : pass.places | std::views::reverse) {
++    if (place.held) {
++      // The copy that ends this pass may have told that it stays where it is.
++      auto& draw = inline_payload<gx::DrawData>(pass.commands[place.command].data.draw.payload.data());
++      if (gx::wide_draw_read_back(draw.uniformRange.offset)) {
++        place.held = false;
++        place.reach = place.placed;
++      }
++    }
++    const auto touched = place.reach.within(looked);
++    const bool colorHidden = std::ranges::any_of(over, [&](const Over& other) {
++      return (other.alpha || !place.writesAlpha) && other.rect.contains(touched);
++    });
++    const bool depthHidden =
++        !place.writesDepth ||
++        ((!depthStays || std::ranges::any_of(cleared, [&](const PictureRect& rect) { return rect.contains(touched); })) &&
++         std::ranges::none_of(readers, [&](const PictureRect& rect) { return rect.touches(touched); }));
++    if (touched.empty() || (colorHidden && depthHidden)) {
++      hidden.push_back(place.command);
++      continue;
++    }
++    if (const auto covered = place.solid.within(looked); !place.held && !covered.empty()) {
++      over.push_back({covered, place.writesAlpha});
++    }
++    if (place.clears && place.writesDepth) {
++      cleared.push_back(touched);
++      std::erase_if(readers, [&](const PictureRect& rect) { return touched.contains(rect); });
++    } else if (place.readsDepth) {
++      readers.push_back(touched);
++    }
++  }
++  if (hidden.empty()) {
++    return;
++  }
++  take_out_draws(pass, static_cast<uint32_t>(pass.commands.size()),
++                 [&](uint32_t command) { return std::ranges::find(hidden, command) != hidden.end(); });
++  pass.reach = {};
++  for (const auto& place : pass.places) {
++    pass.reach = both(pass.reach, place.part);
++  }
++}
++
+ // Whether the pass after this one can draw all of this one's draws again and have the same picture, for
+ // less than it costs to keep what they left and bring it back.
+ bool worth_drawing_again(const RenderPass& pass) noexcept {
+@@ -1347,7 +1465,7 @@ bool hides_the_picture(const RenderPass& pass, float left, float right, float bo
+ } // namespace
+ 
+ void note_draw_reach(float left, float right, float bottom, float top, bool color, bool alpha, bool depth,
+-                     uint32_t vertices) noexcept {
++                     uint32_t vertices, const PlacedAcross* across, bool readsDepth) noexcept {
+   const auto& viewport = g_recorder.cachedViewport;
+   const auto& scissor = g_recorder.cachedScissor;
+   // A pixel is drawn when its centre is inside, so an edge that lands right between two pixels does not
+@@ -1367,10 +1485,30 @@ void note_draw_reach(float left, float right, float bottom, float top, bool colo
+     auto& pass = current_render_passes()[g_recorder.currentRenderPass];
+     ++pass.drawCount;
+     pass.vertexCount += vertices;
++    const auto x = [&](float edge) { return viewport.left + (edge + 1.f) * 0.5f * viewport.width; };
++    const auto y = [&](float edge) { return viewport.top + (1.f - edge) * 0.5f * viewport.height; };
++    const PictureRect inside{static_cast<float>(scissor.x), static_cast<float>(scissor.y),
++                             static_cast<float>(scissor.x + scissor.width), static_cast<float>(scissor.y + scissor.height)};
++    auto& place = g_recorder.place.emplace(DrawPlace{
++        .reach = PictureRect{x(left), y(top), x(right), y(bottom)}.within(inside),
++        .writesAlpha = alpha,
++        .writesDepth = depth,
++        .readsDepth = readsDepth,
++        .part = part,
++    });
++    place.placed = across != nullptr ? PictureRect{x(across->left), y(top), x(across->right), y(bottom)}.within(inside)
++                                     : place.reach;
++    place.held = across != nullptr && across->held;
++    if (!place.held) {
++      place.reach = place.placed;
++    }
++
+     pass.covers = RenderPass::Covers::Nothing;
+     // The draws of the pass before that this one repeats may have left some depth too.
+     const bool repeatsDepth = pass.repeatedCommands != 0 && g_recorder.picture.depthDrawn.width != 0;
+-    if (color && pass.followed && !repeatsDepth && hides_the_picture(pass, left, right, bottom, top)) {
++    if (color && pass.followed && !place.held && !repeatsDepth &&
++        hides_the_picture(pass, across != nullptr ? across->left : left, across != nullptr ? across->right : right,
++                          bottom, top)) {
+       pass.covers = pass.onlyColor ? RenderPass::Covers::All : RenderPass::Covers::Start;
+     }
+     pass.onlyColor &= !depth;
+@@ -1381,6 +1519,9 @@ void note_draw_reach(float left, float right, float bottom, float top, bool colo
+ void note_draw_solid() noexcept {
+   if (g_recorder.currentRenderPass != UINT32_MAX) {
+     auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++    if (g_recorder.place) {
++      g_recorder.place->solid = g_recorder.place->placed;
++    }
+     if (pass.covers != RenderPass::Covers::Nothing) {
+       pass.hidesStart = true;
+       pass.hiddenCommands = pass.covers == RenderPass::Covers::All ? static_cast<uint32_t>(pass.commands.size())
+@@ -1389,13 +1530,38 @@ void note_draw_solid() noexcept {
+   }
+ }
+ 
++void note_draw_joined() noexcept {
++  if (g_recorder.currentRenderPass == UINT32_MAX || !g_recorder.place) {
++    return;
++  }
++  auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++  if (!pass.places.empty()) {
++    auto& last = pass.places.back();
++    const auto& place = *g_recorder.place;
++    const auto around = [](const PictureRect& a, const PictureRect& b) {
++      return a.empty()   ? b
++             : b.empty() ? a
++                         : PictureRect{std::min(a.left, b.left), std::min(a.top, b.top), std::max(a.right, b.right),
++                                       std::max(a.bottom, b.bottom)};
++    };
++    last.reach = around(last.reach, place.reach);
++    last.placed = around(last.placed, place.placed);
++    last.held |= place.held;
++    last.writesAlpha |= place.writesAlpha;
++    last.writesDepth |= place.writesDepth;
++    last.readsDepth |= place.readsDepth;
++    last.part = both(last.part, place.part);
++  }
++  g_recorder.place.reset();
++}
++
+ void note_copy_read(const TextureRef& texture, bool palette) noexcept {
+   if (g_recorder.currentRenderPass == UINT32_MAX) {
+     return;
+   }
+   auto& pass = current_render_passes()[g_recorder.currentRenderPass];
+-  if (!reads_copy(pass, texture)) {
+-    pass.copiesRead.push_back(&texture);
++  if (pass.knowsPlaces || !reads_copy(pass, texture)) {
++    pass.copiesRead.push_back({&texture, static_cast<uint32_t>(pass.commands.size())});
+   }
+   pass.readsPalette |= palette;
+ }
+@@ -1409,7 +1575,9 @@ template <>
+ void push_draw_command(clear::DrawData data) {
+   widen_reach(data.rect.x, data.rect.y, data.rect.x + data.rect.width, data.rect.y + data.rect.height);
+   if (g_recorder.currentRenderPass != UINT32_MAX) {
+-    current_render_passes()[g_recorder.currentRenderPass].onlyColor = false;
++    auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++    pass.onlyColor &= g_recorder.place && !g_recorder.place->writesDepth;
++    keep_place(pass);
+   }
+   push_draw_command(make_draw_command<clear::render>(data));
+ }
+@@ -1461,7 +1629,6 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+   const ClipRect clearRect{.x = left, .y = top, .width = right - left, .height = bottom - top};
+   const bool fullTarget = left == 0 && top == 0 && right == targetSize.width && bottom == targetSize.height;
+   if (prevPass.followed) {
+-    forget_hidden_start(prevPass);
+     const auto& picture = g_recorder.picture;
+     const auto gone = [&](const ClipRect& drawn, bool cleared, bool sameValue) {
+       return drawn.width == 0 || (cleared && (fullTarget || (sameValue && covers(clearRect, drawn))));
+@@ -1470,14 +1637,29 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+     prevPass.colorGone = gone(picture.colorDrawn, clearColor, same_color(clearColorValue, picture.color)) &&
+                          gone(picture.alphaDrawn, clearAlpha, clearColorValue.w() == picture.color.w());
+     prevPass.depthGone = gone(picture.depthDrawn, clearDepth, sameDepth);
++    const auto& size = prevPass.colorAttachments[SceneColorAttachmentIndex].size;
++    forget_hidden_start(prevPass);
++    forget_hidden_draws(prevPass, {0.f, 0.f, static_cast<float>(size.width), static_cast<float>(size.height)},
++                        !prevPass.depthGone);
+     // The next pass needs what this one leaves, as it leaves it: only what a draw clears may be missing.
+     const bool depthStays = picture.depthDrawn.width == 0 ? !clearDepth || sameDepth : !prevPass.depthGone;
+     prevPass.drawnAgain = !prevPass.colorGone && depthStays && worth_drawing_again(prevPass);
+   }
+   seal_pass(current_frame_packet(), g_recorder.currentRenderPass);
+   CommandList repeated;
++  std::vector<DrawPlace> repeatedPlaces;
++  std::vector<CopyRead> repeatedReads;
+   if (prevPass.drawnAgain) {
+     repeated = prevPass.commands;
++    repeatedPlaces = prevPass.places;
++    repeatedReads = prevPass.copiesRead;
++  }
++  if (prevPass.straight) {
++    // The part that is copied is all there is of it, and nobody else sees its depth.
++    forget_hidden_draws(prevPass,
++                        {static_cast<float>(rect.x), static_cast<float>(rect.y),
++                         static_cast<float>(rect.x + rect.width), static_cast<float>(rect.y + rect.height)},
++                        false);
+   }
+   enqueue_pass(current_frame_packet(), g_recorder.currentRenderPass);
+ 
+@@ -1543,7 +1725,9 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+     newPass.hasDraws = true;
+     newPass.drawCount = prevPass.drawCount;
+     newPass.vertexCount = prevPass.vertexCount;
+-    newPass.copiesRead = prevPass.copiesRead;
++    newPass.copiesRead = std::move(repeatedReads);
++    newPass.places = std::move(repeatedPlaces);
++    newPass.knowsPlaces = prevPass.knowsPlaces;
+   }
+   newPass.commands.reserve(2048);
+   current_render_passes().emplace_back(std::move(newPass));
+@@ -1554,6 +1738,17 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+   const bool drawClearDepth = request.depth;
+   if (clearRect.width > 0 && clearRect.height > 0 && (drawClearColor || drawClearAlpha || drawClearDepth)) {
+     // If we're only clearing a portion of the render target (or only one of color/alpha), perform a clear draw
++    const PictureRect whole{static_cast<float>(left), static_cast<float>(top), static_cast<float>(right),
++                            static_cast<float>(bottom)};
++    g_recorder.place = DrawPlace{
++        .reach = whole,
++        .placed = whole,
++        .solid = drawClearColor ? whole : PictureRect{},
++        .writesAlpha = drawClearAlpha,
++        .writesDepth = drawClearDepth,
++        .clears = true,
++        .part = clearRect,
++    };
+     push_draw_command(clear::DrawData{
+         .pipeline = pipeline_ref(clear::PipelineConfig{
+             .clearColor = drawClearColor,
+@@ -1727,6 +1922,7 @@ bool push_custom_draw(DrawTypeId type, const void* payload, size_t payloadSize)
+     std::memcpy(draw.payload.data(), payload, payloadSize);
+   }
+   current_render_passes()[g_recorder.currentRenderPass].hasCustomDraws = true;
++  current_render_passes()[g_recorder.currentRenderPass].knowsPlaces = false;
+   note_drawn(widen_reach(0, 0, INT32_MAX, INT32_MAX), true, true, true);  // it sets its own limits
+   push_command(CommandType::CustomDraw, Command::Data{.customDraw = draw});
+   ++g_recorder.drawCallCount;
+@@ -1950,6 +2146,9 @@ void push_draw_command(gx::DrawData data) {
+   if (g_recorder.inSecondScreen && gx::g_gxState.depthCompare && gx::g_gxState.depthUpdate) {
+     g_recorder.secondScreenDepth = true;
+   }
++  if (g_recorder.currentRenderPass != UINT32_MAX) {
++    keep_place(current_render_passes()[g_recorder.currentRenderPass]);
++  }
+   push_draw_command(make_draw_command<gx::render>(data));
+ }
+ 
+@@ -1957,6 +2156,9 @@ void push_draw_command(gx::DrawData data) {
+ template <>
+ void push_draw_command(rmlui::DrawData data) {
+   note_draw_reach(-1.f, 1.f, -1.f, 1.f, true, true, true);
++  if (g_recorder.currentRenderPass != UINT32_MAX) {
++    current_render_passes()[g_recorder.currentRenderPass].knowsPlaces = false;
++  }
+   push_draw_command(make_draw_command<rmlui::render>(data));
+ }
+ #endif
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index dd8a89c..d48703d 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -131,8 +131,18 @@ void push_draw_command(DrawData data);
+ // Tells the current pass how far its next draw reaches, in the viewport from -1 (its left, its bottom)
+ // to 1 (its right, its top), and what it writes there: the pass has only that part of the picture (see
+ // RenderPass::reach). Every draw of the game says it, those that join the one before too.
++// `across`: where a flat draw of a wide picture is, when that is not all that it reaches. `readsDepth`: whether what
++// it leaves goes by the depth that is there.
++struct PlacedAcross {
++  float left;
++  float right;
++  // It may still be moved towards the middle at the end of the frame (see hold_wide_draw).
++  bool held;
++};
+ void note_draw_reach(float left, float right, float bottom, float top, bool color, bool alpha, bool depth,
+-                     uint32_t vertices = 0) noexcept;
++                     uint32_t vertices = 0, const PlacedAcross* across = nullptr, bool readsDepth = true) noexcept;
++// The draw that was just told of joins the one before.
++void note_draw_joined() noexcept;
+ // The draw that was just told of, and that is about to be pushed on its own, is a rectangle that nothing shows
+ // through: neither what is under it, nor through holes of its own. What it covers does not have to be drawn.
+ void note_draw_solid() noexcept;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index fe0e22f..9931d09 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -759,22 +759,30 @@ static void note_reach(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 v
+   const bool color = g_gxState.colorUpdate;
+   const bool alpha = g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
+   const bool depth = g_gxState.depthCompare && g_gxState.depthUpdate;
++  const bool readsDepth = g_gxState.depthCompare && g_gxState.depthFunc != GX_ALWAYS;
+   sWholeRectangle = false;
+   if (g_gxState.projType == GX_ORTHOGRAPHIC && vtxCount <= kFewVertices && !hasWidth) {
+-    auto extent = measure_ortho_draw(vertices, vtxCount, vtxStride, fmt, false);
++    const auto extent = measure_ortho_draw(vertices, vtxCount, vtxStride, fmt, false);
+     if (extent.known && extent.bottom <= extent.top) {
+       sWholeRectangle = whole_rectangle(prim, vtxCount, extent);
+       // In a wide picture it lands nearer the middle, now or at the end of the frame (hold_wide_draw).
+       if (const float wide = wide_frame_factor(); wide > 1.f && !g_gxState.orthoDrawFillsWidth) {
+-        extent.left = std::min(extent.left, extent.left / wide);
+-        extent.right = std::max(extent.right, extent.right / wide);
+-        sWholeRectangle = false;
++        const bool held = wide_draw_held();
++        const gfx::PlacedAcross across{
++            .left = held ? extent.left : extent.left / wide,
++            .right = held ? extent.right : extent.right / wide,
++            .held = held,
++        };
++        gfx::note_draw_reach(std::min(extent.left, extent.left / wide), std::max(extent.right, extent.right / wide),
++                             extent.bottom, extent.top, color, alpha, depth, vtxCount, &across, readsDepth);
++      } else {
++        gfx::note_draw_reach(extent.left, extent.right, extent.bottom, extent.top, color, alpha, depth, vtxCount,
++                             nullptr, readsDepth);
+       }
+-      gfx::note_draw_reach(extent.left, extent.right, extent.bottom, extent.top, color, alpha, depth, vtxCount);
+       return;
+     }
+   }
+-  gfx::note_draw_reach(-1.f, 1.f, -1.f, 1.f, color, alpha, depth, vtxCount);
++  gfx::note_draw_reach(-1.f, 1.f, -1.f, 1.f, color, alpha, depth, vtxCount, nullptr, readsDepth);
+ }
+ 
+ // Whether all the vertices of a draw are past the same edge of the picture. `Component` is what the game
+@@ -1473,6 +1481,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+     lastDraw->vtxCount += vtxCount;
+     lastDraw->indexCount += numIndices;
+     lastDraw->unseen = lastDraw->unseen && outOfView;
++    gfx::note_draw_joined();
+     sSky.count = 0; // the last layer is not the one it was
+     if (sDrawCache.interpRecorded && frame_interpolation_active() && vtxCount != 0) {
+       extend_interpolation_draw(pn_mtx_usage(vertexData.data(), vtxCount, vtxSize).mask);
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index 4c40ecb..ebfb78e 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -336,6 +336,13 @@ void read_back_wide_draws(const WideCopyArea& source) noexcept {
+   }
+ }
+ 
++bool wide_draw_read_back(u32 uniform) noexcept {
++  const u32 frame = gfx::current_frame();
++  return std::ranges::any_of(g_gxState.wideHeldDraws, [&](const WideHeldDraw& held) {
++    return held.readBack && held.frame == frame && held.uniform.offset == uniform;
++  });
++}
++
+ void release_wide_draws() noexcept {
+   const u32 frame = gfx::current_frame();
+   for (const auto& held : g_gxState.wideHeldDraws) {
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 65f943c..446390e 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -561,6 +561,8 @@ bool wide_draw_held() noexcept;
+ void hold_wide_draw(const gfx::Range& uniform, u32 projectionOffset) noexcept;
+ // At a copy of a part of the frame: the held draws it reads from were indeed drawn to be read back.
+ void read_back_wide_draws(const WideCopyArea& source) noexcept;
++// Whether that happened to the draw of this frame with this uniform block. Nothing tells of one that was never held.
++bool wide_draw_read_back(u32 uniform) noexcept;
+ // At the copy to the display: a held draw no copy read from was part of the picture all along, and
+ // is moved to the middle like the rest of it.
+ void release_wide_draws() noexcept;
+diff --git a/tests/gfx_recording_test.cpp b/tests/gfx_recording_test.cpp
+--- a/tests/gfx_recording_test.cpp
++++ b/tests/gfx_recording_test.cpp
+@@ -457,6 +457,141 @@
+   EXPECT_EQ(count_draws(passes[4]), 1u);
+   EXPECT_TRUE(passes[4].colorAttachments[SceneColorAttachmentIndex].clear);
+   EXPECT_FALSE(passes[4].clearDepth);
++}
++
++// A flat draw on the top left of the picture, which replaces what is there unless something shows through it.
++void draw_square(float width, float height, bool solid = true, const PlacedAcross* across = nullptr,
++                 uint32_t uniform = 0) {
++  set_viewport({0.f, 0.f, 640.f, 480.f, 0.f, 1.f});
++  set_scissor({0, 0, 640, 480});
++  note_draw_reach(-1.f, width / 320.f - 1.f, 1.f - height / 240.f, 1.f, true, false, false, 4, across);
++  if (solid) {
++    note_draw_solid();
++  }
++  push_draw_command(gx::DrawData{.uniformRange = {uniform, 64}});
++}
++
++// How a game blurs what shines: it makes the picture smaller in a corner of itself, copies it, draws that one smaller
++// still over the same corner, and so on.
++TEST_F(GfxRecordingTest, OnlyTheLastOfManyDrawsInACornerIsDrawn) {
++  const auto& passes = frame.renderPasses;
++  const auto half = make_copy_target({320, 240, 1});
++  const auto quarter = make_copy_target({160, 120, 1});
++  const auto eighth = make_copy_target({80, 60, 1});
++  const auto result = make_copy_target({320, 240, 1});
++
++  draw_square(320.f, 240.f);
++  copy_picture(half, {0, 0, 320, 240}, false);
++  EXPECT_TRUE(passes[0].straight);
++
++  draw_square(160.f, 120.f);
++  note_copy_read(*half, false);
++  copy_picture(quarter, {0, 0, 160, 120}, false);
++  EXPECT_TRUE(passes[1].straight);
++  EXPECT_EQ(count_draws(passes[1]), 1u);
++
++  draw_square(80.f, 60.f);
++  copy_picture(eighth, {0, 0, 80, 60}, false);
++  EXPECT_TRUE(passes[2].straight);
++  EXPECT_EQ(count_draws(passes[2]), 1u);
++  EXPECT_EQ(passes[3].repeatedCommands, passes[3].commands.size() - 2);
++  EXPECT_EQ(count_draws(passes[3]), 3u);
++
++  // The one that read the texture this copy changes is hidden by now, so all of it can be drawn again.
++  note_draw_reach(-1.f, -0.75f, 0.75f, 1.f, true, false, false, 4);
++  note_draw_solid();
++  note_copy_read(*quarter, false);
++  push_draw_command(gx::DrawData{});
++  draw_square(160.f, 120.f);
++  copy_picture(quarter, {0, 0, 160, 120}, false);
++  EXPECT_TRUE(passes[3].drawnAgain);
++  EXPECT_TRUE(passes[3].straight);
++  EXPECT_EQ(count_draws(passes[3]), 1u);
++  EXPECT_EQ(count_draws(passes[4]), 2u);
++
++  // What is added on top needs them all.
++  draw_square(320.f, 240.f, false);
++  copy_picture(result, {0, 0, 320, 240}, false);
++  EXPECT_TRUE(passes[4].straight);
++  EXPECT_EQ(count_draws(passes[4]), 3u);
++}
++
++TEST_F(GfxRecordingTest, ADrawThatIsNotAllHiddenStays) {
++  const auto& passes = frame.renderPasses;
++  const auto draws_left = [&](auto&& draws) {
++    const size_t pass = passes.size() - 1;
++    draws();
++    copy_one_value({0, 0, 640, 480}, true);
++    return count_draws(passes[pass]);
++  };
++  EXPECT_EQ(draws_left([] { draw_square(80.f, 60.f); draw_square(80.f, 60.f); }), 1u);
++  EXPECT_EQ(draws_left([] { draw_square(80.f, 60.f, false); draw_square(80.5f, 60.f); }), 1u);
++  EXPECT_EQ(draws_left([] { draw_square(80.5f, 60.f); draw_square(80.f, 60.f); }), 2u);
++  EXPECT_EQ(draws_left([] { draw_square(80.f, 60.f); draw_square(80.f, 60.f, false); }), 2u);
++  // One that leaves its depth.
++  EXPECT_EQ(draws_left([] { draw_corner(0.1f, true, true); draw_square(80.f, 60.f); }), 2u);
++  // One that another joined, further away.
++  EXPECT_EQ(draws_left([] {
++              draw_square(80.f, 60.f);
++              note_draw_reach(0.f, 0.1f, 0.f, 0.1f, true, false, false, 4);
++              note_draw_joined();
++              draw_square(80.f, 60.f);
++            }),
++            2u);
++}
++
++// The depth of a hidden draw is only for somebody who looks at it: a later draw of the pass, or what comes after it.
++TEST_F(GfxRecordingTest, AHiddenDrawStaysForItsDepth) {
++  const auto& passes = frame.renderPasses;
++  const auto draw = [](float width, bool depth, bool readsDepth, bool solid) {
++    set_viewport({0.f, 0.f, 640.f, 480.f, 0.f, 1.f});
++    set_scissor({0, 0, 640, 480});
++    note_draw_reach(-1.f, width / 320.f - 1.f, 0.5f, 1.f, true, false, depth, 4, nullptr, readsDepth);
++    if (solid) {
++      note_draw_solid();
++    }
++    push_draw_command(gx::DrawData{});
++  };
++  const auto draws_left = [&](bool clears, auto&& draws) {
++    const size_t pass = passes.size() - 1;
++    draws();
++    copy_one_value({0, 0, 640, 480}, clears);
++    const auto left = count_draws(passes[pass]);
++    if (!clears) {
++      copy_one_value({0, 0, 640, 480}, true);
++    }
++    return left;
++  };
++  const auto hidden = [&] { draw(80.f, true, true, false); draw(80.f, false, false, true); };
++  EXPECT_EQ(draws_left(true, hidden), 1u);
++  EXPECT_EQ(draws_left(false, hidden), 2u);
++  // One that goes by it, before it is hidden as well and after.
++  EXPECT_EQ(draws_left(true, [&] {
++              draw(80.f, true, true, false);
++              draw(40.f, false, true, false);
++              draw(80.f, false, false, true);
++            }),
++            1u);
++  EXPECT_EQ(draws_left(true, [&] { hidden(); draw(40.f, false, true, false); }), 3u);
++}
++
++// In a wide picture some flat draws may still be moved, until a copy reads them.
++TEST_F(GfxRecordingTest, AHeldDrawHidesOthersOnceItIsKnownToStay) {
++  const auto& passes = frame.renderPasses;
++  const PlacedAcross held{-1.f, -0.75f, true};
++  const auto draw_held = [&](uint32_t uniform) { draw_square(160.f, 60.f, true, &held, uniform); };
++  draw_held(64);
++  draw_held(128);
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_EQ(count_draws(passes[0]), 2u);
++
++  draw_held(64);
++  draw_held(128);
++  gx::g_gxState.wideHeldDraws = {{.uniform = {64, 64}, .readBack = true, .frame = current_frame()},
++                                 {.uniform = {128, 64}, .readBack = true, .frame = current_frame()}};
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_EQ(count_draws(passes[1]), 1u);
++  gx::g_gxState.wideHeldDraws.clear();
+ }
+ 
+ TEST_F(GfxRecordingTest, TheCopyOfAPictureWithoutAlphaHasItFull) {
+diff --git a/tests/gx_port_stubs.cpp b/tests/gx_port_stubs.cpp
+--- a/tests/gx_port_stubs.cpp
++++ b/tests/gx_port_stubs.cpp
+@@ -16,9 +16,10 @@
+ // For each draw, whether it leaves nothing in sight of what it covers (gx_rectangle_test.cpp).
+ std::vector<bool> g_testRectangles;
+ 
+-void note_draw_reach(float, float, float, float, bool, bool, bool, uint32_t) noexcept {
++void note_draw_reach(float, float, float, float, bool, bool, bool, uint32_t, const PlacedAcross*, bool) noexcept {
+   g_testRectangles.push_back(false);
+ }
++void note_draw_joined() noexcept {}
+ void note_draw_solid() noexcept { g_testRectangles.back() = true; }
+ void note_copy_read(const TextureRef&, bool) noexcept {}
+ bool pipeline_ready(PipelineRef) noexcept { return true; }
