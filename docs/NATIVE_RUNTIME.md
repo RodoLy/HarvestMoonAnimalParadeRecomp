@@ -595,6 +595,12 @@ explícita en lugar de tramos:
   encendidas (`light_list`). La tarjeta de un teléfono divide la imagen en cuadros y pasa
   otra vez por cada vértice en cada cuadro que toca, así que ahí pesa mucho: en una AYN Thor
   a 3x, la escena de la granja bajó de 12.5 a 8.0 ms.
+- `patches/wiicompiled/aurora-lights-once.patch`: el color y el alfa de un canal se iluminan
+  de una vez. El programa de los vértices pasaba dos veces por las luces encendidas, una para
+  el color y otra para el alfa, aunque casi siempre se iluminan igual. Cuando es así
+  (`lit_together`, en `lib/gx/shader_info.hpp`) pasa una sola vez por las de los dos, y cada
+  luz lleva anotado para cuál es.
+  En una AYN Thor a 3x son 0.1 ms menos por imagen.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1647,6 +1653,12 @@ instead of stretches:
   A phone's card splits the picture into tiles and goes through a vertex again for each tile
   it touches, so there it weighs a lot: on an AYN Thor at 3x, the scene of the farm went
   from 12.5 to 8.0 ms.
+- `patches/wiicompiled/aurora-lights-once.patch`: the color and the alpha of a channel are lit
+  at once. The vertex program went through the lights that are on twice, once for the color
+  and once for the alpha, although they are nearly always lit the same way. When they are
+  (`lit_together`, in `lib/gx/shader_info.hpp`) it goes once through those of both, and each
+  light says which it is for.
+  On an AYN Thor at 3x it takes 0.1 ms off each picture.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

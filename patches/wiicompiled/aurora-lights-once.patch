@@ -1,0 +1,264 @@
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 142cd23..bfd2a09 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -678,6 +678,8 @@ struct ShaderInfo {
+   std::bitset<MaxTextures> sampledTextures;
+   std::bitset<MaxKColors> sampledKColors;
+   std::bitset<MaxColorChannels / 2> sampledColorChannels;
++  // The colour and the alpha of the channel are lit the same way, so the vertex program does both at once.
++  std::bitset<MaxColorChannels / 2> litTogether;
+   std::bitset<MaxTevRegs> loadsTevReg;
+   std::bitset<MaxTevRegs> writesTevReg;
+   std::bitset<MaxPTTexMtx> usesPTTexMtx;
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 57d290c..bf6184f 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -932,40 +932,22 @@ std::string vertex_color_attr(const ShaderConfig& config, u8 channel) {
+   return "vec4f(1.0)"s;
+ }
+ 
+-auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8 i, bool alpha) -> std::string {
+-  std::string_view swizzle = alpha ? ".a"sv : ".rgb"sv;
+-  std::string_view intType = alpha ? "i32"sv : "vec3i"sv;
+-  std::string_view intZero = alpha ? "0"sv : "vec3i(0)"sv;
+-  std::string_view intMax = alpha ? "255"sv : "vec3i(255)"sv;
+-  std::string_view shift7 = alpha ? "7u"sv : "vec3u(7u)"sv;
+-  std::string_view shift8 = alpha ? "8u"sv : "vec3u(8u)"sv;
+-  std::string outVar = fmt::format("out.cc{}", i);
+-  std::string_view posVar = "mv_pos"sv;
+-  std::string_view nrmVar = "mv_nrm"sv;
+-
+-  std::string ambSrc, matSrc;
+-
+-  if (cc.ambSrc == GX_SRC_VTX) {
+-    ambSrc = vertex_color_attr(config, i);
+-  } else if (cc.ambSrc == GX_SRC_REG) {
+-    ambSrc = fmt::format("ubuf.cc{0}{1}_amb", i, alpha ? "a"sv : ""sv);
+-  }
+-
+-  if (cc.matSrc == GX_SRC_VTX) {
+-    matSrc = vertex_color_attr(config, i);
+-  } else if (cc.matSrc == GX_SRC_REG) {
+-    matSrc = fmt::format("ubuf.cc{0}{1}_mat", i, alpha ? "a"sv : ""sv);
+-  }
+-
+-  if (!cc.lightingEnabled) {
+-    // The XF lighting block consumes and produces 8-bit channel values even when lighting is disabled.
+-    if (alpha) {
+-      return fmt::format("\n    {0}.a = f32(i32(round({1}.a * 255.0))) / 255.0;", outVar, matSrc);
+-    }
+-    return fmt::format("\n    {0} = vec4f(vec3f(vec3i(round({1}.rgb * 255.0))) / 255.0, 1.0);", outVar, matSrc);
+-  }
++// Where a channel's light and its own color come from: what it has without any lamp, and its material.
++auto channel_sources(const ShaderConfig& config, const ColorChannelConfig& cc, u8 i, bool alpha)
++    -> std::pair<std::string, std::string> {
++  const auto source = [&](GXColorSrc from, std::string_view reg) {
++    return from == GX_SRC_VTX ? vertex_color_attr(config, i)
++                              : fmt::format("ubuf.cc{0}{1}_{2}", i, alpha ? "a"sv : ""sv, reg);
++  };
++  return {source(cc.ambSrc, "amb"sv), source(cc.matSrc, "mat"sv)};
++}
+ 
+-  GXDiffuseFn diffFn = cc.diffFn;
++// What `light` gives a vertex, before its color: `attn` for how near and how well aimed it is, and `diff` for the
++// way the surface faces.
++auto light_strength(const ColorChannelConfig& cc) -> std::string {
++  constexpr std::string_view posVar = "mv_pos"sv;
++  constexpr std::string_view nrmVar = "mv_nrm"sv;
++  const GXDiffuseFn diffFn = cc.diffFn;
+   std::string lightAttnFn;
+ 
+   if (cc.attnFn == GX_AF_NONE) {
+@@ -1015,6 +997,30 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+     lightDiffFn = "max(0.0, dot(ldir, mv_nrm))"sv;
+   }
+ 
++  return fmt::format(R"""({}
++          var attn: f32;{}
++          var diff = {};)""",
++                     lightDirSetup, lightAttnFn, lightDiffFn);
++}
++
++auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8 i, bool alpha) -> std::string {
++  std::string_view swizzle = alpha ? ".a"sv : ".rgb"sv;
++  std::string_view intType = alpha ? "i32"sv : "vec3i"sv;
++  std::string_view intZero = alpha ? "0"sv : "vec3i(0)"sv;
++  std::string_view intMax = alpha ? "255"sv : "vec3i(255)"sv;
++  std::string_view shift7 = alpha ? "7u"sv : "vec3u(7u)"sv;
++  std::string_view shift8 = alpha ? "8u"sv : "vec3u(8u)"sv;
++  std::string outVar = fmt::format("out.cc{}", i);
++  const auto [ambSrc, matSrc] = channel_sources(config, cc, i, alpha);
++
++  if (!cc.lightingEnabled) {
++    // The XF lighting block consumes and produces 8-bit channel values even when lighting is disabled.
++    if (alpha) {
++      return fmt::format("\n    {0}.a = f32(i32(round({1}.a * 255.0))) / 255.0;", outVar, matSrc);
++    }
++    return fmt::format("\n    {0} = vec4f(vec3f(vec3i(round({1}.rgb * 255.0))) / 255.0, 1.0);", outVar, matSrc);
++  }
++
+   // Accumulate and modulate in the hardware's 8-bit fixed point.
+   const auto outputTarget = alpha ? fmt::format("{}.a", outVar) : outVar;
+   const auto outputValue =
+@@ -1022,19 +1028,39 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+             : fmt::format("vec4f(vec3f((material * (lacc + (lacc >> {}))) >> {}) / 255.0, 1.0)", shift7, shift8);
+   return fmt::format(R"""(
+     {{
+-      var lighting = {7}(round({3}{5} * 255.0));
+-      for (var lights = ubuf.lightState{0}{6}; lights != 0u; lights = lights >> 4u) {{
+-          var light = ubuf.lights[(lights & 15u) - 1u];{4}
+-          var attn: f32;{1}
+-          var diff = {2};
+-          lighting = lighting + {7}(round(attn * diff * light.color{5} * 255.0));
++      var lighting = {4}(round({2}{3} * 255.0));
++      for (var lights = ubuf.lightState{0}{5}; lights != 0u; lights = lights >> 4u) {{
++          var light = ubuf.lights[(lights & 15u) - 1u];{1}
++          lighting = lighting + {4}(round(attn * diff * light.color{3} * 255.0));
++      }}
++      let lacc = clamp(lighting, {6}, {7});
++      let material = {4}(round({8}{3} * 255.0));
++      {9} = {10};
++    }})""",
++                     i, light_strength(cc), ambSrc, swizzle, intType, alpha ? "a"sv : ""sv, intZero, intMax, matSrc,
++                     outputTarget, outputValue);
++}
++
++// The color and the alpha of a channel that are lit together (see lit_together): the same, going through the lights
++// once. The list has those of both, and `lightState0a` which of the two each one is for.
++auto lighting_func_together(const ShaderConfig& config, const ColorChannelConfig& cc, const ColorChannelConfig& cca,
++                            u8 i) -> std::string {
++  const auto [ambColor, matColor] = channel_sources(config, cc, i, false);
++  const auto [ambAlpha, matAlpha] = channel_sources(config, cca, i, true);
++  return fmt::format(R"""(
++    {{
++      var lighting = vec4i(round(vec4f({2}.rgb, {3}.a) * 255.0));
++      for (var lights = ubuf.lightState{0}; lights != 0u; lights = lights >> 4u) {{
++          let number = (lights & 15u) - 1u;
++          let takes = vec4i((vec4u(ubuf.lightState{0}a) >> (vec4u(0u, 0u, 0u, 8u) + number)) & vec4u(1u));
++          var light = ubuf.lights[number];{1}
++          lighting = lighting + vec4i(round(attn * diff * light.color * 255.0)) * takes;
+       }}
+-      let lacc = clamp(lighting, {8}, {9});
+-      let material = {7}(round({10}{5} * 255.0));
+-      {11} = {12};
++      let lacc = clamp(lighting, vec4i(0), vec4i(255));
++      let material = vec4i(round(vec4f({4}.rgb, {5}.a) * 255.0));
++      out.cc{0} = vec4f((material * (lacc + (lacc >> vec4u(7u)))) >> vec4u(8u)) / 255.0;
+     }})""",
+-                     i, lightAttnFn, lightDiffFn, ambSrc, lightDirSetup, swizzle, alpha ? "a"sv : ""sv, intType, intZero,
+-                     intMax, matSrc, outputTarget, outputValue);
++                     i, light_strength(cc), ambColor, ambAlpha, matColor, matAlpha);
+ }
+ 
+ absl::flat_hash_set<gfx::ShaderRef> s_seenShaders;
+@@ -1389,8 +1415,12 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+     }
+ 
+     vtxOutAttrs += fmt::format("\n    @location({}) cc{}: vec4f,", vtxOutIdx++, i);
+-    vtxXfrAttrs += lighting_func(config, cc, i, false);
+-    vtxXfrAttrs += lighting_func(config, cca, i, true);
++    if (info.litTogether.test(i)) {
++      vtxXfrAttrs += lighting_func_together(config, cc, cca, i);
++    } else {
++      vtxXfrAttrs += lighting_func(config, cc, i, false);
++      vtxXfrAttrs += lighting_func(config, cca, i, true);
++    }
+     fragmentFnPre += fmt::format("\n    var rast{0} = in.cc{0};", i);
+   }
+ 
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index c7fd68f..6215db0 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -358,6 +358,7 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+       if (cc.lightingEnabled || cca.lightingEnabled) {
+         info.lightingEnabled = true;
+       }
++      info.litTogether.set(i, lit_together(cc, cca));
+     }
+   }
+   if (info.lightingEnabled) {
+@@ -475,8 +476,16 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+       buf.append(prepare_shader_light(light));
+     }
+     // The lights that are on for each channel
+-    for (int i = 0; i < 4; ++i) {
+-      buf.append<u32>(light_list(static_cast<u32>(g_gxState.colorChannelState[i].lightMask.to_ulong())));
++    std::array<u32, MaxColorChannels> lights{};
++    for (size_t i = 0; i < info.litTogether.size(); ++i) {
++      const auto channel = channel_lights(static_cast<u32>(g_gxState.colorChannelState[i].lightMask.to_ulong()),
++                                          static_cast<u32>(g_gxState.colorChannelState[i + GX_ALPHA0].lightMask.to_ulong()),
++                                          info.litTogether.test(i));
++      lights[i] = channel.color;
++      lights[i + GX_ALPHA0] = channel.alpha;
++    }
++    for (const u32 each : lights) {
++      buf.append<u32>(each);
+     }
+   }
+   for (int i = 0; i < info.sampledColorChannels.size(); ++i) {
+diff --git a/lib/gx/shader_info.hpp b/lib/gx/shader_info.hpp
+index c9d5136..5ebad44 100644
+--- a/lib/gx/shader_info.hpp
++++ b/lib/gx/shader_info.hpp
+@@ -21,4 +21,19 @@ constexpr u32 light_list(u32 mask) noexcept {
+   }
+   return list;
+ }
++// Whether the color and the alpha of a channel are lit the same way, so that the vertex program can go through the
++// lights once for both.
++constexpr bool lit_together(const ColorChannelConfig& color, const ColorChannelConfig& alpha) noexcept {
++  return color.lightingEnabled && alpha.lightingEnabled && color.attnFn == alpha.attnFn && color.diffFn == alpha.diffFn;
++}
++// The lights of a channel for the vertex program. When they are lit together `color` has those of both, and `alpha`
++// says which of the two each light is for: a bit for each, the alpha's eight further up.
++struct ChannelLights {
++  u32 color;
++  u32 alpha;
++};
++constexpr ChannelLights channel_lights(u32 color, u32 alpha, bool together) noexcept {
++  return together ? ChannelLights{light_list(color | alpha), color | alpha << 8}
++                  : ChannelLights{light_list(color), light_list(alpha)};
++}
+ }; // namespace aurora::gx
+diff --git a/tests/gx_fifo_test.cpp b/tests/gx_fifo_test.cpp
+--- a/tests/gx_fifo_test.cpp
++++ b/tests/gx_fifo_test.cpp
+@@ -4248,3 +4248,35 @@
+   EXPECT_EQ(light_list(0b10010010), 0x852u);
+   EXPECT_EQ(light_list(0b11111111), 0x87654321u);
+ }
++
++// A color and an alpha that are lit the same way go through the lights once.
++TEST(GXLightList, GoesOnceForAColorAndAnAlphaLitTheSameWay) {
++  using aurora::gx::lit_together;
++  aurora::gx::ColorChannelConfig color;
++  color.lightingEnabled = true;
++  color.diffFn = GX_DF_CLAMP;
++  color.attnFn = GX_AF_SPOT;
++  EXPECT_TRUE(lit_together(color, color));
++  auto alpha = color;
++  alpha.matSrc = GX_SRC_VTX; // where each takes its material from does not matter
++  EXPECT_TRUE(lit_together(color, alpha));
++  alpha = color;
++  alpha.diffFn = GX_DF_SIGN;
++  EXPECT_FALSE(lit_together(color, alpha));
++  alpha = color;
++  alpha.attnFn = GX_AF_NONE;
++  EXPECT_FALSE(lit_together(color, alpha));
++  alpha = color;
++  alpha.lightingEnabled = false;
++  EXPECT_FALSE(lit_together(color, alpha));
++  EXPECT_FALSE(lit_together(alpha, alpha));
++
++  using aurora::gx::channel_lights;
++  const auto apart = channel_lights(0b101, 0b010, false);
++  EXPECT_EQ(apart.color, 0x31u);
++  EXPECT_EQ(apart.alpha, 0x2u);
++  // The first light is for both, the second for the alpha and the third for the color.
++  const auto together = channel_lights(0b101, 0b011, true);
++  EXPECT_EQ(together.color, 0x321u);
++  EXPECT_EQ(together.alpha, 0b011'00000101u);
++}
