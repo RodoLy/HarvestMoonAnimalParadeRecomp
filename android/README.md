@@ -14,6 +14,7 @@ code, so the app is put together there from their disc. The pieces:
 | `android/java/.../SetupActivity.java` | Between the launcher and the game: unpacks the game's files (`assets/game`) to `Game/` in the app's folder, writes `portable.txt` and the first `UserData/Config.toml`, and checks for the disc in `Disc/DATA`. Without it, it asks for the player's disc image with Android's file picker and unpacks it there once (`runtime/src/platform/android_disc.cpp`, with nod built for Android in CI). |
 | `android/java/.../GameActivity.java` | The game: SDL's activity with aurora's drawing surface. It tells the runtime where `Game/` is (`WIICOMPILED_GAME_DIR`). |
 | `android/java/.../WholeScreen.java` | Keeps Android's bars off the game. When something brings them back (the device's own panel, its other screen) it asks for them to go, and if they stay, the game moves into the room they leave, so that no touch button ends up under them. It writes what it does in the game's log (`[android]`). |
+| `android/java/.../ScreenRate.java` | Asks for a screen as fast as the frame rate the player chose: Android keeps a 120 Hz one at 60 until something asks for more. With 60 FPS or less it asks for nothing. The device's own settings have the last word. It also tells SDL when the screen's speed changes with the game open, which SDL only finds out when it gets its surface. |
 | `android/java/.../SecondScreen.java`, `SecondScreenBackdrop.java` | The game's menu on another display (the mod `second_screen_menu`): a `Presentation` the game draws on. When Android's own buttons are over that display, as on an AYN Thor's lower screen, a black activity of the game's goes behind the picture to have them hidden, because Android lets an activity decide that and not a `Presentation`. It gives the focus back to the game at once. If they stay, the picture goes in the room they leave. |
 | `tools/ApkPack/` | Puts the compiled game (`libmain.so`) and its files into the shell and signs the app (APK Signature Scheme v2), with no Java or Android SDK on the player's computer. |
 | `packaging/android/` | The add-on: `build-android.ps1`/`.cmd` (Windows), `build-android.sh` (Linux), the CMake flags, the NDK pruning, its README. |
@@ -63,7 +64,9 @@ código del juego, así que la app se arma ahí desde su disco.
   revisa el disco y, si falta, pide la imagen del disco con el selector de archivos de Android y la
   desempaca una vez con nod; `GameActivity` que es la actividad de SDL con la superficie de aurora; `WholeScreen`, que
   vuelve a ocultar las barras de Android si algo las saca, y si no se van acomoda el juego en el
-  espacio que dejan; `SecondScreen`, el menú del juego en otra pantalla, y `SecondScreenBackdrop`, una
+  espacio que dejan; `ScreenRate`, que pide una pantalla tan rápida como los FPS elegidos, porque
+  Android deja a 60 una de 120 Hz hasta que algo pide más, y que le avisa a SDL si su velocidad cambia
+  con el juego abierto; `SecondScreen`, el menú del juego en otra pantalla, y `SecondScreenBackdrop`, una
   actividad negra que va detrás de él para ocultar ahí los botones de Android, porque Android deja que
   eso lo decida una actividad y no una `Presentation`).
   `LauncherActivity` es lo primero que se abre: el launcher, la misma página que en la computadora,

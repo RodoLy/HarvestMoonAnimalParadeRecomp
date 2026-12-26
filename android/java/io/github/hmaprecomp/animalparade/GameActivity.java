@@ -1,4 +1,4 @@
-// The game: SDL's activity, with four changes.
+// The game: SDL's activity, with five changes.
 //
 // - SDL is compiled into the game (libmain.so), so that is the one library to load.
 // - The drawing surface is aurora's, which tells the renderer when the surface can be drawn on
@@ -6,6 +6,8 @@
 // - The mod second_screen_menu can show the game's menu on another display (SecondScreen.java, with
 //   SecondScreenBackdrop.java behind it).
 // - Android's bars, when something brings them back over the game, are hidden again (WholeScreen.java).
+// - The screen is asked to go as fast as the frame rate the player chose, and the game is told when its
+//   speed changes (ScreenRate.java).
 //
 // Before SDL starts the game it is told where the game's files are (SetupActivity unpacked them):
 // WIICOMPILED_GAME_DIR, which the runtime uses as the folder its program is in. portable.txt
@@ -13,8 +15,8 @@
 //
 // El juego: la actividad de SDL. SDL va dentro de libmain.so, la superficie de dibujo es la de
 // aurora, el mod second_screen_menu puede mostrar el menú en otra pantalla, las barras de Android se
-// vuelven a ocultar si algo las saca, y antes de empezar se le dice al runtime dónde están los archivos
-// del juego.
+// vuelven a ocultar si algo las saca, a la pantalla se le pide que vaya tan rápido como los FPS elegidos,
+// y antes de empezar se le dice al runtime dónde están los archivos del juego.
 
 package io.github.hmaprecomp.animalparade;
 
@@ -52,6 +54,8 @@ public class GameActivity extends SDLActivity {
     private SecondScreen secondScreen;
     // The game's picture and touch controls clear of Android's bars (WholeScreen.java).
     private WholeScreen wholeScreen;
+    // The screen as fast as the chosen frame rate (ScreenRate.java).
+    private ScreenRate screenRate;
 
     @Override
     protected void onResume() {
@@ -66,6 +70,12 @@ public class GameActivity extends SDLActivity {
         if (wholeScreen != null) {
             wholeScreen.resume();
         }
+        if (screenRate == null && mSurface != null) {
+            screenRate = new ScreenRate(this, mSurface);
+        }
+        if (screenRate != null) {
+            screenRate.resume();
+        }
     }
 
     @Override
@@ -75,6 +85,9 @@ public class GameActivity extends SDLActivity {
         }
         if (wholeScreen != null) {
             wholeScreen.pause();
+        }
+        if (screenRate != null) {
+            screenRate.pause();
         }
         super.onPause();
     }
