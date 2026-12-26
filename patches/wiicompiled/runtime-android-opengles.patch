@@ -38,7 +38,7 @@ index 158eb07..0014532 100644
      }};
 +#elif defined(__ANDROID__)
 +    // Automatic is Vulkan, or OpenGL ES on an Adreno 7xx or a PowerVR, whose Vulkan drivers draw
-+    // the 3D world black (issues #15, #16) or lose its textures.
++    // the 3D world black (issues #15, #16; not the AYN Thor's) or lose its textures.
 +    static constexpr std::array<Choice, 3> kChoices{{
 +        {"Automatic (recommended)", "auto"},
 +        {"Vulkan", "vulkan"},

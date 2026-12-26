@@ -346,6 +346,10 @@ explícita en lugar de tramos:
   y pasan solo lo que es distinto, unas 2000. Lo que no se sabe siempre pasa: un contexto nuevo, o uno
   después de que otro tocó lo que comparten. Y las pipelines sin atributos de vértices, que son todas
   las del juego, usan un mismo *vertex array* en lugar de uno cada una.
+- `patches/wiicompiled/aurora-thor-vulkan.patch`: en la AYN Thor la elección automática sí usa Vulkan.
+  Tiene una Adreno 740, pero su Vulkan dibuja bien el mundo y le cuesta al procesador mucho menos que
+  OpenGL ES. Se la reconoce por el nombre del modelo (`ro.product.model`). De otros aparatos con esa
+  tarjeta no se sabe, así que siguen con OpenGL ES.
 - `patches/wiicompiled/aurora-renderer-check.patch` y
   `patches/wiicompiled/runtime-renderer-check.patch` son la red de seguridad
   de la elección automática, en todas las plataformas. Cuando la elección
@@ -1534,6 +1538,10 @@ instead of stretches:
   told and pass on only what is different, some 2000. What is not known always goes on: a new context,
   or one after another touched what they share. And the pipelines without vertex attributes, which are
   all of the game's, use one vertex array between them instead of one each.
+- `patches/wiicompiled/aurora-thor-vulkan.patch`: on the AYN Thor the automatic choice does use Vulkan.
+  It has an Adreno 740, but its Vulkan draws the world right and takes the processor much less than
+  OpenGL ES. It is known by the name of the model (`ro.product.model`). Nothing is known of other
+  devices with that card, so they stay on OpenGL ES.
 - `patches/wiicompiled/aurora-renderer-check.patch` and
   `patches/wiicompiled/runtime-renderer-check.patch` are the automatic
   renderer choice's safety net, on every platform. When the automatic choice

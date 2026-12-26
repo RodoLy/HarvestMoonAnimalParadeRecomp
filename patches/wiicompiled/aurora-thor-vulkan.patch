@@ -1,0 +1,46 @@
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 39e268c..b6f0cb5 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -34,6 +34,10 @@
+ 
+ #include <SDL3/SDL_video.h>
+ 
++#ifdef ANDROID
++#include <sys/system_properties.h>
++#endif
++
+ #ifdef WEBGPU_DAWN
+ #include "../dawn/TracyPlatform.hpp"
+ #ifndef __MINGW32__
+@@ -1168,6 +1172,13 @@ bool is_adreno_7xx(const wgpu::AdapterInfo& info) {
+   return is_adreno(info) && model >= 700 && model <= 799;
+ }
+ 
++// A device whose Adreno 7xx was seen to draw the game right under Vulkan: the AYN Thor (Snapdragon 8 Gen 2).
++bool draws_right_with_vulkan() {
++  char model[PROP_VALUE_MAX] = {};
++  return __system_property_get("ro.product.model", model) > 0 &&
++         std::string_view{model}.find("Thor") != std::string_view::npos;
++}
++
+ // An Imagination PowerVR GPU (MediaTek Dimensity 7020 and 6000-series phones such as the Moto G54,
+ // Helio phones with a PowerVR Rogue...), by its vendor id or the name its driver gives.
+ bool is_powervr(const wgpu::AdapterInfo& info) {
+@@ -1307,13 +1318,14 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+ #ifdef ANDROID
+   // Adreno 7xx phones (Poco F4 GT and F5, Galaxy S22, 7s Gen 2 phones...) draw the 3D world black
+   // under Vulkan, while the HUD, particles and map still show (issues #15, #16): the automatic
+-  // choice goes on to OpenGL ES, which Dusklight's players with the same GPUs draw right with.
++  // choice goes on to OpenGL ES, which Dusklight's players with the same GPUs draw right with. Not on
++  // the devices where Vulkan was seen to draw it right.
+   // PowerVR phones (a Moto G54) lose most textures under Vulkan, the picture flashes and then goes
+   // black, while the same phone runs the game right in Dolphin: the automatic choice skips Vulkan
+   // there too. Choosing Vulkan by name still gets Vulkan.
+   if (automatic && backend == wgpu::BackendType::Vulkan) {
+     const char* problem = nullptr;
+-    if (is_adreno_7xx(g_adapterInfo)) {
++    if (is_adreno_7xx(g_adapterInfo) && !draws_right_with_vulkan()) {
+       problem = "draws the 3D world black";
+     } else if (is_powervr(g_adapterInfo)) {
+       problem = "loses textures and flashes";

@@ -287,11 +287,11 @@ const API_CHOICES = {
   macos: { settings: ['auto', 'metal'], values: { es: ['Automática', 'Metal'], en: ['Automatic', 'Metal'] },
     hint: { es: 'En macOS el juego dibuja con Metal; Automática y Metal son lo mismo.', en: 'On macOS the game draws with Metal; Automatic and Metal are the same.' } },
   // OpenGL ES for the Adreno 7xx phones whose Vulkan draws the 3D world black (issues #15, #16) and
-  // the PowerVR ones whose Vulkan loses the textures and flashes (a Moto G54):
-  // Automatic already picks it on them.
+  // the PowerVR ones whose Vulkan loses the textures and flashes (a Moto G54): Automatic already
+  // picks it on them. The AYN Thor has an Adreno 740 and its Vulkan draws it right.
   android: { settings: ['auto', 'vulkan', 'opengles'], values: { es: ['Automática', 'Vulkan', 'OpenGL ES'], en: ['Automatic', 'Vulkan', 'OpenGL ES'] },
-    hint: { es: 'Automática elige Vulkan, u OpenGL ES en las Adreno 7xx (Snapdragon 8 Gen 1, 8 Gen 2, 7s Gen 2...), donde Vulkan deja negro el mundo, y en las PowerVR (MediaTek Dimensity 7020, Moto G54...), donde parpadea y pierde texturas, y también si Vulkan cerró el juego al arrancar. Elige otra solo si el juego se ve mal. Se aplica al abrir el juego.',
-      en: 'Automatic picks Vulkan, or OpenGL ES on Adreno 7xx GPUs (Snapdragon 8 Gen 1, 8 Gen 2, 7s Gen 2...), where Vulkan draws the world black, and on PowerVR GPUs (MediaTek Dimensity 7020, Moto G54...), where it flashes and loses textures, and also if Vulkan made the game close while starting. Choose another only if the game looks wrong. It applies when the game starts.' } },
+    hint: { es: 'Automática elige Vulkan, u OpenGL ES en las tarjetas donde Vulkan se ve mal (las Adreno 7xx, menos la de la AYN Thor, y las PowerVR) o donde cerró el juego al arrancar. Elige otra solo si el juego se ve mal. Se aplica al abrirlo.',
+      en: 'Automatic picks Vulkan, or OpenGL ES on GPUs where Vulkan looks wrong (Adreno 7xx, except the AYN Thor\'s, and PowerVR) or closed the game. Choose another only if the game looks wrong. It applies when the game starts.' } },
 };
 function useApiChoices(system) {
   if (API_CHOICES[system]) Object.assign(API_OPTION, API_CHOICES[system]);

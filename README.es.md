@@ -305,8 +305,9 @@ ellas Adreno, solo le dan a Vulkan un modo reducido. Cambia a Direct3D 12 (*Auto
 
 **En Android el mundo sale negro, o la imagen parpadea y pierde texturas.** Algunas GPU de
 celular dibujan mal el juego con Vulkan. *Automatic* ya usa OpenGL ES en las conocidas (Adreno
-7xx, PowerVR). En otro celular, elige OpenGL ES en los ajustes de la app o en *F10 > Graphics >
-Graphics API* (≡ o el botón Atrás de Android abren F10) y reinicia el juego.
+7xx, PowerVR), menos en la AYN Thor, cuya Adreno 740 lo dibuja bien con Vulkan y más rápido. En otro
+celular, elige OpenGL ES en los ajustes de la app o en *F10 > Graphics > Graphics API* (≡ o el botón
+Atrás de Android abren F10) y reinicia el juego.
 
 **El juego se cerró solo al arrancar.** Si el renderer que eligió *Automatic* cerró el juego (un
 fallo del driver de gráficos) o perdió la GPU, el siguiente arranque usa solo el siguiente
