@@ -675,6 +675,11 @@ explícita en lugar de tramos:
   puntos ya no son cuadrados, la forma de la imagen va aparte de su tamaño
   (`AuroraWindowSize::fb_aspect`, `AuroraGetFrameAspect`). La imagen original de 4:3 y la
   resolución de la ventana quedan igual.
+- `patches/wiicompiled/aurora-faded-sky-layers.patch`: una capa del cielo que ya se desvaneció
+  no se dibuja. De noche el juego sigue dibujando dos con un alfa de cero, cada una tan grande
+  como la imagen, y la tarjeta las pintaba para tirarlas enteras: en la granja, entre una sexta
+  y una cuarta parte de todo lo que pintaba. Se sabe por lo más que puede valer su alfa
+  (`never_passes`, en `lib/gx/alpha_range.hpp`).
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1806,6 +1811,11 @@ instead of stretches:
   `render_size_limits.hpp`). The points are not square any more, so the shape of the picture
   goes apart from its size (`AuroraWindowSize::fb_aspect`, `AuroraGetFrameAspect`). The
   original 4:3 picture and the window's own resolution stay as they were.
+- `patches/wiicompiled/aurora-faded-sky-layers.patch`: a layer of the sky that has faded away is
+  not drawn. By night the game goes on drawing two of them with an alpha of zero, each as large
+  as the picture, and the graphics card painted them to throw all of it away: on the farm,
+  between a sixth and a quarter of all that it painted. The most that its alpha can be tells
+  (`never_passes`, in `lib/gx/alpha_range.hpp`).
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

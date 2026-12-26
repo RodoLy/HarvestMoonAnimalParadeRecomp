@@ -1,0 +1,378 @@
+diff --git a/lib/gx/alpha_range.hpp b/lib/gx/alpha_range.hpp
+index f1a8e8e..d98793a 100644
+--- a/lib/gx/alpha_range.hpp
++++ b/lib/gx/alpha_range.hpp
+@@ -154,4 +154,30 @@ inline bool always_passes(const AlphaCompare& test, const AlphaRange& alpha) noe
+   return test.op == GX_AOP_AND ? first && second : test.op == GX_AOP_OR && (first || second);
+ }
+ 
++// Whether none of them does, with the same room: a draw with such an alpha leaves nothing, neither colour nor depth.
++inline bool never_passes(const AlphaCompare& test, const AlphaRange& alpha) noexcept {
++  const float least = alpha.least * 255.f;
++  const float most = alpha.most * 255.f;
++  const auto fails = [&](GXCompare compare, u32 ref) {
++    const auto value = static_cast<float>(ref);
++    switch (compare) {
++    case GX_NEVER:
++      return true;
++    case GX_GREATER:
++      return ref >= 255 || most < value + 0.25f;
++    case GX_GEQUAL:
++      return most < value - 0.75f;
++    case GX_LESS:
++      return ref == 0 || least > value - 0.25f;
++    case GX_LEQUAL:
++      return least > value + 0.75f;
++    default:
++      return false;
++    }
++  };
++  const bool first = fails(test.comp0, test.ref0);
++  const bool second = fails(test.comp1, test.ref1);
++  return test.op == GX_AOP_AND ? first || second : test.op == GX_AOP_OR && first && second;
++}
++
+ } // namespace aurora::gx
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 436c083..7ab44f4 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -912,9 +912,9 @@ static u32 calc_vtx_size(GXVtxFmt fmt) noexcept {
+   return vtxSize;
+ }
+ 
+-// The least alpha that the game gave the vertices of a draw, from 0 to 1, for one of the two colours.
+-static float least_vertex_alpha(const ShaderConfig& config, u32 channel, const u8* vertices, u16 vtxCount,
+-                                u32 vtxStride) noexcept {
++// Between what values lies the alpha that the game gave the vertices of a draw, from 0 to 1, for one of the two colours.
++static AlphaRange vertex_alpha(const ShaderConfig& config, u32 channel, const u8* vertices, u16 vtxCount,
++                               u32 vtxStride) noexcept {
+   const bool hasColor0 = config.attrs[GX_VA_CLR0].attrType != GX_NONE;
+   const bool hasColor1 = config.attrs[GX_VA_CLR1].attrType != GX_NONE;
+   // As vertex_color_attr has it: with one colour alone it is the first one, and one that is not there is white.
+@@ -924,7 +924,7 @@ static float least_vertex_alpha(const ShaderConfig& config, u32 channel, const u
+   } else if (channel == 1 && hasColor0 && hasColor1) {
+     attr = GX_VA_CLR1;
+   } else {
+-    return 1.f;
++    return {1.f, 1.f};
+   }
+   const auto& color = config.attrs[attr];
+   // Where in a colour its alpha is, and how many of the byte's bits.
+@@ -943,63 +943,57 @@ static float least_vertex_alpha(const ShaderConfig& config, u32 channel, const u
+     bits = 6;
+     break;
+   default:
+-    return 1.f; // it has none
++    return {1.f, 1.f}; // it has none
+   }
+   const auto& array = g_gxState.arrays[attr];
+   const auto* arrayData = static_cast<const u8*>(array.data);
+-  const u32 most = (1u << bits) - 1;
+-  u32 least = most;
+-  for (u32 i = 0; i < vtxCount && least != 0; ++i) {
++  const u32 full = (1u << bits) - 1;
++  u32 least = full;
++  u32 most = 0;
++  for (u32 i = 0; i < vtxCount && (least != 0 || most != full); ++i) {
+     const u8* source = vertices + static_cast<size_t>(i) * vtxStride + color.offset;
+     if (color.attrType != GX_DIRECT) {
+       const u32 index = color.attrType == GX_INDEX8 ? source[0] : static_cast<u32>((source[0] << 8) | source[1]);
+       const size_t start = static_cast<size_t>(index) * color.stride;
+       if (arrayData == nullptr || start + at >= array.size) {
+-        return 0.f;
++        return {};
+       }
+       source = arrayData + start;
+     }
+-    least = std::min(least, source[at] & most);
++    const u32 alpha = source[at] & full;
++    least = std::min(least, alpha);
++    most = std::max(most, alpha);
+   }
+-  return static_cast<float>(least) / static_cast<float>(most);
++  return {static_cast<float>(least) / static_cast<float>(full), static_cast<float>(most) / static_cast<float>(full)};
+ }
+ 
+-// The least alpha that one of the vertices' two colours comes out of the lights with. Light only adds to it.
+-static float least_lit_alpha(const ShaderConfig& config, u32 channel, const u8* vertices, u16 vtxCount,
+-                             u32 vtxStride) noexcept {
++// The same once one of the vertices' two colours comes out of the lights. Each light only adds to it, up to what the
++// material has.
++static AlphaRange lit_alpha(const ShaderConfig& config, u32 channel, const u8* vertices, u16 vtxCount,
++                            u32 vtxStride) noexcept {
+   const auto& alpha = config.colorChannels[channel + GX_ALPHA0];
+   const auto& state = g_gxState.colorChannelState[channel + GX_ALPHA0];
+   const bool fromVertex = alpha.matSrc == GX_SRC_VTX || (alpha.lightingEnabled && alpha.ambSrc == GX_SRC_VTX);
+-  const float vertex = fromVertex ? least_vertex_alpha(config, channel, vertices, vtxCount, vtxStride) : 0.f;
++  const AlphaRange vertex = fromVertex ? vertex_alpha(config, channel, vertices, vtxCount, vtxStride) : AlphaRange{};
+   const auto byte = [](float value) { return static_cast<s32>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f); };
+-  const s32 material = byte(alpha.matSrc == GX_SRC_VTX ? vertex : state.matColor.w());
++  const bool ofVertices = alpha.matSrc == GX_SRC_VTX;
++  const s32 material = byte(ofVertices ? vertex.least : state.matColor.w());
++  const float most = static_cast<float>(byte(ofVertices ? vertex.most : state.matColor.w())) / 255.f;
+   if (!alpha.lightingEnabled) {
+-    return static_cast<float>(material) / 255.f;
++    return {static_cast<float>(material) / 255.f, most};
+   }
+   if (alpha.diffFn == GX_DF_SIGN && state.lightMask.any()) {
+-    return 0.f; // a light behind takes away
++    return {0.f, most}; // a light behind takes away
+   }
+-  const s32 light = byte(alpha.ambSrc == GX_SRC_VTX ? vertex : state.ambColor.w());
+-  return static_cast<float>((material * (light + (light >> 7))) >> 8) / 255.f;
++  const s32 light = byte(alpha.ambSrc == GX_SRC_VTX ? vertex.least : state.ambColor.w());
++  return {static_cast<float>((material * (light + (light >> 7))) >> 8) / 255.f, most};
+ }
+ 
+-// Whether the draw being recorded has no holes and lets nothing be seen through it: every one of its pixels
+-// passes the game's alpha test and, when it is blended by its alpha, that is full.
+-static bool nothing_shows_through(const u8* vertices, u16 vtxCount, u32 vtxStride) noexcept {
++// Between what values the alpha of the draw being recorded comes out.
++static AlphaRange alpha_being_drawn(const u8* vertices, u16 vtxCount, u32 vtxStride) noexcept {
+   const auto& state = g_gxState;
+   const auto& cache = sDrawCache;
+-  const auto& config = cache.config;
+-  const auto& shader = config.shaderConfig;
+-  const bool blends = config.blendMode == GX_BM_BLEND;
+-  const bool replaces = config.blendMode == GX_BM_NONE ||
+-                        (blends && config.blendFacSrc == GX_BL_ONE && config.blendFacDst == GX_BL_ZERO);
+-  const bool byItsAlpha = blends && config.blendFacSrc == GX_BL_SRCALPHA && config.blendFacDst == GX_BL_INVSRCALPHA;
+-  if (!(replaces || byItsAlpha) || config.dstAlpha != UINT32_MAX) {
+-    return false;
+-  }
+-  const auto solid = [&](const AlphaRange& alpha) {
+-    return always_passes(shader.alphaCompare, alpha) && (replaces || alpha.least >= 0.9999f);
+-  };
++  const auto& shader = cache.config.shaderConfig;
+   AlphaSources from{.constants = state.kcolors};
+   for (size_t i = 0; i < from.registers.size(); ++i) {
+     from.registers[i] = state.colorRegs[i].w();
+@@ -1009,10 +1003,25 @@ static bool nothing_shows_through(const u8* vertices, u16 vtxCount, u32 vtxStrid
+     from.textures[i].least = cache.shaderInfo.sampledTextures.test(i) && texture ? texture->leastAlpha : 0.f;
+   }
+   for (u32 i = 0; i < from.colors.size(); ++i) {
+-    from.colors[i].least =
+-        cache.shaderInfo.sampledColorChannels.test(i) ? least_lit_alpha(shader, i, vertices, vtxCount, vtxStride) : 0.f;
++    if (cache.shaderInfo.sampledColorChannels.test(i)) {
++      from.colors[i] = lit_alpha(shader, i, vertices, vtxCount, vtxStride);
++    }
++  }
++  return drawn_alpha(shader, from);
++}
++
++// Whether the draw being recorded, with such an alpha, has no holes and lets nothing be seen through it: every one of
++// its pixels passes the game's alpha test and, when it is blended by its alpha, that is full.
++static bool nothing_shows_through(const AlphaRange& alpha) noexcept {
++  const auto& config = sDrawCache.config;
++  const bool blends = config.blendMode == GX_BM_BLEND;
++  const bool replaces = config.blendMode == GX_BM_NONE ||
++                        (blends && config.blendFacSrc == GX_BL_ONE && config.blendFacDst == GX_BL_ZERO);
++  const bool byItsAlpha = blends && config.blendFacSrc == GX_BL_SRCALPHA && config.blendFacDst == GX_BL_INVSRCALPHA;
++  if (!(replaces || byItsAlpha) || config.dstAlpha != UINT32_MAX) {
++    return false;
+   }
+-  return solid(drawn_alpha(shader, from));
++  return always_passes(config.shaderConfig.alphaCompare, alpha) && (replaces || alpha.least >= 0.9999f);
+ }
+ 
+ // Where the camera sees a point of the draw being recorded, when all of it goes by the current matrix.
+@@ -1095,17 +1104,20 @@ static bool all_around_the_camera(GXPrimitive prim, const u8* vertices, u16 vtxC
+   return least.x < 0.f && most.x > 0.f && least.y < 0.f && most.y > 0.f && least.z < 0.f && most.z > 0.f;
+ }
+ 
+-// Leaves out the layers of a sky that another one hides.
++// Leaves out the layers of a sky that another one hides, and says whether the draw being recorded is one that has
++// nothing to show either.
+ //
+ // A sky is several domes around the camera, each inside the one before: here a gradient, the stars and two of
+ // clouds, every one of them as large as the picture. By day nothing shows through the clouds, and the card
+ // painted the whole picture three times for nothing before it got to them. No card can tell, because the domes
+-// come from the outermost in and each is in front of what is there already.
++// come from the outermost in and each is in front of what is there already. By night it is the clouds that fade
++// away, and the game goes on drawing them with an alpha of nothing: the card painted the picture twice more to
++// throw away all of it.
+ //
+ // Such a draw hides the ones right before it when it closes up around the camera and they are all behind it. What
+ // was drawn between them, or was already in front of them, is not touched, and neither is the depth they leave.
+ // It may be drawn by one side only, as long as that is the one that looks at the camera.
+-static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxStride,
++static bool hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxStride,
+                                 GXVtxFmt fmt) noexcept {
+   auto& sky = sSky;
+   const auto& state = g_gxState;
+@@ -1121,8 +1133,9 @@ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+   auto& layer = sky.layers[sky.count];
+   if (!all_around_the_camera(prim, vertices, vtxCount, vtxStride, fmt, sky.corners, layer.corners)) {
+     sky.count = 0;
+-    return;
++    return false;
+   }
++  const auto alpha = alpha_being_drawn(vertices, vtxCount, vtxStride);
+   layer.command = place.command;
+   layer.projection = state.proj;
+   layer.depthOffset = {config.polygonOffsetBits, config.polygonOffsetScaleBits, config.polygonOffsetClampBits};
+@@ -1143,7 +1156,7 @@ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+            config.cullMode == (sky.shell.clockwise() != mirrored ? GX_CULL_BACK : GX_CULL_FRONT);
+   };
+   if (sky.count != 0 && config.colorUpdate && config.depthCompare && config.depthUpdate &&
+-      config.depthFunc == GX_LEQUAL && nothing_shows_through(vertices, vtxCount, vtxStride) &&
++      config.depthFunc == GX_LEQUAL && nothing_shows_through(alpha) &&
+       gfx::pipeline_ready(sDrawCache.pipelineRef) && sky.shell.make(sky.corners, seen_by_camera) &&
+       drawsTheInside() && sky.shell.nearest() > 4.f * std::abs(nearEnd)) {
+     size_t left = sky.count;
+@@ -1165,6 +1178,7 @@ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+   ++sky.count;
+   sky.next = place;
+   ++sky.next.command;
++  return never_passes(config.shaderConfig.alphaCompare, alpha);
+ }
+ 
+ // `vertexData` is the command-stream copy of the vertices staged at `vertRange`; interpolation reads
+@@ -1223,12 +1237,14 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+   }
+ 
+   if (std::exchange(sWholeRectangle, false) && !outOfView && vtxCount != 0 &&
+-      nothing_shows_through(vertexData, vtxCount, vertRange.size / vtxCount) &&
++      nothing_shows_through(alpha_being_drawn(vertexData, vtxCount, vertRange.size / vtxCount)) &&
+       gfx::pipeline_ready(cache.pipelineRef)) {
+     gfx::note_draw_solid();
+   }
++  bool leavesNothing = outOfView;
+   if (!outOfView && looseTriangles) {
+-    hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
++    leavesNothing =
++        hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
+   }
+ 
+   // The second screen's picture is not in the inserted frames.
+@@ -1354,7 +1370,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+       .indexCount = numIndices,
+       .instanceCount = instanceCount,
+       .dstAlpha = state.dstAlpha,
+-      .unseen = outOfView,
++      .unseen = leavesNothing,
+   });
+ }
+ 
+diff --git a/tests/gx_alpha_range_test.cpp b/tests/gx_alpha_range_test.cpp
+--- a/tests/gx_alpha_range_test.cpp
++++ b/tests/gx_alpha_range_test.cpp
+@@ -9,6 +9,7 @@
+ using aurora::gx::AlphaSources;
+ using aurora::gx::always_passes;
+ using aurora::gx::drawn_alpha;
++using aurora::gx::never_passes;
+ using aurora::gx::ShaderConfig;
+ 
+ namespace {
+@@ -104,3 +105,42 @@
+   EXPECT_TRUE(always_passes({GX_GREATER, 0, GX_AOP_OR, GX_LESS, 100}, {0.5f, 1.f}));
+   EXPECT_FALSE(always_passes({GX_GREATER, 0, GX_AOP_XOR, GX_ALWAYS, 0}, {0.5f, 1.f}));
+ }
++
++TEST(AlphaRange, ALayerThatHasFadedAwayLeavesNothing) {
++  // Its texture and its vertices have all they had: it is a register that takes them away.
++  auto config = textured(2);
++  config.tevStages[1].alphaPass = {.a = GX_CA_ZERO, .b = GX_CA_APREV, .c = GX_CA_A0, .d = GX_CA_ZERO};
++  EXPECT_TRUE(never_passes(greater(0), drawn_alpha(config, sources(0.f, 0.f, 0.f))));
++  EXPECT_TRUE(never_passes(greater(0), drawn_alpha(config, sources(1.f, 1.f, 0.f))));
++  EXPECT_FALSE(never_passes(greater(0), drawn_alpha(config, sources(1.f, 1.f, 1.f / 255.f))));
++  // Or the vertices have nothing themselves.
++  auto from = sources(0.f, 0.f);
++  from.colors[0].most = 0.f;
++  EXPECT_TRUE(never_passes(greater(0), drawn_alpha(textured(), from)));
++  // What passes with nothing is drawn all the same.
++  const AlphaCompare always{.comp0 = GX_ALWAYS, .ref0 = 0, .op = GX_AOP_AND, .comp1 = GX_ALWAYS, .ref1 = 0};
++  EXPECT_FALSE(never_passes(always, drawn_alpha(textured(), from)));
++}
++
++TEST(AlphaRange, EachKindOfTestThatNothingPasses) {
++  const auto fails = [](GXCompare compare, uint32_t ref, float least, float most) {
++    const AlphaCompare test{.comp0 = compare, .ref0 = ref, .op = GX_AOP_AND, .comp1 = GX_ALWAYS, .ref1 = 0};
++    return never_passes(test, {least / 255.f, most / 255.f});
++  };
++  EXPECT_TRUE(fails(GX_GREATER, 128, 0.f, 128.f));
++  EXPECT_FALSE(fails(GX_GREATER, 128, 0.f, 129.f));
++  EXPECT_TRUE(fails(GX_GEQUAL, 128, 0.f, 127.f));
++  EXPECT_FALSE(fails(GX_GEQUAL, 128, 0.f, 128.f));
++  EXPECT_FALSE(fails(GX_GEQUAL, 0, 0.f, 0.f));
++  EXPECT_TRUE(fails(GX_LESS, 128, 128.f, 255.f));
++  EXPECT_FALSE(fails(GX_LESS, 128, 127.f, 255.f));
++  EXPECT_TRUE(fails(GX_LEQUAL, 128, 129.f, 255.f));
++  EXPECT_FALSE(fails(GX_LEQUAL, 128, 128.f, 255.f));
++  EXPECT_TRUE(fails(GX_NEVER, 0, 0.f, 255.f));
++  EXPECT_FALSE(fails(GX_EQUAL, 255, 0.f, 0.f)); // not followed
++  // Two tests at once: one that fails is enough for one and the other, and both have to for one or the other.
++  EXPECT_TRUE(never_passes({GX_GREATER, 0, GX_AOP_AND, GX_ALWAYS, 0}, {0.f, 0.f}));
++  EXPECT_FALSE(never_passes({GX_GREATER, 0, GX_AOP_OR, GX_ALWAYS, 0}, {0.f, 0.f}));
++  EXPECT_TRUE(never_passes({GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 100}, {0.f, 0.f}));
++  EXPECT_FALSE(never_passes({GX_GREATER, 0, GX_AOP_XOR, GX_GREATER, 100}, {0.f, 0.f}));
++}
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -169,6 +169,9 @@
+   config.alphaUpdate = g_gxState.alphaUpdate;
+   config.colorUpdate = g_gxState.colorUpdate;
+   config.dstAlpha = config.alphaUpdate ? g_gxState.dstAlpha : UINT32_MAX;
++  config.shaderConfig.tevStageCount = g_gxState.numTevStages;
++  config.shaderConfig.tevStages = g_gxState.tevStages;
++  config.shaderConfig.alphaCompare = g_gxState.alphaCompare;
+ }
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
+ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept { return {}; }
+diff --git a/tests/gx_sky_test.cpp b/tests/gx_sky_test.cpp
+--- a/tests/gx_sky_test.cpp
++++ b/tests/gx_sky_test.cpp
+@@ -33,6 +33,15 @@
+ 
+   static void solid() { GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_COPY); }
+   static void seen_through() { GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_COPY); }
++
++  // The alpha of all that is drawn from now on, and what the game asks of it.
++  static void alpha(u8 value, GXCompare test = GX_GREATER) {
++    GXSetNumTevStages(1);
++    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
++    GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
++    GXSetTevColor(GX_TEVREG0, GXColor{0, 0, 0, value});
++    GXSetAlphaCompare(test, 0, GX_AOP_AND, GX_ALWAYS, 0);
++  }
+ 
+   // A box around the camera, or without one of its sides.
+   static void layer(float half, int sides = 6) {
+@@ -142,3 +151,34 @@
+   layer(1.5f); // its corners are past the near plane, its sides are not
+   EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
+ }
++
++TEST_F(GXSkyTest, ALayerThatHasFadedAwayIsNotDrawn) {
++  seen_through();
++  alpha(255);
++  layer(100.f);
++  alpha(0);
++  layer(90.f);
++  layer(80.f);
++  alpha(1);
++  layer(70.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, true, true, false}));
++
++  // It hides nothing, and does not keep the one after it from hiding the one before.
++  solid();
++  layer(100.f);
++  alpha(0);
++  layer(90.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false, true}));
++  alpha(255);
++  layer(100.f);
++  alpha(0);
++  layer(90.f);
++  alpha(255);
++  layer(80.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{true, true, false}));
++
++  // Where the game lets an alpha of nothing pass, the layer still leaves its depth.
++  alpha(0, GX_ALWAYS);
++  layer(90.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{false}));
++}
