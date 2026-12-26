@@ -1,0 +1,98 @@
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+index e4076bc..f452870 100644
+--- a/lib/gfx/second_screen.cpp
++++ b/lib/gfx/second_screen.cpp
+@@ -37,6 +37,9 @@ wgpu::SurfaceConfiguration g_configuration{};
+ bool g_configured = false;
+ uint32_t g_pendingWidth = 0;
+ uint32_t g_pendingHeight = 0;
++// The last height given, for the thread that records the frame: the lock can be held for a while, waiting for
++// the screen.
++std::atomic_uint32_t g_height = 0;
+ // Where the picture went the last time it was drawn, in the surface's pixels, so that a touch can
+ // be placed on it.
+ webgpu::Viewport g_shownAt{};
+@@ -78,6 +81,7 @@ void request_size(uint32_t width, uint32_t height) noexcept {
+   std::lock_guard lock(g_surfaceMutex);
+   g_pendingWidth = width;
+   g_pendingHeight = height;
++  g_height.store(height, std::memory_order_relaxed);
+   g_configured = false;
+ }
+ 
+@@ -91,6 +95,7 @@ void set_surface(wgpu::Surface surface, uint32_t width, uint32_t height) noexcep
+   g_configured = false;
+   g_pendingWidth = width;
+   g_pendingHeight = height;
++  g_height.store(height, std::memory_order_relaxed);
+   g_shownAt = {};
+ }
+ 
+@@ -358,6 +363,8 @@ void present_after_submit() noexcept {
+   g_acquired = {};
+ }
+ 
++uint32_t surface_height() noexcept { return g_height.load(std::memory_order_relaxed); }
++
+ void shutdown() noexcept {
+   second_screen_shapes::shutdown();
+ #if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS)
+diff --git a/lib/gfx/second_screen.hpp b/lib/gfx/second_screen.hpp
+index 69894f3..2fc0a8c 100644
+--- a/lib/gfx/second_screen.hpp
++++ b/lib/gfx/second_screen.hpp
+@@ -2,6 +2,8 @@
+ 
+ #include <webgpu/webgpu_cpp.h>
+ 
++#include <cstdint>
++
+ union SDL_Event;
+ 
+ // The second screen (aurora/second_screen.h): its window or display, its surface and its touches.
+@@ -16,6 +18,8 @@ bool handle_event(const SDL_Event& event) noexcept;
+ // submitted).
+ void draw(const wgpu::CommandEncoder& encoder, bool paused) noexcept;
+ void present_after_submit() noexcept;
++// How many lines the screen that shows it has; 0 while there is none. Any thread.
++uint32_t surface_height() noexcept;
+ void shutdown() noexcept;
+ 
+ } // namespace aurora::gfx::second_screen
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index dea662a..1696895 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "../dolphin/vi/vi_internal.hpp"
+ #include "../gfx/recording.hpp"
++#include "../gfx/second_screen.hpp"
+ #include "../internal.hpp"
+ #include "dolphin/gd/GDGeometry.h"
+ #include "dolphin/gx/GXAurora.h"
+@@ -1228,8 +1229,8 @@ void handle_aurora(ByteReader& reader) noexcept {
+   } else if (subCmd == GX_AURORA_END_OFFSCREEN) {
+     gfx::end_offscreen();
+   } else if (subCmd == GX_AURORA_BEGIN_SECOND_SCREEN || subCmd == GX_AURORA_END_SECOND_SCREEN) {
+-    // The second screen's picture has the frame's own proportions, at the frame buffer's height, so the
+-    // game's viewports and scissors map onto it as onto the frame, without the wide picture.
++    // The second screen's picture has the frame's own proportions, at the frame buffer's height at most, so
++    // the game's viewports and scissors map onto it as onto the frame, without the wide picture.
+     bool switched = false;
+     if (subCmd == GX_AURORA_BEGIN_SECOND_SCREEN) {
+       g_gxState.secondScreenInset[0] = 0.f;
+@@ -1253,7 +1254,12 @@ void handle_aurora(ByteReader& reader) noexcept {
+         if (!(shownAspect > 0.f)) {
+           shownAspect = frameAspect;
+         }
+-        const u32 height = std::max<u32>(frameBuffer.height, logicalHeight);
++        // No taller than the screen that shows it: the lines it does not have would only cost the card time.
++        u32 height = frameBuffer.height;
++        if (const u32 screen = gfx::second_screen::surface_height(); screen != 0) {
++          height = std::min(height, screen);
++        }
++        height = std::max<u32>(height, logicalHeight);
+         const u32 width = static_cast<u32>(std::lround(static_cast<double>(height) * shownAspect));
+         switched = gfx::begin_second_screen(width, height);
+       }

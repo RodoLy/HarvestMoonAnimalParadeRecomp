@@ -556,6 +556,10 @@ explícita en lugar de tramos:
   (`DisplayWaits`, en `lib/gfx/display_waits.hpp`): si las esperas siguieron, dejan de
   contar un rato. Y la imagen propia del juego se muestra siempre cuando hay insertadas:
   la tarjeta ya la dibujó.
+- `patches/wiicompiled/aurora-second-screen-size.patch`: la imagen de la segunda pantalla
+  no se dibuja con más líneas de las que esa pantalla tiene. Iba al tamaño de la del
+  juego: a 3x eran 2211 x 1584 para la pantalla de abajo de una AYN Thor, de 1240 x 1080.
+  Ahora son 1508 x 1080, menos de la mitad de los píxeles, y se ve igual.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1569,6 +1573,10 @@ instead of stretches:
   (`DisplayWaits`, in `lib/gfx/display_waits.hpp`): if the waits went on, they do not
   count for a while. And the game's own picture is always shown between inserted ones:
   the card has already drawn it.
+- `patches/wiicompiled/aurora-second-screen-size.patch`: the second screen's picture is
+  drawn with no more lines than that screen has. It went at the size of the game's own: at
+  3x that was 2211 x 1584 for the lower screen of an AYN Thor, which is 1240 x 1080. Now
+  it is 1508 x 1080, less than half the pixels, and looks the same.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
