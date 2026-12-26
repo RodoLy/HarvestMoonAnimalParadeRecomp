@@ -1,0 +1,21 @@
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index 1bea730..eee74a9 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1508,6 +1508,16 @@ int RuntimeMain(int argc, char** argv) {
+         const std::string auroraCachePath = RuntimeConfigFile::PathToUtf8(rendererCacheDirectory);
+         auroraConfig.userPath = auroraUserPath.c_str();
+         auroraConfig.cachePath = auroraCachePath.c_str();
++#if defined(__ANDROID__)
++        // The list of pipelines to build ahead (initial_pipeline_cache.db) is one of the game's files. Aurora looks
++        // for it in SDL's base folder, which on Android is none at all.
++        const auto gameDirectory = RuntimeConfigFile::ExecutableDirectory();
++        const std::string auroraResourcesPath =
++            gameDirectory ? RuntimeConfigFile::PathToUtf8(*gameDirectory) : std::string();
++        if (!auroraResourcesPath.empty()) {
++            auroraConfig.resourcesPath = auroraResourcesPath.c_str();
++        }
++#endif
+         auroraConfig.logCallback = &RuntimeAuroraLogCallback;
+         auroraConfig.logLevel = LOG_DEBUG;
+         RuntimeConfigFile::MigrateLegacyForceAspect();

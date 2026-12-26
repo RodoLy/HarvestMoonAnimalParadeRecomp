@@ -1,0 +1,15 @@
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+index cbd9d6c..9c938cd 100644
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -42,7 +42,9 @@ void clear_shader_module_cache();
+ namespace aurora::gfx {
+ static Module Log("aurora::gfx::pipeline_cache");
+ 
+-constexpr int PipelineCacheSchema = 1;
++// 2: the lists of version 1 also had every pipeline of Mario Kart Wii, from the list that came with the recompiler,
++// and all of them were built each time the game was opened.
++constexpr int PipelineCacheSchema = 2;
+ constexpr const char* InitialPipelineCacheName = "initial_pipeline_cache.db";
+ constexpr const char* SdlVfsName = "aurora_pipeline_cache_sdl_vfs";
+ 

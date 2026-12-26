@@ -618,6 +618,18 @@ explícita en lugar de tramos:
   `lib/webgpu/screen_turn.hpp`), la última pasada la dibuja así, con los menús y los controles
   de la pantalla, y se le avisa que ya va girada (`tell`).
   En una AYN Thor, la tarjeta tardó lo mismo de las dos maneras.
+- `patches/wiicompiled/aurora-own-pipeline-list.patch` y
+  `patches/wiicompiled/runtime-android-pipeline-list.patch`: el juego trae su propia lista de
+  pipelines. Cada manera de dibujar algo necesita uno, el controlador tarda un momento en
+  armarlo, y mientras tanto falta lo que dibuja: un árbol o una pared que salen tarde la
+  primera vez que se llega a un lugar. Los que ya se vieron quedan en
+  `UserData/Cache/pipeline_cache.db` y se arman todos al abrir el juego, y para la primera vez
+  viene una lista con él; pero era la de Mario Kart Wii, el juego de WiiCompiled: de sus 1,101
+  este usa 3. La de `packaging/pipelines` tiene los que se encontraron jugando este, y
+  `tools/pipeline_list.py` le agrega los de otra partida. La primera vez que se abre con esta
+  versión, los de Mario Kart Wii se quitan también de la lista guardada
+  (`PipelineCacheSchema`). En Android además no se encontraba, porque la carpeta del programa
+  es otra.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1692,6 +1704,17 @@ instead of stretches:
   `lib/webgpu/screen_turn.hpp`), the last pass draws it that way, along with the menus and the
   on-screen controls, and Android is told that it comes turned (`tell`).
   On an AYN Thor the card took the same both ways.
+- `patches/wiicompiled/aurora-own-pipeline-list.patch` and
+  `patches/wiicompiled/runtime-android-pipeline-list.patch`: the game has its own list of
+  pipelines. Every way of drawing something needs one, the driver takes a moment to build it,
+  and until then what it draws is missing: a tree or a wall that comes out late the first time
+  a place is visited. The ones already seen are kept in `UserData/Cache/pipeline_cache.db` and
+  all get built when the game is opened, and for the first time there is a list that comes with
+  it; but it was the one of Mario Kart Wii, WiiCompiled's game: this one uses 3 of its 1,101.
+  The one in `packaging/pipelines` has those that were met playing this game, and
+  `tools/pipeline_list.py` adds the ones of another session. The first time this version is
+  opened, Mario Kart Wii's also leave the saved list (`PipelineCacheSchema`). On Android it was
+  never found either, because the program's folder is another one.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
