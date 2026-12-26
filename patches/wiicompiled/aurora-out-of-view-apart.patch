@@ -1,0 +1,695 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index d741f95..799cc88 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -151,6 +151,8 @@ struct DrawCache {
+   GXVtxFmt fmt = GX_MAX_VTXFMT;
+   u8 lineMode = 0;
+   bool hasPipeline = false;
++  // The last uniform block, which is in sLastUniform. It goes to the frame's memory with the first draw that is seen.
++  bool uniformKnown = false;
+   gfx::Range uniformRange{};
+   u32 uniformMatrix = 0; // the live matrix it has
+   gfx::PipelineRef uniformPipeline{};
+@@ -162,10 +164,11 @@ struct DrawCache {
+   // Frame interpolation state of the cached uniform block.
+   uint32_t interpUniformBase = UINT32_MAX;
+   bool interpRecorded = false;
++  size_t interpTransform = 0;
++  InterpolatedUniformLayout interpLayout{};
+ };
+ DrawCache sDrawCache;
+-// The last uniform block that was handed to the frame, and the one of the draw being recorded, in memory that can be
+-// read back.
++// The last uniform block and the one of the draw being recorded, in memory that can be read back.
+ ByteBuffer sLastUniform;
+ ByteBuffer sNextUniform;
+ 
+@@ -1185,14 +1188,10 @@ static bool hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+   return never_passes(config.shaderConfig.alphaCompare, alpha);
+ }
+ 
+-// `vertexData` is the command-stream copy of the vertices staged at `vertRange`; interpolation reads
+-// it instead of the write-combined staging.
+-static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData, gfx::Range vertRange,
+-                         gfx::Range idxRange, u32 numIndices, bool looseTriangles, bool outOfView) noexcept {
++// Puts the game's arrays that a draw takes its corners from in the frame's memory, once for all the draws that do, and
++// where they start in the room that push_draw_verts left before its vertices.
++static void push_draw_arrays(const gfx::Range& vertRange) noexcept {
+   auto& state = g_gxState;
+-  auto& cache = sDrawCache;
+-
+-  DrawImmediateData immediates{.currentPnMtx = state.currentPnMtx};
+   std::array<u32, MaxIndexAttr> arrayStarts;
+   u32 arrays = 0;
+   for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
+@@ -1206,10 +1205,76 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     arrayStarts[arrays++] = array.cachedRange.offset;
+   }
+   if (arrays != 0) {
+-    // In the room that push_draw_verts left for them.
+     std::memcpy(gfx::mutable_vertex_data(vertRange.offset - vertex_head_size(arrays)), arrayStarts.data(),
+                 arrays * sizeof(u32));
+   }
++}
++
++// Who a draw is among those of a frame, for the next one to find it.
++static FrameInterpolationDrawIdentity draw_identity(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertices,
++                                                    u32 vtxStride, const PnMtxUsage& usage) noexcept {
++  const auto& cache = sDrawCache;
++  const HashType drawShape = static_cast<HashType>(vtxCount) | (static_cast<HashType>(prim) << 16) |
++                             (static_cast<HashType>(fmt) << 24);
++  const HashType pipelineSignature = xxh3_hash(cache.pipelineRef, drawShape);
++  const HashType material =
++      xxh3_hash(usage.topologySignature, xxh3_hash(cache.bindGroups.textureBindGroup, pipelineSignature));
++  return {
++      .combined = xxh3_hash(draw_geometry_signature(vertices, vtxCount, vtxStride), material),
++      .pipeline = pipelineSignature,
++      .texture = xxh3_hash(cache.bindGroups.textureBindGroup),
++      .matrixTopology = usage.topologySignature,
++  };
++}
++
++// Where the transforms are in the last uniform block, for the inserted pictures.
++static InterpolatedUniformLayout last_uniform_layout(bool indexedMatrices) noexcept {
++  const auto& cache = sDrawCache;
++  const auto& matrices = cache.shaderInfo.matrices;
++  const size_t projectionOffset = 16 + (cache.shaderInfo.lineMode != 0 ? 16 : 0);
++  const size_t positionOffset = projectionOffset + sizeof(Mat4x4<float>);
++  const size_t currentMatrix = std::min<size_t>(g_gxState.currentPnMtx, MaxPnMtx - 1);
++
++  // Texgens that project the position or normal through a matrix of the block. Their output moves
++  // with the scene; a texture coordinate run through a matrix (a scrolling or flipbook texture) does not.
++  uint32_t spatialTexMatrices = 0;
++  for (size_t i = 0; i < cache.config.shaderConfig.tcgs.size(); ++i) {
++    const auto& tcg = cache.config.shaderConfig.tcgs[i];
++    if (!cache.shaderInfo.sampledTexCoords.test(i) || (tcg.type != GX_TG_MTX2x4 && tcg.type != GX_TG_MTX3x4) ||
++        (tcg.src != GX_TG_POS && tcg.src != GX_TG_NRM) || cache.shaderInfo.indexAttr.test(GX_VA_TEX0MTXIDX + i)) {
++      continue;
++    }
++    if (const u32 slot = static_cast<u32>(tcg.mtx) / 3; slot < MaxPnMtx + MaxTexMtx) {
++      spatialTexMatrices |= 1u << slot;
++    }
++  }
++  return {
++      .sourceUniformData = sLastUniform.data(),
++      .uniformSize = sLastUniform.size(),
++      .projectionOffset = projectionOffset,
++      .positionOffset = positionOffset,
++      .normalOffset = positionOffset + sizeof(Mat3x4<float>) * matrices.count,
++      .currentMatrix = currentMatrix,
++      .currentPlace = matrices.liveFirst ? 0 : currentMatrix,
++      .places = matrices.places,
++      .indexedMatrices = indexedMatrices,
++      .spatialTexMatrices = spatialTexMatrices,
++  };
++}
++
++// `vertexData` is the command-stream copy of the vertices staged at `vertRange`, of `vtxStride` bytes each;
++// interpolation reads it instead of the write-combined staging. A draw that is out of the picture has neither them nor
++// corners in the frame's memory, and ends in no command: it only gets its programs and textures ready, for when it comes
++// in, and tells the inserted pictures where it is.
++static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData, u32 vtxStride,
++                         gfx::Range vertRange, gfx::Range idxRange, u32 numIndices, bool looseTriangles,
++                         bool outOfView) noexcept {
++  auto& state = g_gxState;
++  auto& cache = sDrawCache;
++
++  if (!outOfView) {
++    push_draw_arrays(vertRange);
++  }
+ 
+   const u8 lineMode = line_mode_for_prim(prim);
+   const auto targetLayoutKey = gfx::get_render_target_layout().key;
+@@ -1248,126 +1313,79 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+   }
+ 
+   if (std::exchange(sWholeRectangle, false) && !outOfView && vtxCount != 0 &&
+-      nothing_shows_through(alpha_being_drawn(vertexData, vtxCount, vertRange.size / vtxCount)) &&
++      nothing_shows_through(alpha_being_drawn(vertexData, vtxCount, vtxStride)) &&
+       gfx::pipeline_ready(cache.pipelineRef)) {
+     gfx::note_draw_solid();
+   }
+-  bool leavesNothing = outOfView;
+-  if (!outOfView && looseTriangles) {
+-    leavesNothing =
+-        hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
+-  }
+-
+-  if (cache.shaderInfo.matrices.liveFirst) {
+-    immediates.currentPnMtx = 0; // the vertex program does not look at it
+-  }
++  const bool leavesNothing =
++      !outOfView && looseTriangles && hide_what_is_behind(prim, vertexData, vtxCount, vtxStride, fmt);
+ 
+   // The second screen's picture is not in the inserted frames.
+-  const bool interpolate =
+-      frame_interpolation_active() && state.projType == GX_PERSPECTIVE && !gfx::is_second_screen();
++  const bool interpolate = frame_interpolation_active() && state.projType == GX_PERSPECTIVE &&
++                           !gfx::is_second_screen() && vtxCount != 0;
+   const bool indexedMatrices = state.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
+   // A flat draw held at the game's own width gets a uniform block of its own, which the end of the
+   // frame may still widen (see hold_wide_draw); the draw after it then gets its own as well.
+   const bool wideHeld = wide_draw_held();
+-  bool uniformValid = (state.dirty & DirtyUniform) == 0 && cache.uniformRange.size != 0 && !wideHeld;
++  const auto usage = interpolate ? pn_mtx_usage(vertexData, vtxCount, vtxStride) : PnMtxUsage{};
+   // A block holds the live matrix, so each live matrix gets its own block.
+-  if (uniformValid && !indexedMatrices && cache.uniformMatrix != state.currentPnMtx) {
+-    uniformValid = false;
+-  }
+-  PnMtxUsage usage{};
+-  const uint8_t* vertices = nullptr;
+-  uint32_t vtxStride = 0;
+-  if (interpolate && vtxCount != 0) {
+-    vertices = vertexData;
+-    vtxStride = vertRange.size / vtxCount;
+-    usage = pn_mtx_usage(vertices, vtxCount, vtxStride);
+-  }
+-  const bool recordInterpolation = !uniformValid && interpolate && vertices != nullptr;
+-  FrameInterpolationDrawIdentity identity{};
+-  if (recordInterpolation) {
+-    const HashType drawShape = static_cast<HashType>(vtxCount) | (static_cast<HashType>(prim) << 16) |
+-                               (static_cast<HashType>(fmt) << 24);
+-    const HashType pipelineSignature = xxh3_hash(cache.pipelineRef, drawShape);
+-    const HashType textureSignature = xxh3_hash(cache.bindGroups.textureBindGroup);
+-    const HashType material =
+-        xxh3_hash(usage.topologySignature, xxh3_hash(cache.bindGroups.textureBindGroup, pipelineSignature));
+-    identity = {
+-        .combined = xxh3_hash(draw_geometry_signature(vertices, vtxCount, vtxStride), material),
+-        .pipeline = pipelineSignature,
+-        .texture = textureSignature,
+-        .matrixTopology = usage.topologySignature,
+-    };
+-  }
+-  if (!uniformValid) {
++  if ((state.dirty & DirtyUniform) == 0 && cache.uniformKnown && !wideHeld &&
++      (indexedMatrices || cache.uniformMatrix == state.currentPnMtx)) {
++    if (cache.interpRecorded && interpolate) {
++      extend_interpolation_draw(cache.interpTransform, usage.mask);
++    }
++  } else {
+     write_uniform(cache.shaderInfo, sNextUniform);
++    const auto identity = interpolate ? draw_identity(prim, fmt, vtxCount, vertexData, vtxStride, usage)
++                                      : FrameInterpolationDrawIdentity{};
+     // A game sets the matrix and the colours of a model again for each of its pieces, nearly always to what they
+     // were. Then the piece goes by the block that is there already: there is nothing to tell the card about it.
+     const bool sameMatrix = indexedMatrices || cache.shaderInfo.matrices.liveFirst ||
+                             cache.uniformMatrix == state.currentPnMtx;
+-    uniformValid = cache.uniformRange.size != 0 && cache.uniformPipeline == cache.pipelineRef && sameMatrix &&
+-                   !cache.uniformHeld && !wideHeld && cache.interpRecorded == recordInterpolation &&
+-                   sNextUniform.size() == sLastUniform.size() &&
+-                   std::memcmp(sNextUniform.data(), sLastUniform.data(), sNextUniform.size()) == 0 &&
+-                   (!recordInterpolation || share_interpolation_draw(identity, usage.mask));
++    const bool shared = cache.uniformKnown && cache.uniformPipeline == cache.pipelineRef && sameMatrix &&
++                        !cache.uniformHeld && !wideHeld && cache.interpRecorded == interpolate &&
++                        sNextUniform.size() == sLastUniform.size() &&
++                        std::memcmp(sNextUniform.data(), sLastUniform.data(), sNextUniform.size()) == 0 &&
++                        (!interpolate || share_interpolation_draw(cache.interpTransform, identity, usage.mask));
+     cache.uniformMatrix = state.currentPnMtx;
+     state.dirty &= ~DirtyUniform;
+-  } else if (interpolate && cache.interpRecorded && vertices != nullptr) {
+-    extend_interpolation_draw(usage.mask);
+-  }
+-  if (!uniformValid) {
+-    cache.uniformRange = gfx::push_uniform(sNextUniform.data(), sNextUniform.size());
+-    std::swap(sLastUniform, sNextUniform);
+-    cache.uniformPipeline = cache.pipelineRef;
+-    cache.uniformHeld = wideHeld;
++    if (!shared) {
++      std::swap(sLastUniform, sNextUniform);
++      cache.uniformKnown = true;
++      cache.uniformRange = {};
++      cache.uniformPipeline = cache.pipelineRef;
++      cache.uniformHeld = wideHeld;
++      cache.interpUniformBase = UINT32_MAX;
++      cache.interpRecorded = interpolate;
++      if (interpolate) {
++        cache.interpLayout = last_uniform_layout(indexedMatrices);
++        Mat4x4<float> projection;
++        std::memcpy(&projection, sLastUniform.data() + cache.interpLayout.projectionOffset, sizeof(projection));
++        cache.interpTransform = record_interpolation_draw(identity, projection, usage.mask, cache.interpLayout);
++      }
++    }
++  }
++  if (outOfView) {
++    state.dirty |= DirtyImmediates; // what comes next does not go on with the last draw there is
++    return;
++  }
++  if (cache.uniformRange.size == 0) {
++    cache.uniformRange = gfx::push_uniform(sLastUniform.data(), sLastUniform.size());
+     if (wideHeld) {
+       hold_wide_draw(cache.uniformRange, 16 + (cache.shaderInfo.lineMode != 0 ? 16 : 0));
+       state.dirty |= DirtyUniform;
+     }
+-    cache.interpUniformBase = UINT32_MAX;
+-    cache.interpRecorded = false;
+-    if (recordInterpolation) {
+-      const size_t projectionOffset = 16 + (cache.shaderInfo.lineMode != 0 ? 16 : 0);
+-      const size_t positionOffset = projectionOffset + sizeof(Mat4x4<float>);
+-      const auto& matrices = cache.shaderInfo.matrices;
+-      const size_t normalOffset = positionOffset + sizeof(Mat3x4<float>) * matrices.count;
+-      const size_t currentMatrix = std::min<size_t>(state.currentPnMtx, MaxPnMtx - 1);
+-      const uint8_t* uniformData = sLastUniform.data();
+-      Mat4x4<float> projection;
+-      std::memcpy(&projection, uniformData + projectionOffset, sizeof(projection));
+-
+-      // Texgens that project the position or normal through a matrix of the block. Their output moves
+-      // with the scene; a texture coordinate run through a matrix (a scrolling or flipbook texture) does not.
+-      uint32_t spatialTexMatrices = 0;
+-      for (size_t i = 0; i < cache.config.shaderConfig.tcgs.size(); ++i) {
+-        const auto& tcg = cache.config.shaderConfig.tcgs[i];
+-        if (!cache.shaderInfo.sampledTexCoords.test(i) || (tcg.type != GX_TG_MTX2x4 && tcg.type != GX_TG_MTX3x4) ||
+-            (tcg.src != GX_TG_POS && tcg.src != GX_TG_NRM) || cache.shaderInfo.indexAttr.test(GX_VA_TEX0MTXIDX + i)) {
+-          continue;
+-        }
+-        if (const u32 slot = static_cast<u32>(tcg.mtx) / 3; slot < MaxPnMtx + MaxTexMtx) {
+-          spatialTexMatrices |= 1u << slot;
+-        }
+-      }
+-      const auto ranges = record_interpolation_draw(
+-          identity, projection, usage.mask,
+-          InterpolatedUniformLayout{
+-              .sourceUniformData = uniformData,
+-              .uniformSize = cache.uniformRange.size,
+-              .projectionOffset = projectionOffset,
+-              .positionOffset = positionOffset,
+-              .normalOffset = normalOffset,
+-              .currentMatrix = currentMatrix,
+-              .currentPlace = matrices.liveFirst ? 0 : currentMatrix,
+-              .places = matrices.places,
+-              .indexedMatrices = indexedMatrices,
+-              .spatialTexMatrices = spatialTexMatrices,
+-          });
++    if (cache.interpRecorded) {
++      cache.interpLayout.sourceUniformData = sLastUniform.data();
++      const auto ranges = stage_interpolation_draw(cache.interpTransform, cache.interpLayout);
+       if (ranges[0].size != 0) {
+         cache.interpUniformBase = ranges[0].offset;
+       }
+-      cache.interpRecorded = true;
+     }
+   }
++
++  // The vertex program only looks at the live matrix's number when the block has more than that one.
++  DrawImmediateData immediates{.currentPnMtx = cache.shaderInfo.matrices.liveFirst ? 0 : state.currentPnMtx};
+   if (cache.config.shaderConfig.fogRangeEnabled) {
+     const auto key = fog_range_lut_key();
+     if (!cache.hasFogRange || cache.fogRangeKey != key) {
+@@ -1443,8 +1461,8 @@ static u32 append_corners(ByteBuffer& list, GXPrimitive prim, u16 vtxStart, u16
+   return static_cast<u32>(shared.size());
+ }
+ 
+-static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData,
+-                                 gfx::Range vertRange, std::span<const u16> shared, bool outOfView) noexcept {
++static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData, u32 vtxSize,
++                                 gfx::Range vertRange, std::span<const u16> shared) noexcept {
+   ZoneScoped;
+   u32 numIndices = 0;
+   gfx::Range idxRange;
+@@ -1457,7 +1475,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, c
+     idxBuf.clear();
+   }
+ 
+-  push_gx_draw(prim, fmt, vtxCount, vertexData, vertRange, idxRange, numIndices, prim == GX_TRIANGLES, outOfView);
++  push_gx_draw(prim, fmt, vtxCount, vertexData, vtxSize, vertRange, idxRange, numIndices, prim == GX_TRIANGLES, false);
+ }
+ 
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader& reader) noexcept {
+@@ -1505,14 +1523,19 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+   const bool cleanState = g_gxState.dirty == 0 && fmt == sDrawCache.lastDrawFmt && sDrawCache.lineMode == 0 &&
+                           prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS;
+   auto* lastDraw = cleanState ? gfx::get_last_draw_command<DrawData>() : nullptr;
++  if (outOfView) {
++    if (lastDraw == nullptr) { // with one, where it is has been told already
++      push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vtxSize, {}, {}, 0, false, true);
++    }
++    return;
++  }
+   const bool canMerge = lastDraw != nullptr && lastDraw->instanceCount == 1 &&
+                         u32(lastDraw->vtxCount) + vtxCount <= 0xffff;
+ 
+   // Push raw vertex data to buffer. Merged draws must remain contiguous with the previous range.
+   const gfx::Range vertRange = canMerge ? gfx::push_verts(vertexData.data(), vertexData.size(), 0)
+                                         : push_draw_verts(vertexData.data(), vertexData.size());
+-  const auto shared =
+-      outOfView ? std::span<const u16>{} : shared_corners(prim, vertexData.data(), vtxCount, vtxSize);
++  const auto shared = shared_corners(prim, vertexData.data(), vtxCount, vtxSize);
+ 
+   // Try to merge with previous draw call
+   if (canMerge) {
+@@ -1545,17 +1568,17 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+     }
+     lastDraw->vtxCount += vtxCount;
+     lastDraw->indexCount += numIndices;
+-    lastDraw->unseen = lastDraw->unseen && outOfView;
++    lastDraw->unseen = false;
+     gfx::note_draw_joined();
+     sSky.count = 0; // the last layer is not the one it was
+     if (sDrawCache.interpRecorded && frame_interpolation_active() && vtxCount != 0) {
+-      extend_interpolation_draw(pn_mtx_usage(vertexData.data(), vtxCount, vtxSize).mask);
++      extend_interpolation_draw(sDrawCache.interpTransform, pn_mtx_usage(vertexData.data(), vtxCount, vtxSize).mask);
+     }
+     gfx::detail::increment_merged_draw_count();
+     return;
+   }
+ 
+-  handle_draw_unmerged(prim, fmt, vtxCount, vertexData.data(), vertRange, shared, outOfView);
++  handle_draw_unmerged(prim, fmt, vtxCount, vertexData.data(), vtxSize, vertRange, shared);
+ }
+ 
+ static void handle_draw(u8 cmd, ByteReader& reader) noexcept {
+@@ -1853,15 +1876,17 @@ void handle_aurora(ByteReader& reader) noexcept {
+       // Display lists arrive here already merged; their flat draws need the same check as any other.
+       classify_ortho_draw(vertexData.data(), vtxCount, vtxSize, fmt);
+       const bool outOfView = out_of_view(prim, vertexData.data(), vtxCount, vtxSize, fmt);
+-      if (!outOfView) {
+-        note_reach(prim, vertexData.data(), vtxCount, vtxSize, fmt);
+-      } else if (!frame_interpolation_active()) {
++      if (outOfView) {
++        if (frame_interpolation_active()) {
++          push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vtxSize, {}, {}, 0, false, true);
++        }
+         return;
+       }
++      note_reach(prim, vertexData.data(), vtxCount, vtxSize, fmt);
+       // Index data is always host-endian; push it to the GPU buffer as-is
+       const gfx::Range idxRange = gfx::push_indices(indexData.data(), indexData.size(), 4);
+       const gfx::Range vertRange = push_draw_verts(vertexData.data(), vertexData.size());
+-      push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vertRange, idxRange, indexCount, false, outOfView);
++      push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vtxSize, vertRange, idxRange, indexCount, false, false);
+     }
+   } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
+     auto label = reader.read_string();
+@@ -1880,6 +1905,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+ 
+ void clear_draw_cache() noexcept {
+   sDrawCache.bindGeneration = 0;
++  sDrawCache.uniformKnown = false;
+   sDrawCache.uniformRange = {};
+   sDrawCache.fogRange = {};
+   sDrawCache.hasFogRange = false;
+diff --git a/lib/gx/frame_interpolation.cpp b/lib/gx/frame_interpolation.cpp
+index 0326029..a60530e 100644
+--- a/lib/gx/frame_interpolation.cpp
++++ b/lib/gx/frame_interpolation.cpp
+@@ -186,6 +186,8 @@ struct FrameTransformEntry {
+   // on where they will be. Not for indexed draws: PNMTXIDX slot identity pairs those.
+   Mat3x4<float> predictedPosition{};
+   bool hasPrediction = false;
++  // Whether the frame before had one that may be the same.
++  bool matchable = false;
+ };
+ 
+ struct Quaternion {
+@@ -1904,11 +1906,11 @@ bool frame_interpolation_replay_safe() noexcept {
+   return s_frameInterpolationReplaySafe.load(std::memory_order_acquire);
+ }
+ 
+-void extend_interpolation_draw(uint16_t usedPnMtxMask) noexcept {
+-  if (s_currentFrameTransforms.empty()) {
++void extend_interpolation_draw(size_t transform, uint16_t usedPnMtxMask) noexcept {
++  if (transform >= s_currentFrameTransforms.size()) {
+     return;
+   }
+-  auto& snapshot = s_currentFrameTransforms.back().transform;
++  auto& snapshot = s_currentFrameTransforms[transform].transform;
+   if (!snapshot.indexedMatrices) {
+     // One-matrix draws all read the current matrix index, which a merge cannot
+     // have changed either.
+@@ -1948,24 +1950,33 @@ static FrameInterpolationDrawIdentity seen_in_viewport(FrameInterpolationDrawIde
+   return identity;
+ }
+ 
+-bool share_interpolation_draw(const FrameInterpolationDrawIdentity& drawIdentity, uint16_t usedPnMtxMask) noexcept {
++// Whether the frame before had a draw that this one may be.
++static bool was_there(const FrameInterpolationDrawIdentity& identity) noexcept {
++  const auto exact = s_previousTransformIndices.find(identity.combined);
++  const auto stable = s_previousStableTransformIndices.find(stable_identity(identity));
++  return (exact != s_previousTransformIndices.end() && !exact->second.empty()) ||
++         (stable != s_previousStableTransformIndices.end() && !stable->second.empty());
++}
++
++bool share_interpolation_draw(size_t transform, const FrameInterpolationDrawIdentity& drawIdentity,
++                              uint16_t usedPnMtxMask) noexcept {
+   const HashType viewportIdentity = current_viewport_identity();
+-  if (s_currentFrameTransforms.empty() ||
+-      s_currentFrameTransforms.back().transform.viewportIdentity != viewportIdentity) {
++  if (transform >= s_currentFrameTransforms.size() ||
++      s_currentFrameTransforms[transform].transform.viewportIdentity != viewportIdentity) {
+     return false;
+   }
+-  extend_interpolation_draw(usedPnMtxMask);
++  extend_interpolation_draw(transform, usedPnMtxMask);
+   const auto identity = seen_in_viewport(drawIdentity, viewportIdentity);
+-  const size_t index = s_currentFrameTransforms.size() - 1;
+-  s_currentSharedTransforms.push_back({.identity = identity, .index = index});
+-  add_transform_index(s_currentTransformIndices[identity.combined], index);
+-  add_transform_index(s_currentStableTransformIndices[stable_identity(identity)], index);
++  s_currentSharedTransforms.push_back({.identity = identity, .index = transform});
++  add_transform_index(s_currentTransformIndices[identity.combined], transform);
++  add_transform_index(s_currentStableTransformIndices[stable_identity(identity)], transform);
++  auto& entry = s_currentFrameTransforms[transform];
++  entry.matchable = entry.matchable || was_there(identity);
+   return true;
+ }
+ 
+-std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+-    const FrameInterpolationDrawIdentity& drawIdentity, const Mat4x4<float>& projection,
+-    uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept {
++size_t record_interpolation_draw(const FrameInterpolationDrawIdentity& drawIdentity, const Mat4x4<float>& projection,
++                                 uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept {
+   const HashType viewportIdentity = current_viewport_identity();
+   const auto identity = seen_in_viewport(drawIdentity, viewportIdentity);
+   FrameTransformSnapshot snapshot{
+@@ -2009,29 +2020,32 @@ std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+   }
+ 
+   const size_t currentTransformIndex = s_currentFrameTransforms.size();
++  const bool hasPreviousPartner = was_there(identity);
+   s_currentFrameTransforms.emplace_back(FrameTransformEntry{
+       .identity = identity,
+       .transform = std::move(snapshot),
++      .matchable = hasPreviousPartner,
+   });
+   s_currentTransformIndices[identity.combined].push_back(currentTransformIndex);
+-  const HashType stableIdentity = stable_identity(identity);
+-  s_currentStableTransformIndices[stableIdentity].push_back(currentTransformIndex);
+-
+-  std::array<gfx::Range, MaxInterpolatedFrames> interpolatedRanges{};
++  s_currentStableTransformIndices[stable_identity(identity)].push_back(currentTransformIndex);
+   ++s_perspectiveCandidates;
+-  const auto exactPrevious = s_previousTransformIndices.find(identity.combined);
+-  const auto stablePrevious = s_previousStableTransformIndices.find(stableIdentity);
+-  const bool hasPreviousPartner =
+-      (exactPrevious != s_previousTransformIndices.end() && !exactPrevious->second.empty()) ||
+-      (stablePrevious != s_previousStableTransformIndices.end() && !stablePrevious->second.empty());
+   if (hasPreviousPartner) {
+     ++s_perspectiveMatchable;
+   }
++  return currentTransformIndex;
++}
++
++std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
++    size_t transform, const InterpolatedUniformLayout& uniformLayout) noexcept {
++  std::array<gfx::Range, MaxInterpolatedFrames> interpolatedRanges{};
++  if (transform >= s_currentFrameTransforms.size()) {
++    return interpolatedRanges;
++  }
+   // A draw with no identity partner can still borrow at seal time: a skinned one its siblings'
+   // palette, a one-matrix one the camera of a matched draw that uses the same matrix (see
+   // camera_source_key). Stage copies whenever the previous frame held a draw of the same kind.
+   const bool stageInterpolation =
+-      hasPreviousPartner ||
++      s_currentFrameTransforms[transform].matchable ||
+       (uniformLayout.indexedMatrices ? s_previousFrameHasIndexedMatrices : s_previousFrameHasSingleMatrices);
+   // A frame already split by a submitted prefix duplicates its slots instead of
+   // replaying, so staging copies for the resumed suffix would only waste space.
+@@ -2045,7 +2059,7 @@ std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+       // Seeded now, from memory that is cheap to read; the seal only rewrites the transforms.
+       std::memcpy(interpolatedBuffer.data(), uniformLayout.sourceUniformData, uniformLayout.uniformSize);
+       s_pendingUniformInterpolations.push_back({
+-          .currentTransformIndex = currentTransformIndex,
++          .currentTransformIndex = transform,
+           .uniformData = interpolatedBuffer.data(),
+           .projectionOffset = uniformLayout.projectionOffset,
+           .positionOffset = uniformLayout.positionOffset,
+diff --git a/lib/gx/frame_interpolation.hpp b/lib/gx/frame_interpolation.hpp
+index 5c5f790..48a5030 100644
+--- a/lib/gx/frame_interpolation.hpp
++++ b/lib/gx/frame_interpolation.hpp
+@@ -26,8 +26,8 @@ struct FrameInterpolationDrawIdentity {
+ // Where the transforms live inside a draw's staged uniform block. Offsets are
+ // relative to the start of the mapped range.
+ struct InterpolatedUniformLayout {
+-  // The block as staged, read only during record_interpolation_draw; it must not point into the
+-  // write-combined frame staging.
++  // The block as staged, read only while a draw is recorded or its copies are staged; it must not point
++  // into the write-combined frame staging.
+   const uint8_t* sourceUniformData = nullptr;
+   size_t uniformSize = 0;
+   size_t projectionOffset = 0;
+@@ -89,19 +89,24 @@ void mark_frame_interpolation_replay_unsafe() noexcept;
+ void drop_pending_frame_interpolation_uniforms() noexcept;
+ bool frame_interpolation_replay_safe() noexcept;
+ 
+-// Records one perspective draw and maps its intermediate uniform copies, returning the mapped
+-// range per slot (empty when the draw has no counterpart).
+-std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+-    const FrameInterpolationDrawIdentity& identity, const Mat4x4<float>& projection,
+-    uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept;
++// Records where one perspective draw is, for the inserted pictures and for the next frame to find it, and returns its
++// place among those of the frame. A draw that is out of the picture is recorded too.
++size_t record_interpolation_draw(const FrameInterpolationDrawIdentity& identity, const Mat4x4<float>& projection,
++                                 uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept;
++
++// Maps the intermediate copies of the uniform block of a draw that is seen, returning the mapped range per slot
++// (empty when the draw has no counterpart).
++std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
++    size_t transform, const InterpolatedUniformLayout& uniformLayout) noexcept;
+ 
+ // Folds a merged draw back into the snapshot of the draw it joined. aurora renders merged
+ // primitives through the first one's uniform block, so without this the merged-in bones tear.
+-void extend_interpolation_draw(uint16_t usedPnMtxMask) noexcept;
++void extend_interpolation_draw(size_t transform, uint16_t usedPnMtxMask) noexcept;
+ 
+ // The same for a draw that is recorded apart but goes by the block of the last one, because its own is the same: it moves
+ // with it, and either of the two can tell where both were a frame ago. False if it cannot, and it needs its own.
+-bool share_interpolation_draw(const FrameInterpolationDrawIdentity& identity, uint16_t usedPnMtxMask) noexcept;
++bool share_interpolation_draw(size_t transform, const FrameInterpolationDrawIdentity& identity,
++                              uint16_t usedPnMtxMask) noexcept;
+ 
+ bool interpolate_transform(const Mat3x4<float>& previous, const Mat3x4<float>& current,
+                            float weight, Mat3x4<float>& output) noexcept;
+diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
+index 722d14f..250057b 100644
+--- a/lib/gx/pipeline.hpp
++++ b/lib/gx/pipeline.hpp
+@@ -18,7 +18,7 @@ struct DrawData {
+   uint32_t indexCount;
+   uint32_t instanceCount;
+   uint32_t dstAlpha;
+-  // None of it can be seen (see out_of_view and hide_what_is_behind), so it is recorded and never handed to the card.
++  // None of it can be seen (see hide_what_is_behind), so it is recorded and never handed to the card.
+   bool unseen = false;
+ };
+ 
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -147,11 +147,20 @@
+ std::atomic_uint32_t g_frameInterpolationFps{0};
+ std::atomic_bool g_frameInterpolationRecording{false};
+ }
+-std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+-    const FrameInterpolationDrawIdentity&, const Mat4x4<float>&, uint16_t,
+-    const InterpolatedUniformLayout&) noexcept { return {}; }
+-void extend_interpolation_draw(uint16_t) noexcept {}
+-bool share_interpolation_draw(const FrameInterpolationDrawIdentity&, uint16_t) noexcept { return true; }
++namespace testing {
++// How many draws have told where they are, and which of them have copies for the inserted pictures.
++size_t transforms = 0;
++std::vector<size_t> staged;
++} // namespace testing
++size_t record_interpolation_draw(const FrameInterpolationDrawIdentity&, const Mat4x4<float>&, uint16_t,
++                                 const InterpolatedUniformLayout&) noexcept { return testing::transforms++; }
++std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
++    size_t transform, const InterpolatedUniformLayout&) noexcept {
++  testing::staged.push_back(transform);
++  return {};
++}
++void extend_interpolation_draw(size_t, uint16_t) noexcept {}
++bool share_interpolation_draw(size_t, const FrameInterpolationDrawIdentity&, uint16_t) noexcept { return true; }
+ } // namespace aurora::gx
+ 
+ // --- Shader/pipeline stubs ---
+diff --git a/tests/gx_pieces_test.cpp b/tests/gx_pieces_test.cpp
+--- a/tests/gx_pieces_test.cpp
++++ b/tests/gx_pieces_test.cpp
+@@ -1,5 +1,6 @@
+ #include "gx_test_common.hpp"
+ 
++#include "gx/frame_interpolation.hpp"
+ #include "gx/pipeline.hpp"
+ 
+ #include <array>
+@@ -12,6 +13,10 @@
+ extern std::vector<uint8_t> vertexData;
+ } // namespace testing
+ } // namespace aurora::gfx
++namespace aurora::gx::testing {
++extern size_t transforms;
++extern std::vector<size_t> staged;
++} // namespace aurora::gx::testing
+ 
+ // A model is drawn in pieces, each with its own arrays. The game sets its matrix and its colours again for every one of
+ // them, but the graphics card is only told what is new.
+@@ -36,10 +41,23 @@
+     GXSetCurrentMtx(GX_PNMTX0);
+     GXSetCullMode(GX_CULL_NONE);
+     GXSetArray(GX_VA_CLR0, m_colors.data(), sizeof(m_colors), 4, false);
++    m_away.fill({1000.f, 0.f, 0.f});
++  }
++
++  void TearDown() override {
++    inserting(false);
++    GXFifoTest::TearDown();
++  }
++
++  // Whether there are inserted pictures, which need to know where everything was.
++  static void inserting(bool on) {
++    aurora::gx::detail::g_frameInterpolationRecording = on;
++    aurora::gx::testing::transforms = 0;
++    aurora::gx::testing::staged.clear();
+   }
+ 
+   static void piece(const Positions& positions, const Matrix& matrix = Here, u8 constant = 255) {
+-    GXSetArray(GX_VA_POS, positions.data(), sizeof(positions), sizeof(positions[0]), false);
++    GXSetArray(GX_VA_POS, positions.data(), sizeof(positions), sizeof(positions[0]), true);
+     GXLoadPosMtxImm(matrix.data(), GX_PNMTX0);
+     GXSetTevKColor(GX_KCOLOR0, GXColor{constant, 0, 0, 255});
+     GXBegin(GX_TRIANGLES, GX_VTXFMT0, 3);
+@@ -60,6 +78,7 @@
+ 
+   Positions m_one{};
+   Positions m_other{};
++  Positions m_away{}; // far to the right of the picture
+   std::array<std::array<u8, 4>, 1> m_colors{};
+ };
+ 
+@@ -123,3 +142,36 @@
+   EXPECT_EQ(vertex_head_size(5), 32u);
+   EXPECT_EQ(vertex_head_size(12), 48u);
+ }
++
++TEST_F(GXPiecesTest, WhatIsOutOfThePictureOnlyTellsWhereItIs) {
++  piece(m_one, Here);
++  piece(m_away, There);
++  piece(m_one, Here);
++  EXPECT_EQ(drawn().size(), 2);
++
++  inserting(true);
++  piece(m_one, Here);
++  piece(m_away, There);
++  piece(m_one, Here);
++  const size_t vertices = aurora::gfx::testing::vertexData.size();
++  const auto draws = drawn();
++  ASSERT_EQ(draws.size(), 2);
++  EXPECT_EQ(aurora::gx::testing::transforms, 3);
++  EXPECT_EQ(aurora::gx::testing::staged, (std::vector<size_t>{0, 2}));
++  // Two draws' worth, each where a head may be.
++  EXPECT_LE(aurora::gfx::testing::vertexData.size() - vertices, 3 * aurora::gx::VertexHeadAlignment);
++}
++
++TEST_F(GXPiecesTest, TheFirstOneInSightBringsTheirBlock) {
++  inserting(true);
++  piece(m_away);
++  piece(m_away);
++  piece(m_one);
++  piece(m_other);
++  const auto draws = drawn();
++  ASSERT_EQ(draws.size(), 2);
++  EXPECT_NE(draws[0].uniformRange.size, 0);
++  EXPECT_EQ(draws[1].uniformRange.offset, draws[0].uniformRange.offset);
++  EXPECT_EQ(aurora::gx::testing::transforms, 1);
++  EXPECT_EQ(aurora::gx::testing::staged, (std::vector<size_t>{0}));
++}

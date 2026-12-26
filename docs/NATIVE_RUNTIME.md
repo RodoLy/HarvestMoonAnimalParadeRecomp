@@ -696,6 +696,14 @@ explícita en lugar de tramos:
   ese lugar se sigue diciendo aparte.
   Con esto, las esquinas que se calculan una vez, los bloques más chicos y los datos que
   comparten las piezas, la escena de la granja bajó de 7.55 a 5.89 ms en una AYN Thor a 3x.
+- `patches/wiicompiled/aurora-out-of-view-apart.patch`: lo que queda fuera de la imagen ya no
+  ocupa la memoria de la tarjeta. Con imágenes intermedias hay que saber dónde está todo,
+  también lo que no se ve, para encontrarlo en el cuadro siguiente; y para eso se le mandaban
+  sus vértices, sus arreglos y sus datos como a lo demás. En la granja eran unos 500 dibujos y
+  2.5 de los 5.8 MB de cada cuadro. Ahora solo se anota dónde está
+  (`record_interpolation_draw`), y sus copias para las imágenes intermedias se hacen con el
+  primer dibujo que se ve (`stage_interpolation_draw`). Sus texturas y sus pipelines se siguen
+  preparando, para que no falten cuando entra en la imagen.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1848,6 +1856,14 @@ instead of stretches:
   place is still told apart.
   With this, the corners that are worked out once, the smaller blocks and the data that the
   pieces share, the scene of the farm went from 7.55 to 5.89 ms on an AYN Thor at 3x.
+- `patches/wiicompiled/aurora-out-of-view-apart.patch`: what is out of the picture no longer
+  takes the graphics card's memory. With inserted pictures it has to be known where everything
+  is, also what is not seen, to find it in the next frame; and for that its vertices, its
+  arrays and its data were sent like all the rest. On the farm that was some 500 draws, and 2.5
+  of the 5.8 MB of each frame. Now it is only noted where it is
+  (`record_interpolation_draw`), and its copies for the inserted pictures are made with the
+  first draw that is seen (`stage_interpolation_draw`). Its textures and its pipelines are
+  still got ready, so that they are there when it comes into the picture.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
