@@ -1,0 +1,380 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 5a96cb4..7971b79 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -74,6 +74,11 @@ typedef struct {
+    */
+   uint32_t native_fb_height;
+   float scale;
++
++  /**
++   * How wide the main GX framebuffer is for its height, as it is shown: its pixels may not be square.
++   */
++  float fb_aspect;
+ } AuroraWindowSize;
+ 
+ typedef struct SDL_Window SDL_Window;
+diff --git a/include/aurora/render_size_limits.hpp b/include/aurora/render_size_limits.hpp
+index 20d92f3..0a25de5 100644
+--- a/include/aurora/render_size_limits.hpp
++++ b/include/aurora/render_size_limits.hpp
+@@ -49,6 +49,23 @@ inline Size scale_framebuffer_to_aspect(uint32_t width, uint32_t height, float s
+   };
+ }
+ 
++// The same for a game that only draws a picture of `gameAspect`, which is made wider for a wider window. The frame that
++// asks for has as many pixels for each of the game's as `scale` says, across as well as down: 640 of them take 1920 at
++// 3x, and the 853 that 16:9 has room for, 2560. Following the shape of the window with all the lines of the frame, of
++// which the game shows some, made it a tenth wider than that.
++inline Size scale_framebuffer_to_wide_picture(uint32_t width, uint32_t height, float scale, float requestedAspect,
++                                              float gameAspect) noexcept {
++  if (width == 0 || height == 0 || !std::isfinite(scale) || scale <= 0.f || !(gameAspect > 0.f) ||
++      clamp_dynamic_aspect(requestedAspect) < static_cast<float>(width) / static_cast<float>(height)) {
++    return scale_framebuffer_to_aspect(width, height, scale, requestedAspect);
++  }
++  const double wider = std::max(1.0, static_cast<double>(clamp_dynamic_aspect(requestedAspect)) / gameAspect);
++  return {
++      std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(width) * scale * wider))),
++      std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(height) * scale))),
++  };
++}
++
+ inline Size fit_framebuffer_to_budget(uint32_t width, uint32_t height, uint32_t adapterMaxDimension) noexcept {
+   if (width == 0 || height == 0) {
+     return {width, height};
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+index 061d004..57662c5 100644
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -212,6 +212,12 @@ void AuroraGetSurfaceSize(u32* width, u32* height);
+  */
+ void AuroraGetFrameBufferSize(u32* width, u32* height);
+ 
++/**
++ * Returns how wide that frame is for its height, as it is shown. Its pixels are not always square, so this is not
++ * what its size says. 0 before the first one is made.
++ */
++f32 AuroraGetFrameAspect(void);
++
+ /**
+  * Marks the calling thread as the GX producer when it is not the main thread, so GX resource
+  * destructions it issues stay in command-stream order.
+diff --git a/lib/dolphin/gx/GXAurora.cpp b/lib/dolphin/gx/GXAurora.cpp
+index 582cd34..ada347f 100644
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -71,6 +71,8 @@ void AuroraGetFrameBufferSize(u32* width, u32* height) {
+   }
+ }
+ 
++f32 AuroraGetFrameAspect() { return aurora::webgpu::frame_buffer_aspect(); }
++
+ void AuroraGetRenderSize(u32* width, u32* height) {
+   const auto windowSize = aurora::window::get_window_size();
+   if (width != nullptr) {
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index ebfb78e..8e936b3 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -266,6 +266,7 @@ void update() noexcept {
+   if (const float pending = sPendingWideAspect.exchange(-1.f, std::memory_order_acq_rel); pending >= 0.f) {
+     g_gxState.wideGameAspect = pending;
+     g_gxState.dirty |= DirtyUniform;
++    window::set_frame_buffer_game_aspect(pending);
+   }
+ }
+ 
+@@ -372,13 +373,13 @@ float wide_frame_factor() noexcept {
+   if (std::abs(g_gxState.logicalViewport.width) < static_cast<float>(fbWidth) * WidePictureFullWidth) {
+     return 1.f;
+   }
+-  const auto [targetWidth, targetHeight] = gfx::get_render_target_size();
+-  if (targetWidth == 0 || targetHeight == 0) {
++  const float frameAspect = webgpu::frame_buffer_aspect();
++  if (!(frameAspect > 0.f)) {
+     return 1.f;
+   }
+   // The picture is shown at the game's aspect times the correction VI applies for the active region.
+   const float shownAspect = gameAspect * vi::present_aspect_correction();
+-  const float factor = (static_cast<float>(targetWidth) / static_cast<float>(targetHeight)) / shownAspect;
++  const float factor = frameAspect / shownAspect;
+   // A frame that is barely wider is left alone rather than nudged by a pixel.
+   return factor > 1.01f ? factor : 1.f;
+ }
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 55f3726..a5cb245 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -51,11 +51,14 @@ GraphicsConfig g_graphicsConfig;
+ TextureWithSampler g_frameBuffer;
+ // Width in the high half, height in the low half, so both change together.
+ static std::atomic_uint64_t g_frameBufferSize{0};
++static std::atomic<float> g_frameBufferAspect{0.f};
+ 
+ FrameBufferSize frame_buffer_size() noexcept {
+   const uint64_t packed = g_frameBufferSize.load(std::memory_order_acquire);
+   return {static_cast<uint32_t>(packed >> 32), static_cast<uint32_t>(packed & 0xFFFFFFFFu)};
+ }
++
++float frame_buffer_aspect() noexcept { return g_frameBufferAspect.load(std::memory_order_acquire); }
+ TextureWithSampler g_frameBufferResolved;
+ TextureWithSampler g_depthBuffer;
+ TextureWithSampler g_normalBuffer;
+@@ -1590,7 +1593,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+   create_copy_pipeline();
+   create_resample_pipeline();
+   gpu_prof::initialize();
+-  resize_swapchain(size.fb_width, size.fb_height, size.native_fb_width, size.native_fb_height, true);
++  resize_swapchain(size.fb_width, size.fb_height, size.fb_aspect, size.native_fb_width, size.native_fb_height, true);
+   g_initialized = true;
+   return true;
+ }
+@@ -1635,8 +1638,8 @@ void release_surface() noexcept {
+   }
+ }
+ 
+-static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight,
+-                                      bool force) {
++static void resize_swapchain_internal(uint32_t width, uint32_t height, float aspect, uint32_t nativeWidth,
++                                      uint32_t nativeHeight, bool force) {
+   if (!g_surface || !g_device || width == 0 || height == 0 || nativeHeight == 0 || nativeWidth == 0) {
+     return;
+   }
+@@ -1649,7 +1652,8 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   }
+   const bool sizeChanged = g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
+                            g_graphicsConfig.surfaceConfiguration.height != nativeHeight ||
+-                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != height;
++                           g_frameBuffer.size.width != width || g_frameBuffer.size.height != height ||
++                           frame_buffer_aspect() != aspect;
+   if (!force && !sizeChanged) {
+     return;
+   }
+@@ -1675,6 +1679,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   }
+   g_frameBuffer = create_render_texture(width, height, true);
+   g_frameBufferSize.store((static_cast<uint64_t>(width) << 32) | height, std::memory_order_release);
++  g_frameBufferAspect.store(aspect, std::memory_order_release);
+   g_frameBufferResolved = create_render_texture(width, height, false);
+   g_depthBuffer = create_depth_texture(width, height);
+   if (g_graphicsConfig.normalBuffer) {
+@@ -1706,15 +1711,17 @@ bool refresh_surface(bool recreate) {
+   uint32_t height = g_graphicsConfig.surfaceConfiguration.height;
+   uint32_t nativeWidth = width;
+   uint32_t nativeHeight = height;
++  float aspect = height != 0 ? static_cast<float>(width) / static_cast<float>(height) : 0.f;
+   if (window::get_sdl_window() != nullptr) {
+     const auto size = window::get_window_size();
+     width = size.fb_width;
+     height = size.fb_height;
++    aspect = size.fb_aspect;
+     nativeWidth = size.native_fb_width;
+     nativeHeight = size.native_fb_height;
+   }
+   if (width != 0 && height != 0) {
+-    resize_swapchain_internal(width, height, nativeWidth, nativeHeight, true);
++    resize_swapchain_internal(width, height, aspect, nativeWidth, nativeHeight, true);
+   }
+   return true;
+ }
+@@ -1737,9 +1744,10 @@ void tell_screen_turn() noexcept {
+   }
+ }
+ 
+-void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force) {
++void resize_swapchain(uint32_t width, uint32_t height, float aspect, uint32_t nativeWidth, uint32_t nativeHeight,
++                      bool force) {
+   gfx::gpu_synchronize();
+-  resize_swapchain_internal(width, height, nativeWidth, nativeHeight, force);
++  resize_swapchain_internal(width, height, aspect, nativeWidth, nativeHeight, force);
+ }
+ } // namespace aurora::webgpu
+ 
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index d2e38da..8fe1cab 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -56,6 +56,8 @@ struct FrameBufferSize {
+   uint32_t height = 0;
+ };
+ FrameBufferSize frame_buffer_size() noexcept;
++// How wide it is for its height, as it is shown (AuroraWindowSize::fb_aspect).
++float frame_buffer_aspect() noexcept;
+ extern TextureWithSampler g_frameBufferResolved;
+ extern TextureWithSampler g_depthBuffer;
+ extern TextureWithSampler g_normalBuffer;
+@@ -117,7 +119,8 @@ uint32_t screen_quarters() noexcept;
+ void follow_screen_turn();
+ // To be called before each picture is shown, under the window's lock.
+ void tell_screen_turn() noexcept;
+-void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
++void resize_swapchain(uint32_t width, uint32_t height, float aspect, uint32_t nativeWidth, uint32_t nativeHeight,
++                      bool force = false);
+ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
+ // These two are for what the game can do without: when the card has no memory left for it, it comes back
+ // empty instead of stopping the game.
+diff --git a/lib/window.cpp b/lib/window.cpp
+index 857956b..c4beb81 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -61,6 +61,7 @@ SDL_Window* g_window;
+ SDL_Renderer* g_renderer;
+ float g_frameBufferScale = 0.f;
+ std::atomic_bool g_frameBufferAspectFit = true;
++std::atomic<float> g_frameBufferGameAspect = 0.f;
+ std::atomic_bool g_forceAspect169{false};
+ std::atomic_bool g_presentSurfaceFill = false;
+ int g_presentAspectWidth = 0;
+@@ -241,7 +242,7 @@ void retain_event_strings(SDL_Event& event) {
+ bool operator==(const AuroraWindowSize& lhs, const AuroraWindowSize& rhs) {
+   return lhs.width == rhs.width && lhs.height == rhs.height && lhs.fb_width == rhs.fb_width &&
+          lhs.fb_height == rhs.fb_height && lhs.native_fb_height == rhs.native_fb_height &&
+-         lhs.native_fb_width == rhs.native_fb_width && lhs.scale == rhs.scale;
++         lhs.native_fb_width == rhs.native_fb_width && lhs.scale == rhs.scale && lhs.fb_aspect == rhs.fb_aspect;
+ }
+ 
+ Vec2<int> scale_frame_buffer_to_aspect(int w, int h, float scale, float aspect) {
+@@ -299,7 +300,8 @@ void apply_pending_surface_changes() noexcept {
+     size.swap(g_pendingSwapchainSize);
+   }
+   if (size) {
+-    webgpu::resize_swapchain(size->fb_width, size->fb_height, size->native_fb_width, size->native_fb_height);
++    webgpu::resize_swapchain(size->fb_width, size->fb_height, size->fb_aspect, size->native_fb_width,
++                             size->native_fb_height);
+   }
+   if (g_pendingSurfaceRefresh.exchange(false, std::memory_order_acq_rel)) {
+     webgpu::refresh_surface(false);
+@@ -727,6 +729,7 @@ AuroraWindowSize get_window_size() {
+ 
+   int fb_w = native_fb_w;
+   int fb_h = native_fb_h;
++  float aspect = 0.f; // when it is not the one of its size
+   const auto [baseW, baseH] = vi::configured_fb_size();
+   if (g_forceAspect169.load(std::memory_order_acquire) && native_fb_w > 0 && native_fb_h > 0) {
+     if (g_frameBufferScale > 0.f && baseW > 0 && baseH > 0) {
+@@ -753,11 +756,14 @@ AuroraWindowSize get_window_size() {
+     fb_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(baseW) * renderScale)));
+     fb_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(baseH) * renderScale)));
+   } else if (g_frameBufferScale > 0.f && baseW > 0 && baseH > 0) {
+-    const auto [scaledW, scaledH] =
+-        scale_frame_buffer_to_aspect(static_cast<int>(baseW), static_cast<int>(baseH), g_frameBufferScale,
+-                                     static_cast<float>(fb_w) / static_cast<float>(fb_h));
+-    fb_w = scaledW;
+-    fb_h = scaledH;
++    aspect = render_size_limits::clamp_dynamic_aspect(static_cast<float>(fb_w) / static_cast<float>(fb_h));
++    const auto size = render_size_limits::scale_framebuffer_to_wide_picture(
++        baseW, baseH, g_frameBufferScale, aspect, g_frameBufferGameAspect.load(std::memory_order_acquire));
++    fb_w = static_cast<int>(size.width);
++    fb_h = static_cast<int>(size.height);
++  }
++  if (aspect == 0.f && fb_h > 0) {
++    aspect = static_cast<float>(fb_w) / static_cast<float>(fb_h);
+   }
+ 
+   const float scale = SDL_GetWindowDisplayScale(g_window);
+@@ -769,6 +775,7 @@ AuroraWindowSize get_window_size() {
+       .native_fb_width = static_cast<uint32_t>(native_fb_w),
+       .native_fb_height = static_cast<uint32_t>(native_fb_h),
+       .scale = scale,
++      .fb_aspect = aspect,
+   };
+ }
+ 
+@@ -957,6 +964,14 @@ void set_frame_buffer_aspect_fit(bool fit) {
+   request_frame_buffer_resize();
+ }
+ 
++void set_frame_buffer_game_aspect(float aspect) {
++  if (g_frameBufferGameAspect.exchange(aspect, std::memory_order_acq_rel) == aspect) {
++    return;
++  }
++
++  request_frame_buffer_resize();
++}
++
+ void set_force_aspect_16_9(bool force) {
+   if (g_forceAspect169.load(std::memory_order_relaxed) == force) {
+     return;
+diff --git a/lib/window.hpp b/lib/window.hpp
+index 1ce6b4f..182ff7a 100644
+--- a/lib/window.hpp
++++ b/lib/window.hpp
+@@ -56,6 +56,9 @@ void request_frame_buffer_resize();
+ void apply_pending_surface_changes() noexcept;
+ void set_frame_buffer_scale(float scale);
+ void set_frame_buffer_aspect_fit(bool fit);
++// The shape of the only picture the game draws, when it is made wider for the window (gx::set_wide_picture); 0 if it
++// is not.
++void set_frame_buffer_game_aspect(float aspect);
+ void set_force_aspect_16_9(bool force);
+ void set_present_surface_fill(bool fill);
+ void lock_present_aspect_ratio(int width, int height);
+diff --git a/tests/gx_port_stubs.cpp b/tests/gx_port_stubs.cpp
+--- a/tests/gx_port_stubs.cpp
++++ b/tests/gx_port_stubs.cpp
+@@ -59,4 +59,5 @@
+ 
+ namespace aurora::webgpu {
+ FrameBufferSize frame_buffer_size() noexcept { return {640, 528}; }
++float frame_buffer_aspect() noexcept { return 4.f / 3.f; }
+ } // namespace aurora::webgpu
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -287,6 +287,13 @@
+   aurora_copy_runtime_dlls(copy_value_tests)
+   gtest_discover_tests(copy_value_tests)
+ 
++  add_executable(render_size_limits_tests render_size_limits_test.cpp)
++  target_include_directories(render_size_limits_tests PRIVATE
++    ../include
++  )
++  target_link_libraries(render_size_limits_tests PRIVATE gtest gtest_main)
++  gtest_discover_tests(render_size_limits_tests)
++
+   add_executable(gx_texture_cache_tests
+     gx_texture_cache_test.cpp
+     gx_texture_cache_test_stubs.cpp
+diff --git a/tests/render_size_limits_test.cpp b/tests/render_size_limits_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/render_size_limits_test.cpp
+@@ -0,0 +1,38 @@
++#include <aurora/render_size_limits.hpp>
++
++#include <gtest/gtest.h>
++
++using aurora::render_size_limits::scale_framebuffer_to_aspect;
++using aurora::render_size_limits::scale_framebuffer_to_wide_picture;
++
++namespace {
++constexpr float kGame = 4.f / 3.f;
++
++void expect_size(const aurora::render_size_limits::Size& size, uint32_t width, uint32_t height) {
++  EXPECT_EQ(size.width, width);
++  EXPECT_EQ(size.height, height);
++}
++} // namespace
++
++TEST(WidePictureSize, HasTheGamesPixelsAsManyTimesAsAsked) {
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 1.f, kGame, kGame), 640, 528);
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 3.f, kGame, kGame), 1920, 1584);
++  // 16:9 has room for a third more of them, and for no more than that.
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 1.f, 16.f / 9.f, kGame), 853, 528);
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 3.f, 16.f / 9.f, kGame), 2560, 1584);
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 2.5f, 16.f / 9.f, kGame), 2133, 1320);
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 2.f, 21.f / 9.f, kGame), 2240, 1056);
++}
++
++TEST(WidePictureSize, AWindowNarrowerThanTheGamesPictureTakesNothingAway) {
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 2.f, 1.25f, kGame), 1280, 1056);
++  // One taller than the frame gets more lines, as it did.
++  const auto tall = scale_framebuffer_to_aspect(640, 528, 2.f, 1.f);
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 2.f, 1.f, kGame), tall.width, tall.height);
++}
++
++TEST(WidePictureSize, WithoutAGamesShapeTheWindowsIsFollowed) {
++  const auto size = scale_framebuffer_to_aspect(640, 528, 3.f, 16.f / 9.f);
++  expect_size(size, 2816, 1584);
++  expect_size(scale_framebuffer_to_wide_picture(640, 528, 3.f, 16.f / 9.f, 0.f), size.width, size.height);
++}

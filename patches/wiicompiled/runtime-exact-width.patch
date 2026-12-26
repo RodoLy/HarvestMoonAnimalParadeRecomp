@@ -1,0 +1,31 @@
+diff --git a/runtime/src/dynamic_aspect.cpp b/runtime/src/dynamic_aspect.cpp
+index 1b53143..563f8be 100644
+--- a/runtime/src/dynamic_aspect.cpp
++++ b/runtime/src/dynamic_aspect.cpp
+@@ -207,16 +207,17 @@ float WidePictureAspectScale(float requestedAspect) {
+     // its old size for a moment, and aurora fits the flat drawings (the clock, the text boxes) to the
+     // frame. A camera that followed the window got ahead of them for that moment, so a 3D piece of the
+     // clock (the pink pinwheel) sat apart from the rest of it until the frame caught up.
+-    u32 width = 0;
+-    u32 height = 0;
+-    AuroraGetFrameBufferSize(&width, &height);
+-    if (width == 0 || height == 0) {
+-        AuroraGetSurfaceSize(&width, &height);  // before the first frame is made
+-    }
+-    if (width == 0 || height == 0) {
+-        return 1.0f;
++    float aspect = AuroraGetFrameAspect();
++    if (!(aspect > 0.0f)) {  // before the first frame is made
++        u32 width = 0;
++        u32 height = 0;
++        AuroraGetSurfaceSize(&width, &height);
++        if (width == 0 || height == 0) {
++            return 1.0f;
++        }
++        aspect = static_cast<float>(width) / static_cast<float>(height);
+     }
+-    const float scale = (static_cast<float>(width) / static_cast<float>(height)) / (4.0f / 3.0f);
++    const float scale = aspect / (4.0f / 3.0f);
+     return scale > 1.01f ? scale : 1.0f;
+ }
+ 

@@ -666,6 +666,15 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-one-sided-sky-layers.patch`: una capa del cielo que se dibuja por
   un solo lado también tapa las de atrás, si ese lado es el que mira a la cámara
   (`Shell::clockwise`). Así es la de las 14:30 a las 17:30.
+- `patches/wiicompiled/aurora-exact-width.patch` y
+  `patches/wiicompiled/runtime-exact-width.patch`: con la imagen ancha, la resolución elegida
+  vale también a lo ancho. A 3x, los 640 puntos de ancho del juego son 1920 en 4:3 y 2560 en
+  una pantalla de 16:9, los de una de 1440p. Se dibujaban 2816, una décima parte de más en
+  todo, porque el ancho salía de las 528 líneas que tiene la imagen de la Wii y no de las 448
+  que se ven (`scale_framebuffer_to_wide_picture`, en `render_size_limits.hpp`). Como los
+  puntos ya no son cuadrados, la forma de la imagen va aparte de su tamaño
+  (`AuroraWindowSize::fb_aspect`, `AuroraGetFrameAspect`). La imagen original de 4:3 y la
+  resolución de la ventana quedan igual.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1788,6 +1797,15 @@ instead of stretches:
 - `patches/wiicompiled/aurora-one-sided-sky-layers.patch`: a layer of the sky that is drawn by
   one side only hides the ones behind it too, if that side is the one that looks at the camera
   (`Shell::clockwise`). The one from 14:30 to 17:30 is.
+- `patches/wiicompiled/aurora-exact-width.patch` and
+  `patches/wiicompiled/runtime-exact-width.patch`: with the wide picture, the resolution that
+  is chosen also goes for the width. At 3x the 640 points across that the game has are 1920 in
+  4:3, and 2560 on a 16:9 screen, those of a 1440p one. It drew 2816, a tenth more of
+  everything, because the width came from the 528 lines that the Wii's picture has and not
+  from the 448 that are seen (`scale_framebuffer_to_wide_picture`, in
+  `render_size_limits.hpp`). The points are not square any more, so the shape of the picture
+  goes apart from its size (`AuroraWindowSize::fb_aspect`, `AuroraGetFrameAspect`). The
+  original 4:3 picture and the window's own resolution stay as they were.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
