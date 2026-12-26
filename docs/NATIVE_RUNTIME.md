@@ -560,6 +560,15 @@ explícita en lugar de tramos:
   no se dibuja con más líneas de las que esa pantalla tiene. Iba al tamaño de la del
   juego: a 3x eran 2211 x 1584 para la pantalla de abajo de una AYN Thor, de 1240 x 1080.
   Ahora son 1508 x 1080, menos de la mitad de los píxeles, y se ve igual.
+- `patches/wiicompiled/aurora-out-of-view.patch`: lo que queda fuera de la imagen ya no se
+  manda a la tarjeta. El juego le deja eso a ella: en la granja, entre dos y siete de cada
+  diez dibujos quedan detrás de la cámara o más allá de los lados, y hay que preparar cada
+  uno para cada imagen. Ahora aurora mira dónde cae cada dibujo en 3D (`out_of_view`, con
+  `ViewEdges` de `lib/gx/view_edges.hpp`) y, si todos sus vértices están del otro lado de un
+  mismo borde, lo deja fuera. A la tarjeta apenas le quita trabajo; se lo quita al hilo que
+  dibuja. Una imagen insertada va entre dos del juego, así que con ellas tiene que quedar
+  más lejos de los lados, un cuarto de media imagen; y se sigue anotando dónde está, para
+  que cada cosa encuentre la suya del cuadro anterior.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1577,6 +1586,15 @@ instead of stretches:
   drawn with no more lines than that screen has. It went at the size of the game's own: at
   3x that was 2211 x 1584 for the lower screen of an AYN Thor, which is 1240 x 1080. Now
   it is 1508 x 1080, less than half the pixels, and looks the same.
+- `patches/wiicompiled/aurora-out-of-view.patch`: what is out of the picture is no longer
+  handed to the graphics card. The game leaves that to it: on the farm, two to seven of
+  every ten draws are behind the camera or past the sides, and each has to be prepared for
+  every picture. Now aurora looks at where each 3D draw lands (`out_of_view`, with
+  `ViewEdges` from `lib/gx/view_edges.hpp`) and, when all its vertices are past the same
+  edge, leaves it out. That takes hardly any work off the card; it takes it off the drawing
+  thread. An inserted picture is somewhere between two of the game's, so with them it has to
+  be further past the sides, by a quarter of half the picture; and where it is still gets
+  noted, so that everything finds itself in the frame before.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
