@@ -663,6 +663,9 @@ explícita en lugar de tramos:
   entera en una pasada aparte. Cuando nadie más mira esa imagen, ahora cada dibujo deja ya el
   valor en la copia (`CopyValue`, en `lib/gfx/copy_value.hpp`), con un pipeline hecho para eso
   (`find_copy_pipeline`). Mientras no estén listos todos los de la pasada, se hace como antes.
+- `patches/wiicompiled/aurora-one-sided-sky-layers.patch`: una capa del cielo que se dibuja por
+  un solo lado también tapa las de atrás, si ese lado es el que mira a la cámara
+  (`Shell::clockwise`). Así es la de las 14:30 a las 17:30.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1782,6 +1785,9 @@ instead of stretches:
   draw leaves the value in the copy right away (`CopyValue`, in `lib/gfx/copy_value.hpp`), with
   a pipeline made for it (`find_copy_pipeline`). Until all those of the pass are ready it is
   done as before.
+- `patches/wiicompiled/aurora-one-sided-sky-layers.patch`: a layer of the sky that is drawn by
+  one side only hides the ones behind it too, if that side is the one that looks at the camera
+  (`Shell::clockwise`). The one from 14:30 to 17:30 is.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

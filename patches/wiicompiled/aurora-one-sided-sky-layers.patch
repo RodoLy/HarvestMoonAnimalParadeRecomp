@@ -1,0 +1,126 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 9931d09..436c083 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1104,6 +1104,7 @@ static bool all_around_the_camera(GXPrimitive prim, const u8* vertices, u16 vtxC
+ //
+ // Such a draw hides the ones right before it when it closes up around the camera and they are all behind it. What
+ // was drawn between them, or was already in front of them, is not touched, and neither is the depth they leave.
++// It may be drawn by one side only, as long as that is the one that looks at the camera.
+ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxStride,
+                                 GXVtxFmt fmt) noexcept {
+   auto& sky = sSky;
+@@ -1135,10 +1136,16 @@ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+   const float across = (1.f + std::abs(proj.m0[2])) / proj.m0[0];
+   const float down = (1.f + std::abs(proj.m1[2])) / proj.m1[1];
+   const float nearEnd = proj.m2[3] / (proj.m2[2] - 1.f) * std::sqrt(1.f + across * across + down * down);
+-  if (sky.count != 0 && config.cullMode == GX_CULL_NONE && config.colorUpdate && config.depthCompare &&
+-      config.depthUpdate && config.depthFunc == GX_LEQUAL && nothing_shows_through(vertices, vtxCount, vtxStride) &&
++  // What the picture is turned over by, if it is, turns the triangles over too.
++  const bool mirrored = (proj.m0[0] < 0.f) != (proj.m1[1] < 0.f);
++  const auto drawsTheInside = [&] {
++    return config.cullMode == GX_CULL_NONE ||
++           config.cullMode == (sky.shell.clockwise() != mirrored ? GX_CULL_BACK : GX_CULL_FRONT);
++  };
++  if (sky.count != 0 && config.colorUpdate && config.depthCompare && config.depthUpdate &&
++      config.depthFunc == GX_LEQUAL && nothing_shows_through(vertices, vtxCount, vtxStride) &&
+       gfx::pipeline_ready(sDrawCache.pipelineRef) && sky.shell.make(sky.corners, seen_by_camera) &&
+-      sky.shell.nearest() > 4.f * std::abs(nearEnd)) {
++      drawsTheInside() && sky.shell.nearest() > 4.f * std::abs(nearEnd)) {
+     size_t left = sky.count;
+     for (; left != 0; --left) {
+       const auto& before = sky.layers[left - 1];
+diff --git a/lib/gx/shell.hpp b/lib/gx/shell.hpp
+index 844beba..1a614d2 100644
+--- a/lib/gx/shell.hpp
++++ b/lib/gx/shell.hpp
+@@ -70,6 +70,10 @@ public:
+   // No part of it is nearer to the camera than this.
+   float nearest() const noexcept { return m_nearest; }
+ 
++  // Whichever way the camera looks, there is a triangle whose corners it sees going round like a clock's hands, or,
++  // when this is false, one where they go the other way: a draw that leaves out one of the two may be left with holes.
++  bool clockwise() const noexcept { return m_clockwise; }
++
+   // Whether other triangles, already where the camera sees them, are all behind the shell. They are when the
+   // whole shell is on the camera's side of the plane that each of them lies in, with some room to spare.
+   bool hides(std::span<const Point> corners) const noexcept {
+@@ -173,6 +177,9 @@ private:
+         m_nearest = std::min(m_nearest, std::abs(dot(normal, a)) / size);
+       }
+     }
++    // Each triangle counts by the side it shows. In any direction they add up to the same, one more of one side than
++    // of the other.
++    m_clockwise = turned > 0.f;
+     return std::abs(turned) > 0.9f * kFullTurn;
+   }
+ 
+@@ -185,6 +192,7 @@ private:
+   std::vector<Point> m_placed;
+   std::array<std::vector<float>, 3> m_axes;
+   float m_nearest = 0.f;
++  bool m_clockwise = false;
+   std::vector<uint16_t> m_slots;
+   std::vector<uint32_t> m_sides;
+ };
+diff --git a/tests/gx_shell_test.cpp b/tests/gx_shell_test.cpp
+--- a/tests/gx_shell_test.cpp
++++ b/tests/gx_shell_test.cpp
+@@ -5,6 +5,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
++#include <utility>
+ #include <vector>
+ 
+ using aurora::gx::Point;
+@@ -96,6 +97,21 @@
+   EXPECT_TRUE(shell.make(box(10.f), Moved(9.f, 0.f, 0.f)));
+ }
+ 
++// Which side of it looks at the camera decides whether a draw that leaves one side out has holes.
++TEST(Shell, TellsWhichSideLooksAtTheCamera) {
++  Shell shell;
++  auto corners = box(10.f);
++  ASSERT_TRUE(shell.make(corners, AsItIs));
++  EXPECT_TRUE(shell.clockwise());
++  ASSERT_TRUE(shell.make(corners, [](const Point& point) { return Point{-point.x, point.y, point.z}; }));
++  EXPECT_FALSE(shell.clockwise());
++  for (size_t at = 0; at < corners.size(); at += 3) {
++    std::swap(corners[at], corners[at + 1]);
++  }
++  ASSERT_TRUE(shell.make(corners, AsItIs));
++  EXPECT_FALSE(shell.clockwise());
++}
++
+ TEST(Shell, ZeroAndMinusZeroAreTheSamePlace) {
+   // A pyramid whose tip and feet have zeros of both signs.
+   const std::vector<Point> corners{{0.f, 5.f, 0.f},  {5.f, -5.f, 0.f},   {-5.f, -5.f, 5.f},
+diff --git a/tests/gx_sky_test.cpp b/tests/gx_sky_test.cpp
+--- a/tests/gx_sky_test.cpp
++++ b/tests/gx_sky_test.cpp
+@@ -104,13 +104,22 @@
+   EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
+ }
+ 
+-TEST_F(GXSkyTest, ItHasToCoverWhateverTheOthersWrote) {
++TEST_F(GXSkyTest, ItMayBeDrawnOnlyByTheSideThatLooksAtTheCamera) {
+   layer(100.f);
+-  GXSetCullMode(GX_CULL_BACK); // which leaves out the ones that look the other way
++  GXSetCullMode(GX_CULL_BACK);
++  layer(70.f);
++  EXPECT_EQ(left_out(), (std::vector<bool>{true, false}));
++
++  // The other one leaves nothing of it.
++  GXSetCullMode(GX_CULL_NONE);
++  layer(100.f);
++  GXSetCullMode(GX_CULL_FRONT);
+   layer(70.f);
+   GXSetCullMode(GX_CULL_NONE);
+   EXPECT_EQ(left_out(), (std::vector<bool>{false, false}));
++}
+ 
++TEST_F(GXSkyTest, ItHasToCoverWhateverTheOthersWrote) {
+   layer(100.f);
+   GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE); // the depth of the others would be missed
+   layer(70.f);
