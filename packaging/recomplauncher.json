@@ -152,6 +152,12 @@
           }
         },
         {
+          "label": "1080p",
+          "set": {
+            "video/resolution_multiplier": "2.5"
+          }
+        },
+        {
           "label": "1440p",
           "set": {
             "video/resolution_multiplier": "3.0"

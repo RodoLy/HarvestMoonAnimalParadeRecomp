@@ -1,0 +1,19 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 8c69e75..e037faf 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -224,10 +224,10 @@ Clock::time_point g_bootShaderWaitStart{};
+ constexpr uint32_t kBootShaderNoticeThreshold = 100;
+ constexpr auto kBootShaderWaitLimit = std::chrono::minutes(3);
+ 
+-// The game draws 448 lines of its 528-line frame, so 5x is the first that fills a 4K screen
+-// (2240 lines for 2160).
+-constexpr std::array<ResolutionItem, 9> kResolutions = {{
+-    {"Auto (window size)", 0.0f}, {"Native (1x)", 1.0f}, {"1.5x", 1.5f}, {"2x", 2.0f},
++// The game draws 448 lines of its 528-line frame, so 2.5x is the first that fills a 1080p screen (1120
++// lines) and 5x the first that fills a 4K one (2240 lines for 2160).
++constexpr std::array<ResolutionItem, 10> kResolutions = {{
++    {"Auto (window size)", 0.0f}, {"Native (1x)", 1.0f}, {"1.5x", 1.5f}, {"2x", 2.0f}, {"2.5x (1080p)", 2.5f},
+     {"3x", 3.0f}, {"4x", 4.0f}, {"5x (4K)", 5.0f}, {"6x", 6.0f}, {"8x", 8.0f},
+ }};
+ 

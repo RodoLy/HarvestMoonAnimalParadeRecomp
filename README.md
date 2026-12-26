@@ -42,7 +42,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Wide picture** | *F10 > Graphics > Picture > Wide* fills a widescreen window: the 3D cameras see more at the sides, and the menus and text keep their shape in the middle. The field's clock and money go to the sides of the window. |
 | **Frame interpolation** | The game runs at 30 FPS; *F10 > Graphics > Frame interpolation* shows it at 60, 120 or 180 FPS (50, 100 or 150 with the European disc at 50 Hz) by inserting frames in between. The game's own speed does not change. |
 | **Save states** | *F10 > Save states* keeps 3 snapshots of the whole running game; **F5** saves to the chosen slot, **F7** loads it and **F6** picks the next slot; with the *Save states on the controller* mod, holding Back (Select, Create, −) and pressing RB, LB or the D-pad's right does the same. Keys and buttons can be changed in the launcher's Controls tab or in F10. They are kept on disk (SaveStates in the user data folder), so they are still there after closing the game; F10 shows when each one was saved and can delete it. A state only loads in the same version of the game that saved it. Loading one marks RecompLauncher achievements as Casual. |
-| **Up to 4K** | *Resolution* in the launcher (or *F10 > Graphics*) draws the game at 720p, 960p, 1440p, 4K or the window's own size instead of the Wii's 480p. 4K asks a lot of the graphics card. |
+| **Up to 4K** | *Resolution* in the launcher (or *F10 > Graphics*) draws the game at 720p, 960p, 1080p, 1440p, 4K or the window's own size instead of the Wii's 480p. 4K asks a lot of the graphics card. |
 | **Anti-aliasing** | *Anti-aliasing (MSAA)* in the launcher (or *F10 > Graphics*) smooths the jagged edges of the models with 4x MSAA, the only count WebGPU allows besides off. It applies when the game starts, and asks more of the graphics card at high resolutions. |
 | **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. On Android, long-press the app's icon > **HD textures**. It can also be done by hand, and you can save the game's textures to make a pack. [See below](#hd-textures). |
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
@@ -309,8 +309,8 @@ itself (on Android OpenGL ES, on Windows Vulkan). *F10 > Graphics* says so, and 
 goes back to the first one. A new graphics driver also tries it again.
 
 **The picture looks blurry or low-resolution.** The game starts at the Wii's 480p, as the
-original. Raise *Resolution* in the launcher's Options (or *F10 > Graphics*): 1440p or 4K for a
-big screen, or *The window's* to match the window.
+original. Raise *Resolution* in the launcher's Options (or *F10 > Graphics*): 1080p, 1440p or 4K,
+whichever your screen is, or *The window's* to match the window.
 
 **The FPS counter says 30.** The game runs at 30 frames per second, as on the Wii. Turn on
 *Frame interpolation* in F10 to see two, four or six times as many.

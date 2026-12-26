@@ -567,6 +567,9 @@ explícita en lugar de tramos:
   se quedaron sin imagen insertada, la velocidad de la tarjeta si el aparato la deja
   leer, y una imagen de cada segundo medida pasada por pasada, con las cinco que más
   tardan (cuál es, de qué tamaño y cuántos dibujos lleva).
+- `patches/wiicompiled/runtime-resolution-1080p.patch` añade 2.5x a las resoluciones de
+  F10 (1080p en el launcher): son 1120 líneas, las primeras que llenan una pantalla de
+  1080, con un tercio menos de trabajo para la tarjeta que a 3x.
 - `patches/wiicompiled/runtime-perf-processor.patch` añade en Linux y Android una
   segunda línea `[perf]`: cuánto procesador usó de verdad cada hilo por cuadro y
   en qué núcleo, a qué velocidad van los núcleos y, si el aparato lo deja leer,
@@ -1577,6 +1580,9 @@ instead of stretches:
   with no inserted picture, the card's clock where the device lets it be read, and one
   picture of every second timed pass by pass, with the five that take longest (which
   one, its size and how many draws it has).
+- `patches/wiicompiled/runtime-resolution-1080p.patch` adds 2.5x to the resolutions in
+  F10 (1080p in the launcher): 1120 lines, the first that fill a 1080 screen, with a
+  third less work for the card than at 3x.
 - `patches/wiicompiled/runtime-perf-processor.patch` adds a second `[perf]` line
   on Linux and Android: how much processor each thread really used per frame and
   on which core, how fast the cores go and, where the device lets it be read, the
