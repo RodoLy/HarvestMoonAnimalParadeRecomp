@@ -1,0 +1,308 @@
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 7971b79..0fb65e6 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -195,6 +195,8 @@ AuroraDisplayMode aurora_get_display_mode();
+ double aurora_get_display_refresh_rate();
+ // False when the display is too slow to show interpolated frames, which are then dropped.
+ bool aurora_display_shows_interpolation();
++// Whether each picture waits for the display (VSync). Some devices always do, whatever was asked for.
++bool aurora_waits_for_display();
+ 
+ // Running totals, in nanoseconds since aurora started, of how the rendering spends its time: the
+ // render worker working on what it was handed (its waits for the graphics card included), the
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 0a2f8b8..d244a98 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -608,6 +608,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+                      const gfx::InterpolationReplay& replay) {
+     const auto presentMode = webgpu::g_graphicsConfig.surfaceConfiguration.presentMode;
+     const bool blockingPresent = presentMode == wgpu::PresentMode::Fifo || presentMode == wgpu::PresentMode::FifoRelaxed;
++    gfx::presentation::set_presents_wait(blockingPresent);
+     // `presentAt` is when the image should reach the surface (0: immediately). All GPU work,
+     // including the surface acquire and blit, is submitted first and only the Present call waits, so
+     // that work's variable cost cannot push the present late. Holding the acquired texture across the
+diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
+index 8b1a256..80b4ace 100644
+--- a/lib/gfx/presentation.cpp
++++ b/lib/gfx/presentation.cpp
+@@ -3,6 +3,7 @@
+ #include "display_waits.hpp"
+ #include "render_worker.hpp"
+ #include "resources.hpp"
++#include "screen_pictures.hpp"
+ #include "../gx/frame_interpolation.hpp"
+ #include "../internal.hpp"
+ #include "../webgpu/gpu_prof.hpp"
+@@ -61,6 +62,7 @@ std::atomic_uint64_t g_scheduleBaseNanos = 0;
+ std::atomic_uint64_t g_scheduleIntervalNanos = 0;
+ std::atomic_uint64_t g_nativeIntervalNanos = 0;
+ std::atomic_bool g_producerPaced = true;
++std::atomic_bool g_presentsWait = true;
+ 
+ // Display present budget in refresh periods. The cap and the admit threshold absorb frame jitter.
+ constexpr double MaxDisplayCredit = 2.0;
+@@ -305,6 +307,16 @@ bool display_shows_interpolation(uint64_t intervalNanos) noexcept {
+   return period == 0 || intervalNanos == 0 || period * 20 < intervalNanos * 19;
+ }
+ 
++uint32_t pictures_per_frame(uint32_t wanted) noexcept {
++  if (!g_presentsWait.load(std::memory_order_relaxed)) {
++    return wanted;
++  }
++  return pictures_for_screen(wanted, g_nativeIntervalNanos.load(std::memory_order_relaxed),
++                             window::refresh_period_nanos());
++}
++
++void set_presents_wait(bool wait) noexcept { g_presentsWait.store(wait, std::memory_order_relaxed); }
++
+ bool producer_paced() noexcept { return g_producerPaced.load(std::memory_order_acquire); }
+ 
+ uint64_t now_nanos() noexcept {
+@@ -400,6 +412,10 @@ bool aurora_display_shows_interpolation() {
+   return display_shows_interpolation(g_nativeIntervalNanos.load(std::memory_order_relaxed));
+ }
+ 
++bool aurora_waits_for_display() {
++  return aurora::gfx::presentation::g_presentsWait.load(std::memory_order_relaxed);
++}
++
+ void aurora_report_producer_paced(bool paced) {
+   aurora::gfx::presentation::g_producerPaced.store(paced, std::memory_order_release);
+   aurora::gx::report_producer_paced(paced);
+diff --git a/lib/gfx/presentation.hpp b/lib/gfx/presentation.hpp
+index 5da85bd..8fc37fa 100644
+--- a/lib/gfx/presentation.hpp
++++ b/lib/gfx/presentation.hpp
+@@ -45,6 +45,10 @@ bool admit_display_present(uint64_t atNanos, bool always = false) noexcept;
+ void report_display_present_wait(uint64_t waitNanos) noexcept;
+ // Whether the display refreshes fast enough to show frames between native frames `intervalNanos` apart.
+ bool display_shows_interpolation(uint64_t intervalNanos) noexcept;
++// How many pictures to make for each frame of the game out of the `wanted` ones (see screen_pictures.hpp).
++uint32_t pictures_per_frame(uint32_t wanted) noexcept;
++// Whether a present waits for the screen (VSync). Without it every picture is handed over, however many there are.
++void set_presents_wait(bool wait) noexcept;
+ 
+ // steady_clock time in nanoseconds, the clock present schedules are expressed in.
+ uint64_t now_nanos() noexcept;
+diff --git a/lib/gfx/screen_pictures.hpp b/lib/gfx/screen_pictures.hpp
+new file mode 100644
+index 0000000..cf76c11
+--- /dev/null
++++ b/lib/gfx/screen_pictures.hpp
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include <cmath>
++#include <cstdint>
++
++namespace aurora::gfx::presentation {
++
++// How many pictures to show for each frame of the game, when the player chose `wanted` of them.
++//
++// A screen that cannot show them all leaves some out, and what moves no longer moves evenly. With six for each
++// frame of a 30 FPS game (180 a second) at 120 Hz, one picture goes on by a sixth of a frame and the next by two;
++// at 60 Hz, by anything from one to five. So when the screen has time for a whole number of pictures in each
++// frame, that many are made, and each goes on by as much as the others.
++//
++// On a screen that is no multiple of the game (144 Hz) the chosen ones stay: it leaves few of them out, and fewer
++// would not fit it any better.
++inline uint32_t pictures_for_screen(uint32_t wanted, uint64_t frameNanos, uint64_t refreshNanos) noexcept {
++  if (frameNanos == 0 || refreshNanos == 0) {
++    return wanted; // not known
++  }
++  // A screen says 59.94 or 119.88 for 60 and 120.
++  constexpr double Near = 0.02;
++  const double room = static_cast<double>(frameNanos) / static_cast<double>(refreshNanos);
++  const double whole = std::round(room);
++  if (whole < 1.0 || whole >= static_cast<double>(wanted) || std::abs(room - whole) > whole * Near) {
++    return wanted;
++  }
++  return static_cast<uint32_t>(whole);
++}
++
++} // namespace aurora::gfx::presentation
+diff --git a/lib/gx/frame_interpolation.cpp b/lib/gx/frame_interpolation.cpp
+index a60530e..42e8734 100644
+--- a/lib/gx/frame_interpolation.cpp
++++ b/lib/gx/frame_interpolation.cpp
+@@ -3,6 +3,7 @@
+ #include "../internal.hpp"
+ #include "aurora/aurora.h"
+ #include "aurora/gfx.h"
++#include "../gfx/presentation.hpp"
+ #include "../gfx/recording.hpp"
+ 
+ // Guest matrices really do carry NaN/Inf, and the isfinite guards here keep them
+@@ -309,19 +310,28 @@ constexpr uint32_t kPacingWindowFrames = 60; // ~1 second of guest frames
+ constexpr uint32_t kPacingReducePercent = 75;
+ constexpr uint32_t kPacingRestorePercent = 25;
+ 
+-// Slots inserted between two guest frames. One guest frame lasts `retraces` 60 Hz retraces, so the
+-// target frame rate shows targetFps * retraces / 60 frames in that time, one of them the guest's own.
+-uint32_t slots_for_target(uint32_t targetFps, uint32_t retraces) noexcept {
+-  const uint32_t framesShown = targetFps * retraces / 60;
+-  return framesShown > 1 ? std::min(framesShown - 1, MaxInterpolatedFrames) : 0;
+-}
+-
++// Slots inserted between two guest frames. One guest frame lasts one or two 60 Hz retraces, so the
++// target frame rate shows targetFps * retraces / 60 frames in that time, one of them the guest's own,
++// or as many as go evenly on a screen slower than that.
+ uint32_t maximum_interpolation_samples() noexcept {
+   const uint32_t targetFps = frame_interpolation_fps();
+   if (targetFps == 0) {
+     return 0;
+   }
+-  return slots_for_target(targetFps, detail::g_guestRetracesPerFrame.load(std::memory_order_acquire));
++  const uint32_t retraces = detail::g_guestRetracesPerFrame.load(std::memory_order_acquire);
++  const uint32_t framesShown = gfx::presentation::pictures_per_frame(targetFps * retraces / 60);
++  return framesShown > 1 ? std::min(framesShown - 1, MaxInterpolatedFrames) : 0;
++}
++
++// The most slots at the last frame. Producer thread only.
++uint32_t s_previousMaximumSamples = 0;
++
++// Starts from the most slots there can be; the pacing controller backs off from there if the machine
++// cannot keep up.
++void restart_slot_count() noexcept {
++  s_interpolationSampleTarget.store(maximum_interpolation_samples(), std::memory_order_release);
++  s_pacingWindowFrames.store(0, std::memory_order_release);
++  s_pacingWindowMisses.store(0, std::memory_order_release);
+ }
+ 
+ constexpr float kMinimumScale = 1.0e-5f;
+@@ -1035,11 +1045,8 @@ void set_frame_interpolation_fps(uint32_t targetFps) noexcept {
+     targetFps = 0;
+   }
+   detail::g_frameInterpolationFps.store(targetFps, std::memory_order_release);
+-  // Start at the configured quality; the controller only ever backs off from here.
+-  s_interpolationSampleTarget.store(maximum_interpolation_samples(), std::memory_order_release);
++  restart_slot_count();
+   s_dropInterpolationAtSeal.store(false, std::memory_order_release);
+-  s_pacingWindowFrames.store(0, std::memory_order_release);
+-  s_pacingWindowMisses.store(0, std::memory_order_release);
+   // A reconfiguration starts a fresh diagnostic window.
+   s_diagFramesSealed.store(0, std::memory_order_relaxed);
+   s_diagFramesLowMatch.store(0, std::memory_order_relaxed);
+@@ -1053,11 +1060,8 @@ void set_guest_retraces_per_frame(uint32_t retraces) noexcept {
+   if (detail::g_guestRetracesPerFrame.exchange(retraces, std::memory_order_acq_rel) == retraces) {
+     return;
+   }
+-  // The number of slots that fit changed with it; start from the new maximum and let the pacing
+-  // controller back off if the machine cannot keep up.
+-  s_interpolationSampleTarget.store(maximum_interpolation_samples(), std::memory_order_release);
+-  s_pacingWindowFrames.store(0, std::memory_order_release);
+-  s_pacingWindowMisses.store(0, std::memory_order_release);
++  // The number of slots that fit changed with it.
++  restart_slot_count();
+ }
+ 
+ void report_producer_paced(bool paced) noexcept {
+@@ -1116,6 +1120,11 @@ void begin_frame_interpolation() noexcept {
+   // frames skip matching and staging altogether.
+   const bool recording = targetFps != 0 && aurora_display_shows_interpolation();
+   detail::g_frameInterpolationRecording.store(recording, std::memory_order_release);
++  // The screen may have changed its speed, or the window moved to another one.
++  if (const uint32_t most = maximum_interpolation_samples(); most != s_previousMaximumSamples) {
++    s_previousMaximumSamples = most;
++    restart_slot_count();
++  }
+   // Latch the slot count for the frame starting here; see s_activeInterpolationSamples
+   // for why it cannot move again until the seal.
+   s_activeInterpolationSamples.store(
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -110,6 +110,11 @@
+ target_include_directories(display_waits_tests PRIVATE ../lib)
+ target_link_libraries(display_waits_tests PRIVATE gtest gtest_main)
+ gtest_discover_tests(display_waits_tests)
++
++add_executable(screen_pictures_tests screen_pictures_test.cpp)
++target_include_directories(screen_pictures_tests PRIVATE ../lib)
++target_link_libraries(screen_pictures_tests PRIVATE gtest gtest_main)
++gtest_discover_tests(screen_pictures_tests)
+ 
+ if (AURORA_ENABLE_GX)
+   # GX FIFO round-trip tests
+diff --git a/tests/screen_pictures_test.cpp b/tests/screen_pictures_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/screen_pictures_test.cpp
+@@ -0,0 +1,75 @@
++#include "gfx/screen_pictures.hpp"
++
++#include <gtest/gtest.h>
++
++#include <cmath>
++#include <cstdint>
++
++using aurora::gfx::presentation::pictures_for_screen;
++
++namespace {
++constexpr uint64_t Frame30 = 33'333'333; // of a game of 30 a second
++constexpr uint64_t Frame25 = 40'000'000; // and of 25, at the 50 Hz of a European console
++
++uint64_t period(double hertz) { return static_cast<uint64_t>(std::llround(1e9 / hertz)); }
++
++// With this many pictures a second chosen, how many a screen of that speed is given.
++uint32_t shown(uint32_t chosen, double hertz) { return pictures_for_screen(chosen / 30, Frame30, period(hertz)) * 30; }
++} // namespace
++
++// The motion goes evenly on a screen slower than what was chosen.
++TEST(ScreenPictures, ASlowerScreenGetsAsManyAsItShows) {
++  EXPECT_EQ(shown(120, 60), 60u);
++  EXPECT_EQ(shown(180, 60), 60u);
++  EXPECT_EQ(shown(180, 120), 120u);
++  EXPECT_EQ(shown(120, 90), 90u);
++  EXPECT_EQ(shown(180, 90), 90u);
++  EXPECT_EQ(shown(180, 150), 150u);
++}
++
++TEST(ScreenPictures, AFastEnoughScreenGetsWhatWasChosen) {
++  for (const double hertz : {60., 75., 120., 144., 240.}) {
++    EXPECT_EQ(shown(60, hertz), 60u) << hertz;
++  }
++  EXPECT_EQ(shown(120, 120), 120u);
++  EXPECT_EQ(shown(120, 144), 120u);
++  EXPECT_EQ(shown(180, 180), 180u);
++  EXPECT_EQ(shown(180, 240), 180u);
++}
++
++// 59.94, 119.88 and the like, as many screens say.
++TEST(ScreenPictures, NearlyTheSameSpeedIsTheSame) {
++  EXPECT_EQ(shown(180, 59.94), 60u);
++  EXPECT_EQ(shown(180, 119.88), 120u);
++  EXPECT_EQ(shown(180, 119.79), 120u);
++  EXPECT_EQ(shown(120, 60.000004), 60u);
++}
++
++// Between two multiples of the game's speed the chosen ones stay.
++TEST(ScreenPictures, AScreenThatIsNoMultipleKeepsThem) {
++  EXPECT_EQ(shown(180, 144), 180u);
++  EXPECT_EQ(shown(180, 165), 180u);
++  EXPECT_EQ(shown(120, 75), 120u);
++  EXPECT_EQ(shown(120, 100), 120u);
++}
++
++TEST(ScreenPictures, AtTheSpeedOfAEuropeanConsole) {
++  const auto pictures = [](uint32_t wanted, double hertz) { return pictures_for_screen(wanted, Frame25, period(hertz)); };
++  EXPECT_EQ(pictures(6, 50), 2u);
++  EXPECT_EQ(pictures(6, 100), 4u);
++  EXPECT_EQ(pictures(4, 60), 4u); // 2.4 of them fit
++}
++
++// Parts of the game that go at 60 a second, and a screen no faster than the game.
++TEST(ScreenPictures, NeverLessThanTheGamesOwn) {
++  EXPECT_EQ(pictures_for_screen(2, period(60), period(60)), 1u);
++  EXPECT_EQ(pictures_for_screen(3, period(60), period(120)), 2u);
++  EXPECT_EQ(pictures_for_screen(4, Frame30, period(30)), 1u);
++  EXPECT_EQ(pictures_for_screen(4, Frame30, period(24)), 4u);
++}
++
++TEST(ScreenPictures, WithNothingKnownItLeavesThemAsTheyAre) {
++  EXPECT_EQ(pictures_for_screen(6, Frame30, 0), 6u);
++  EXPECT_EQ(pictures_for_screen(6, 0, period(60)), 6u);
++  EXPECT_EQ(pictures_for_screen(0, Frame30, period(60)), 0u);
++}

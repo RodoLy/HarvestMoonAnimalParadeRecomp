@@ -704,6 +704,13 @@ explícita en lugar de tramos:
   (`record_interpolation_draw`), y sus copias para las imágenes intermedias se hacen con el
   primer dibujo que se ve (`stage_interpolation_draw`). Sus texturas y sus pipelines se siguen
   preparando, para que no falten cuando entra en la imagen.
+- `patches/wiicompiled/aurora-even-pictures.patch`: en una pantalla más lenta que los FPS
+  elegidos, lo que se mueve avanza parejo. Con 180 elegidos a 120 Hz aurora hacía seis imágenes
+  por cuadro del juego, la pantalla dejaba fuera dos y lo que se mueve avanzaba a veces un sexto
+  de cuadro y a veces dos; a 60 Hz, desde uno hasta cinco. Ahora, si en cada cuadro cabe un número
+  entero de imágenes, se hacen esas y no más (`pictures_for_screen`, en
+  `lib/gfx/screen_pictures.hpp`): 120 a 120 Hz, 90 a 90 Hz y 60 a 60 Hz. En una pantalla que no es
+  múltiplo del juego (144 Hz) y sin VSync se hacen las elegidas, como antes.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1864,6 +1871,13 @@ instead of stretches:
   (`record_interpolation_draw`), and its copies for the inserted pictures are made with the
   first draw that is seen (`stage_interpolation_draw`). Its textures and its pipelines are
   still got ready, so that they are there when it comes into the picture.
+- `patches/wiicompiled/aurora-even-pictures.patch`: on a screen slower than the chosen FPS, what
+  moves goes on evenly. With 180 chosen at 120 Hz aurora made six pictures for each frame of the
+  game, the screen left two of them out, and what moves went on now by a sixth of a frame and now
+  by two; at 60 Hz, by anything from one to five. Now, if a whole number of pictures fits in each
+  frame, those are made and no more (`pictures_for_screen`, in `lib/gfx/screen_pictures.hpp`):
+  120 at 120 Hz, 90 at 90 Hz and 60 at 60 Hz. On a screen that is no multiple of the game
+  (144 Hz), and without VSync, the chosen ones are made, as before.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
