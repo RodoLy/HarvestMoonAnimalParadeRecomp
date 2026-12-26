@@ -1,0 +1,416 @@
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 46e992b..f35ec76 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -2256,6 +2256,8 @@ Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
+   return push(current_frame_packet().verts, data, length, alignment);
+ }
+ 
++uint8_t* mutable_vertex_data(uint32_t offset) noexcept { return current_frame_packet().verts.data() + offset; }
++
+ Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
+   ZoneScoped;
+   if (!check_recording("push_indices")) {
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index d48703d..a3b16e2 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -92,6 +92,8 @@ struct ConvRequest;
+ void queue_palette_conv(tex_palette_conv::ConvRequest req);
+ 
+ Range push_verts(const uint8_t* data, size_t length, size_t alignment);
++// The vertices pushed so far, to write over them; slow to read.
++uint8_t* mutable_vertex_data(uint32_t offset) noexcept;
+ template <typename T>
+ Range push_verts(ArrayRef<T> data, size_t alignment) {
+   return push_verts(reinterpret_cast<const uint8_t*>(data.data()), data.size() * sizeof(T), alignment);
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 226c328..d741f95 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1192,16 +1192,23 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+   auto& state = g_gxState;
+   auto& cache = sDrawCache;
+ 
+-  DrawImmediateData immediates{.vtxStart = vertRange.offset, .currentPnMtx = state.currentPnMtx};
++  DrawImmediateData immediates{.currentPnMtx = state.currentPnMtx};
++  std::array<u32, MaxIndexAttr> arrayStarts;
++  u32 arrays = 0;
+   for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
+-    if (state.vtxDesc[i] != GX_INDEX8 && state.vtxDesc[i] != GX_INDEX16) {
++    if (!is_indexed(state.vtxDesc[i])) {
+       continue;
+     }
+     auto& array = state.arrays[i];
+     if (array.cachedRange.size == 0) {
+       array.cachedRange = gfx::push_storage(static_cast<const uint8_t*>(array.data), array.size);
+     }
+-    immediates.arrayStart[i - GX_VA_POS] = array.cachedRange.offset;
++    arrayStarts[arrays++] = array.cachedRange.offset;
++  }
++  if (arrays != 0) {
++    // In the room that push_draw_verts left for them.
++    std::memcpy(gfx::mutable_vertex_data(vertRange.offset - vertex_head_size(arrays)), arrayStarts.data(),
++                arrays * sizeof(u32));
+   }
+ 
+   const u8 lineMode = line_mode_for_prim(prim);
+@@ -1399,6 +1406,15 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+   });
+ }
+ 
++// Puts the vertices of a draw in the frame's memory, after room for where its arrays start (see vertex_head_size).
++static gfx::Range push_draw_verts(const u8* vertices, size_t size) {
++  static constexpr std::array<u8, vertex_head_size(MaxIndexAttr)> Room{};
++  const auto& desc = g_gxState.vtxDesc;
++  const auto arrays = std::count_if(desc.begin() + GX_VA_POS, desc.begin() + GX_VA_TEX7 + 1, is_indexed);
++  gfx::push_verts(Room.data(), vertex_head_size(static_cast<u32>(arrays)), VertexHeadAlignment);
++  return gfx::push_verts(vertices, size, 0);
++}
++
+ static SharedCorners sSharedCorners;
+ 
+ // The corners that the triangles of a draw have in common, when it is made of loose ones.
+@@ -1493,7 +1509,8 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+                         u32(lastDraw->vtxCount) + vtxCount <= 0xffff;
+ 
+   // Push raw vertex data to buffer. Merged draws must remain contiguous with the previous range.
+-  gfx::Range vertRange = gfx::push_verts(vertexData.data(), vertexData.size(), canMerge ? 0 : 4);
++  const gfx::Range vertRange = canMerge ? gfx::push_verts(vertexData.data(), vertexData.size(), 0)
++                                        : push_draw_verts(vertexData.data(), vertexData.size());
+   const auto shared =
+       outOfView ? std::span<const u16>{} : shared_corners(prim, vertexData.data(), vtxCount, vtxSize);
+ 
+@@ -1843,7 +1860,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+       }
+       // Index data is always host-endian; push it to the GPU buffer as-is
+       const gfx::Range idxRange = gfx::push_indices(indexData.data(), indexData.size(), 4);
+-      const gfx::Range vertRange = gfx::push_verts(vertexData.data(), vertexData.size(), 4);
++      const gfx::Range vertRange = push_draw_verts(vertexData.data(), vertexData.size());
+       push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vertRange, idxRange, indexCount, false, outOfView);
+     }
+   } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 67c0d34..ed82743 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -79,15 +79,25 @@ enum DirtyFlag : u8 {
+   DirtyAll = DirtyPipeline | DirtyTextures | DirtyUniform | DirtyImmediates,
+ };
+ 
++// What the programs of a draw are told besides its uniform block: nearly always the same as for the one before it.
+ struct DrawImmediateData {
+-  u32 vtxStart = 0;
++  u32 vertexHead = 0; // which one it is, where the number of a vertex cannot say it (see vertex_head_size)
+   u32 currentPnMtx = 0;
+   u32 fogRangeBase = 0;
+   u32 _pad = 0;
+-  std::array<u32, MaxIndexAttr> arrayStart{};
+ };
+ static_assert(std::has_unique_object_representations_v<DrawImmediateData>);
+-static_assert(sizeof(DrawImmediateData) == 64);
++static_assert(sizeof(DrawImmediateData) == 16);
++
++// Where each of the game's arrays that a draw takes its corners from starts goes right before its vertices, in the same
++// buffer. The two together begin at a multiple of this, and which multiple goes in the upper half of the number of every
++// vertex. So a draw with the programs, the textures and the uniform block of the one before, as over half of those of a
++// scene are, changes nothing at all: the graphics card only has to be told how many corners it has.
++constexpr u32 VertexHeadAlignment = 256;
++constexpr u32 VertexNumberBits = 16;
++constexpr u32 vertex_head_size(u32 arrays) noexcept { return (arrays * static_cast<u32>(sizeof(u32)) + 15u) & ~15u; }
++static_assert(vertex_head_size(MaxIndexAttr) < VertexHeadAlignment);
++constexpr bool is_indexed(u8 attrType) noexcept { return attrType == GX_INDEX8 || attrType == GX_INDEX16; }
+ 
+ extern wgpu::BindGroup g_emptyTextureBindGroup;
+ 
+diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
+index 059df2f..8f62659 100644
+--- a/lib/gx/pipeline.cpp
++++ b/lib/gx/pipeline.cpp
+@@ -79,6 +79,14 @@ EncodeState sEncodeState;
+ 
+ void reset_encode_state() noexcept { sEncodeState = {}; }
+ 
++namespace {
++// Whether the vertex program sees the number that a draw starts counting its vertices from. With OpenGL that is up to the
++// version, so there it is told apart.
++bool sees_first_vertex() noexcept {
++  return webgpu::g_backendType != wgpu::BackendType::OpenGL && webgpu::g_backendType != wgpu::BackendType::OpenGLES;
++}
++} // namespace
++
+ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+   if (data.unseen) {
+     return;
+@@ -93,9 +101,14 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+   }
+   const auto& pipeline = state.pipeline;
+   const auto& resources = gfx::detail::resources();
+-  if (!state.hasImmediates || std::memcmp(&state.immediates, &data.immediateData, sizeof(data.immediateData)) != 0) {
+-    pass.SetImmediates(0, &data.immediateData, sizeof(data.immediateData));
+-    state.immediates = data.immediateData;
++  static_assert(gfx::VertexBufferSize / VertexHeadAlignment <= size_t{1} << (31 - VertexNumberBits));
++  const uint32_t vertexHead = data.vertRange.offset / VertexHeadAlignment;
++  const uint32_t firstVertex = sees_first_vertex() ? vertexHead << VertexNumberBits : 0;
++  auto immediates = data.immediateData;
++  immediates.vertexHead = firstVertex != 0 ? 0 : vertexHead;
++  if (!state.hasImmediates || std::memcmp(&state.immediates, &immediates, sizeof(immediates)) != 0) {
++    pass.SetImmediates(0, &immediates, sizeof(immediates));
++    state.immediates = immediates;
+     state.hasImmediates = true;
+   }
+   uint32_t uniformOffset = data.uniformRange.offset;
+@@ -122,9 +135,10 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+   }
+   const auto draw = [&] {
+     if (data.indexCount == 0) {
+-      pass.Draw(data.vtxCount, data.instanceCount);
++      pass.Draw(data.vtxCount, data.instanceCount, firstVertex);
+     } else {
+-      pass.DrawIndexed(data.indexCount, data.instanceCount, data.idxRange.offset / 2); // Uint16 indices
++      // Uint16 indices
++      pass.DrawIndexed(data.indexCount, data.instanceCount, data.idxRange.offset / 2, static_cast<int32_t>(firstVertex));
+     }
+   };
+   if (pipeline.prepass) {
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 44e2884..d5d3adc 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -753,10 +753,19 @@ struct AttrAddress {
+   bool le;
+ };
+ 
+-// Immediates cannot contain arrays, so array_start is packed as three vec4u.
+-std::string imm_array_start(GXAttr attr) noexcept {
+-  const u32 idx = attr - GX_VA_POS;
+-  return fmt::format("imm.array_start{}.{}", idx / 4, "xyzw"[idx % 4]);
++// How many of the attributes before one are in arrays of the game: they start where the head of the draw says, in that
++// order (see vertex_head_size).
++u32 arrays_before(const ShaderConfig& config, u32 attr) noexcept {
++  u32 arrays = 0;
++  for (u32 i = GX_VA_POS; i < attr; ++i) {
++    arrays += is_indexed(config.attrs[i].attrType) ? 1 : 0;
++  }
++  return arrays;
++}
++
++std::string array_start(const ShaderConfig& config, GXAttr attr) {
++  const u32 place = arrays_before(config, attr);
++  return fmt::format("array_starts{}.{}", place / 4, "xyzw"[place % 4]);
+ }
+ 
+ // What both can be divided by, up to four. The vertices of a draw and each of the game's arrays start at a whole
+@@ -766,13 +775,15 @@ constexpr u32 alignment_of(u32 stride, u32 offset) noexcept {
+   return bits & (~bits + 1u);
+ }
+ 
+-auto attr_address(const AttrConfig& mapping, GXAttr attr, std::string_view vidx, u32 vtxStride, u32 dlExtra, u32 within)
++auto attr_address(const ShaderConfig& config, GXAttr attr, std::string_view vidx, u32 dlExtra, u32 within)
+     -> AttrAddress {
++  const auto& mapping = config.attrs[attr];
++  const u32 vtxStride = config.vtxStride;
+   const u32 dlOffset = mapping.offset + dlExtra;
+ 
+   if (mapping.attrType == GX_INDEX8) {
+-    return {fmt::format("{} + raw_fetch_u8_1(&vbuf, imm.vtx_start + {} * {}u + {}u) * {}u + {}u", imm_array_start(attr),
+-                        vidx, vtxStride, dlOffset, mapping.stride, within),
++    return {fmt::format("{} + raw_fetch_u8_1(&vbuf, vtx_start + {} * {}u + {}u) * {}u + {}u",
++                        array_start(config, attr), vidx, vtxStride, dlOffset, mapping.stride, within),
+             "abuf"sv, mapping.le};
+   }
+ 
+@@ -780,14 +791,14 @@ auto attr_address(const AttrConfig& mapping, GXAttr attr, std::string_view vidx,
+     // An index that does not go from one word into the next takes a single read.
+     const bool inOneWord = alignment_of(vtxStride, dlOffset) >= 2;
+     const auto index = inOneWord
+-                           ? fmt::format("aligned_index(&vbuf, imm.vtx_start + {} * {}u + {}u)", vidx, vtxStride, dlOffset)
+-                           : fmt::format("raw_fetch_u16_1(&vbuf, imm.vtx_start + {} * {}u + {}u, false)", vidx,
+-                                         vtxStride, dlOffset);
+-    return {fmt::format("{} + {} * {}u + {}u", imm_array_start(attr), index, mapping.stride, within), "abuf"sv,
++                           ? fmt::format("aligned_index(&vbuf, vtx_start + {} * {}u + {}u)", vidx, vtxStride, dlOffset)
++                           : fmt::format("raw_fetch_u16_1(&vbuf, vtx_start + {} * {}u + {}u, false)", vidx, vtxStride,
++                                         dlOffset);
++    return {fmt::format("{} + {} * {}u + {}u", array_start(config, attr), index, mapping.stride, within), "abuf"sv,
+             mapping.le};
+   }
+ 
+-  return {fmt::format("imm.vtx_start + {} * {}u + {}u", vidx, vtxStride, dlOffset + within), "vbuf"sv, false};
++  return {fmt::format("vtx_start + {} * {}u + {}u", vidx, vtxStride, dlOffset + within), "vbuf"sv, false};
+ }
+ 
+ // Two or three whole words in a row, for whole_word_load.
+@@ -810,6 +821,11 @@ fn aligned_f32_3(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec3f
+   let first = min(word_idx, arrayLength(p) - 3u);
+   return bitcast<vec3f>(vec3u(bswap32(p[first], le), bswap32(p[first + 1u], le), bswap32(p[first + 2u], le)));
+ }
++
++fn aligned_u32_4(p: ptr<storage, array<u32>>, word_idx: u32) -> vec4u {
++  let first = min(word_idx, arrayLength(p) - 4u);
++  return vec4u(p[first], p[first + 1u], p[first + 2u], p[first + 3u]);
++}
+ )"""sv;
+   }
+   return R"""(fn aligned_f32_2(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec2f {
+@@ -823,6 +839,15 @@ fn aligned_f32_3(p: ptr<storage, array<u32>>, word_idx: u32, le: bool) -> vec3f
+     aligned_f32_1(p, word_idx + 2u, le),
+   );
+ }
++
++fn aligned_u32_4(p: ptr<storage, array<u32>>, word_idx: u32) -> vec4u {
++  return vec4u(
++    aligned_word(p, word_idx),
++    aligned_word(p, word_idx + 1u),
++    aligned_word(p, word_idx + 2u),
++    aligned_word(p, word_idx + 3u),
++  );
++}
+ )"""sv;
+ }
+ 
+@@ -854,7 +879,7 @@ auto attr_load(const ShaderConfig& config, GXAttr attr, std::string_view vidx) -
+     return vtx_attr(config, attr);
+   }
+ 
+-  const auto address = attr_address(mapping, attr, vidx, config.vtxStride, 0u, 0u);
++  const auto address = attr_address(config, attr, vidx, 0u, 0u);
+   const auto& [offs, buf, le] = address;
+   const auto wholeWords = whole_word_load(config, attr, address);
+ 
+@@ -943,7 +968,7 @@ auto attr_load_nbt_slice(const ShaderConfig& config, NbtSlice slice, std::string
+   }
+ 
+   const u32 within = sliceIdx * 3u * compsize;
+-  const auto [offs, buf, le] = attr_address(mapping, GX_VA_NRM, vidx, config.vtxStride, dlExtra, within);
++  const auto [offs, buf, le] = attr_address(config, GX_VA_NRM, vidx, dlExtra, within);
+   auto sliceMapping = mapping;
+   sliceMapping.cnt = 3;
+   return fetch_attr(sliceMapping, buf, offs, le);
+@@ -1196,6 +1221,17 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+   std::string vtxXfrAttrs;
+   size_t vtxOutIdx = 0;
+ 
++  // What comes before the draw's vertices, and where they start.
++  const u32 arrays = arrays_before(config, GX_VA_TEX7 + 1);
++  vtxXfrAttrsPre += fmt::format("\n    let vidx = vertex & {}u;"
++                                "\n    let head = (imm.vertex_head + (vertex >> {}u)) * {}u;"
++                                "\n    let vtx_start = head * 4u + {}u;",
++                                (1u << VertexNumberBits) - 1, VertexNumberBits, VertexHeadAlignment / 4,
++                                vertex_head_size(arrays));
++  for (u32 i = 0; i < arrays; i += 4) {
++    vtxXfrAttrsPre += fmt::format("\n    let array_starts{} = aligned_u32_4(&vbuf, head + {}u);", i / 4, i);
++  }
++
+   // Load points for line/point expansion
+   std::string_view vidxAttr = "vidx"sv;
+ 
+@@ -2413,13 +2449,10 @@ fn tev_overflow_vec4f(in: vec4f) -> vec4f {{
+ {8}
+ 
+ struct Immediate {{
+-    vtx_start: u32,
++    vertex_head: u32,
+     current_pnmtx: u32,
+     fog_range_base: u32,
+     _pad: u32,
+-    array_start0: vec4u,
+-    array_start1: vec4u,
+-    array_start2: vec4u,
+ }};
+ var<immediate> imm: Immediate;
+ 
+@@ -2440,7 +2473,7 @@ struct VertexOutput {{
+ 
+ @vertex
+ fn vs_main(
+-    @builtin(vertex_index) vidx: u32{3}
++    @builtin(vertex_index) vertex: u32{3}
+ ) -> VertexOutput {{
+     var out: VertexOutput;{7}{4}
+     return out;
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -191,6 +191,7 @@
+ namespace testing {
+ std::vector<uint8_t> uniformData;
+ std::vector<uint8_t> storageData;
++std::vector<uint8_t> vertexData;
+ } // namespace testing
+ static Range push_test_data(std::vector<uint8_t>& target, const uint8_t* data, size_t length) {
+   const auto offset = static_cast<uint32_t>(target.size());
+@@ -202,8 +203,12 @@
+ Range push_uniform(const uint8_t* data, size_t length) { return push_test_data(testing::uniformData, data, length); }
+ Range push_storage(const uint8_t* data, size_t length) { return push_test_data(testing::storageData, data, length); }
+ Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
+-  return {.size = static_cast<uint32_t>(length)};
+-}
++  if (alignment != 0) {
++    testing::vertexData.resize(AURORA_ALIGN(testing::vertexData.size(), alignment));
++  }
++  return push_test_data(testing::vertexData, data, length);
++}
++uint8_t* mutable_vertex_data(uint32_t offset) noexcept { return testing::vertexData.data() + offset; }
+ 
+ Vec2<uint32_t> get_render_target_size() noexcept { return {640, 480}; }
+ void set_viewport(const Viewport& viewport) noexcept {}
+diff --git a/tests/gx_pieces_test.cpp b/tests/gx_pieces_test.cpp
+--- a/tests/gx_pieces_test.cpp
++++ b/tests/gx_pieces_test.cpp
+@@ -3,10 +3,14 @@
+ #include "gx/pipeline.hpp"
+ 
+ #include <array>
++#include <cstring>
+ #include <vector>
+ 
+ namespace aurora::gfx {
+ extern std::vector<gx::DrawData> g_testDraws;
++namespace testing {
++extern std::vector<uint8_t> vertexData;
++} // namespace testing
+ } // namespace aurora::gfx
+ 
+ // A model is drawn in pieces, each with its own arrays. The game sets its matrix and its colours again for every one of
+@@ -81,3 +85,41 @@
+     EXPECT_NE(draws[i].uniformRange.offset, draws[i - 1].uniformRange.offset) << i;
+   }
+ }
++
++TEST_F(GXPiecesTest, NothingElseIsToldOfTheNextOne) {
++  piece(m_one);
++  piece(m_other);
++  const auto draws = drawn();
++  ASSERT_EQ(draws.size(), 2);
++  EXPECT_EQ(std::memcmp(&draws[0].immediateData, &draws[1].immediateData, sizeof(draws[0].immediateData)), 0);
++}
++
++TEST_F(GXPiecesTest, WhereItsArraysStartIsRightBeforeItsVertices) {
++  piece(m_one);
++  piece(m_other);
++  const auto draws = drawn();
++  ASSERT_EQ(draws.size(), 2);
++  constexpr u32 Head = aurora::gx::vertex_head_size(2);
++  EXPECT_EQ(Head, 16u);
++  for (const auto& draw : draws) {
++    ASSERT_GE(draw.vertRange.offset, Head);
++    EXPECT_EQ((draw.vertRange.offset - Head) % aurora::gx::VertexHeadAlignment, 0u);
++  }
++  // The colours of both are in the same array, and their positions are not.
++  const auto start = [&](const auto& draw, u32 array) {
++    u32 value;
++    std::memcpy(&value, aurora::gfx::testing::vertexData.data() + draw.vertRange.offset - Head + array * 4, 4);
++    return value;
++  };
++  EXPECT_NE(start(draws[0], 0), start(draws[1], 0));
++  EXPECT_EQ(start(draws[0], 1), start(draws[1], 1));
++}
++
++TEST_F(GXPiecesTest, HowMuchRoomTheyTake) {
++  using aurora::gx::vertex_head_size;
++  EXPECT_EQ(vertex_head_size(0), 0u);
++  EXPECT_EQ(vertex_head_size(1), 16u);
++  EXPECT_EQ(vertex_head_size(4), 16u);
++  EXPECT_EQ(vertex_head_size(5), 32u);
++  EXPECT_EQ(vertex_head_size(12), 48u);
++}

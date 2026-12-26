@@ -687,6 +687,15 @@ explícita en lugar de tramos:
   del anterior, usa esos: en la granja, seis de cada diez. En las imágenes intermedias se
   mueven juntas, y cualquiera de ellas sirve para encontrar dónde estaban en el cuadro
   anterior (`share_interpolation_draw`).
+- `patches/wiicompiled/aurora-vertex-heads.patch`: a la tarjeta ya no se le dice con cada dibujo
+  dónde empiezan sus vértices ni los arreglos del juego a los que apuntan. Eso va con los
+  vértices, justo antes (`vertex_head_size`, en `lib/gx/gx.hpp`), y el lugar viene en la mitad
+  de arriba del número de cada vértice. Así, más de la mitad de los dibujos de una escena no
+  cambian nada respecto al anterior: solo dicen cuántas esquinas tienen. En un teléfono cuenta
+  más, porque su tarjeta repasa todos los dibujos para cada pedazo de la imagen. Con OpenGL ES
+  ese lugar se sigue diciendo aparte.
+  Con esto, las esquinas que se calculan una vez, los bloques más chicos y los datos que
+  comparten las piezas, la escena de la granja bajó de 7.55 a 5.89 ms en una AYN Thor a 3x.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1830,6 +1839,15 @@ instead of stretches:
   the one before uses those: on the farm, six of every ten. In the inserted pictures they move
   together, and any of them can tell where they were in the frame before
   (`share_interpolation_draw`).
+- `patches/wiicompiled/aurora-vertex-heads.patch`: the graphics card is no longer told with each
+  draw where its vertices start, nor the game's arrays that they point to. That goes with the
+  vertices, right before them (`vertex_head_size`, in `lib/gx/gx.hpp`), and the place comes in
+  the upper half of the number of every vertex. So over half of the draws of a scene change
+  nothing from the one before: they only say how many corners they have. It counts for more on a
+  phone, whose card goes over all the draws for each piece of the picture. With OpenGL ES that
+  place is still told apart.
+  With this, the corners that are worked out once, the smaller blocks and the data that the
+  pieces share, the scene of the farm went from 7.55 to 5.89 ms on an AYN Thor at 3x.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
