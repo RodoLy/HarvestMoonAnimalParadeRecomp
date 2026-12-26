@@ -1,0 +1,805 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 5db77b7..fe0e22f 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -152,13 +152,13 @@ struct DrawCache {
+   u8 lineMode = 0;
+   bool hasPipeline = false;
+   gfx::Range uniformRange{};
++  u32 uniformMatrix = 0; // the live matrix it has
+   gfx::Range fogRange{};
+   FogRangeLutKey fogRangeKey{};
+   bool hasFogRange = false;
+   GXVtxFmt lastDrawFmt = GX_MAX_VTXFMT;
+   // Frame interpolation state of the cached uniform block.
+   uint32_t interpUniformBase = UINT32_MAX;
+-  u32 interpCurrentMatrix = 0;
+   bool interpRecorded = false;
+ };
+ DrawCache sDrawCache;
+@@ -1224,9 +1224,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+   // frame may still widen (see hold_wide_draw); the draw after it then gets its own as well.
+   const bool wideHeld = wide_draw_held();
+   bool uniformValid = (state.dirty & DirtyUniform) == 0 && cache.uniformRange.size != 0 && !wideHeld;
+-  // A block holds one interpolated live matrix, so each live matrix gets its own block.
+-  if (interpolate && uniformValid && cache.interpRecorded && !indexedMatrices &&
+-      cache.interpCurrentMatrix != state.currentPnMtx) {
++  // A block holds the live matrix, so each live matrix gets its own block.
++  if (uniformValid && !indexedMatrices && cache.uniformMatrix != state.currentPnMtx) {
+     uniformValid = false;
+   }
+   PnMtxUsage usage{};
+@@ -1241,6 +1240,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     const bool recordInterpolation = interpolate && vertices != nullptr;
+     cache.uniformRange = recordInterpolation ? build_uniform(cache.shaderInfo, sInterpolationUniform)
+                                              : build_uniform(cache.shaderInfo);
++    cache.uniformMatrix = state.currentPnMtx;
+     state.dirty &= ~DirtyUniform;
+     if (wideHeld) {
+       hold_wide_draw(cache.uniformRange, 16 + (cache.shaderInfo.lineMode != 0 ? 16 : 0));
+@@ -1251,7 +1251,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     if (recordInterpolation) {
+       const size_t projectionOffset = 16 + (cache.shaderInfo.lineMode != 0 ? 16 : 0);
+       const size_t positionOffset = projectionOffset + sizeof(Mat4x4<float>);
+-      const size_t normalOffset = positionOffset + sizeof(Mat3x4<float>) * (MaxPnMtx + MaxTexMtx);
++      const auto& matrices = cache.shaderInfo.matrices;
++      const size_t normalOffset = positionOffset + sizeof(Mat3x4<float>) * matrices.count;
++      const size_t currentMatrix = std::min<size_t>(state.currentPnMtx, MaxPnMtx - 1);
+       const uint8_t* uniformData = sInterpolationUniform.data();
+       Mat4x4<float> projection;
+       std::memcpy(&projection, uniformData + projectionOffset, sizeof(projection));
+@@ -1289,7 +1291,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+               .projectionOffset = projectionOffset,
+               .positionOffset = positionOffset,
+               .normalOffset = normalOffset,
+-              .currentMatrix = std::min<size_t>(state.currentPnMtx, MaxPnMtx - 1),
++              .currentMatrix = currentMatrix,
++              .currentPlace = matrices.liveFirst ? 0 : currentMatrix,
++              .places = matrices.places,
+               .indexedMatrices = indexedMatrices,
+               .spatialTexMatrices = spatialTexMatrices,
+           });
+@@ -1297,7 +1301,6 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+         cache.interpUniformBase = ranges[0].offset;
+       }
+       cache.interpRecorded = true;
+-      cache.interpCurrentMatrix = state.currentPnMtx;
+     }
+   } else if (interpolate && cache.interpRecorded && vertices != nullptr) {
+     extend_interpolation_draw(usage.mask);
+diff --git a/lib/gx/frame_interpolation.cpp b/lib/gx/frame_interpolation.cpp
+index 33bcbb5..6224f56 100644
+--- a/lib/gx/frame_interpolation.cpp
++++ b/lib/gx/frame_interpolation.cpp
+@@ -203,6 +203,8 @@ struct PendingUniformInterpolation {
+   size_t positionOffset = 0;
+   size_t normalOffset = 0;
+   size_t currentMatrix = 0;
++  size_t currentPlace = 0;
++  std::array<uint8_t, MaxPnMtx + MaxTexMtx> places{};
+   uint32_t numerator = 0;
+   uint32_t denominator = 1;
+   bool indexedMatrices = false;
+@@ -1759,7 +1761,10 @@ void finalize_frame_interpolation() noexcept {
+       std::memcpy(task.uniformData + task.projectionOffset, &interpolatedProjection,
+                   sizeof(interpolatedProjection));
+ 
+-      const auto interpolateMatrixSlot = [&](size_t currentIndex, size_t pairOffset) {
++      const auto writePosition = [&](size_t place, const Mat3x4<float>& matrix) {
++        std::memcpy(task.uniformData + task.positionOffset + place * sizeof(Mat3x4<float>), &matrix, sizeof(matrix));
++      };
++      const auto interpolateMatrixSlot = [&](size_t matrix, size_t place, size_t pairOffset) {
+         if (pairOffset == kNoPreparedPair) {
+           return;
+         }
+@@ -1767,10 +1772,13 @@ void finalize_frame_interpolation() noexcept {
+         Mat3x4<float> interpolatedNormal{};
+         evaluate_affine_pair(preparedPairs[pairOffset], weight, interpolatedPosition);
+         evaluate_affine_pair(preparedPairs[pairOffset + 1], weight, interpolatedNormal);
+-        std::memcpy(task.uniformData + task.positionOffset + currentIndex * sizeof(Mat3x4<float>),
+-                    &interpolatedPosition, sizeof(interpolatedPosition));
+-        std::memcpy(task.uniformData + task.normalOffset + currentIndex * sizeof(Mat3x4<float>),
+-                    &interpolatedNormal, sizeof(interpolatedNormal));
++        writePosition(place, interpolatedPosition);
++        std::memcpy(task.uniformData + task.normalOffset + place * sizeof(Mat3x4<float>), &interpolatedNormal,
++                    sizeof(interpolatedNormal));
++        // A texgen that reads the same matrix has it in a place of its own.
++        if (const size_t own = task.places[matrix]; own != place && own != UniformMatrices::None) {
++          writePosition(own, interpolatedPosition);
++        }
+       };
+       if (task.indexedMatrices) {
+         if (!current.indexedMatrices) {
+@@ -1780,10 +1788,10 @@ void finalize_frame_interpolation() noexcept {
+           if ((current.usedMatrixMask & (1u << currentIndex)) == 0) {
+             continue;
+           }
+-          interpolateMatrixSlot(currentIndex, prepared.indexedPairOffsets[currentIndex]);
++          interpolateMatrixSlot(currentIndex, task.places[currentIndex], prepared.indexedPairOffsets[currentIndex]);
+         }
+       } else {
+-        interpolateMatrixSlot(task.currentMatrix, prepared.nonIndexedPairOffset);
++        interpolateMatrixSlot(task.currentMatrix, task.currentPlace, prepared.nonIndexedPairOffset);
+       }
+       if (prepared.blendedTexMask != 0 && prepared.texPartnerEntry < s_previousFrameTransforms.size()) {
+         const auto& partner = s_previousFrameTransforms[prepared.texPartnerEntry].transform;
+@@ -1799,8 +1807,7 @@ void finalize_frame_interpolation() noexcept {
+             blended.m1[column] = before.m1[column] + (after.m1[column] - before.m1[column]) * weight;
+             blended.m2[column] = before.m2[column] + (after.m2[column] - before.m2[column]) * weight;
+           }
+-          std::memcpy(task.uniformData + task.positionOffset + slot * sizeof(Mat3x4<float>), &blended,
+-                      sizeof(blended));
++          writePosition(task.places[slot], blended);
+         }
+       }
+     };
+@@ -1947,7 +1954,8 @@ std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+     for (size_t slot = 0; slot < MaxPnMtx + MaxTexMtx; ++slot) {
+       if ((snapshot.spatialTexMask & (1u << slot)) != 0) {
+         std::memcpy(static_cast<void*>(&(*snapshot.spatialTexMatrices)[slot]),
+-                    uniformLayout.sourceUniformData + uniformLayout.positionOffset + slot * sizeof(Mat3x4<float>),
++                    uniformLayout.sourceUniformData + uniformLayout.positionOffset +
++                        uniformLayout.places[slot] * sizeof(Mat3x4<float>),
+                     sizeof(Mat3x4<float>));
+       }
+     }
+@@ -1996,6 +2004,8 @@ std::array<gfx::Range, MaxInterpolatedFrames> record_interpolation_draw(
+           .positionOffset = uniformLayout.positionOffset,
+           .normalOffset = uniformLayout.normalOffset,
+           .currentMatrix = uniformLayout.currentMatrix,
++          .currentPlace = uniformLayout.currentPlace,
++          .places = uniformLayout.places,
+           .numerator = sample + 1,
+           .denominator = sampleCount + 1,
+           .indexedMatrices = uniformLayout.indexedMatrices,
+diff --git a/lib/gx/frame_interpolation.hpp b/lib/gx/frame_interpolation.hpp
+index efd2511..c753cc2 100644
+--- a/lib/gx/frame_interpolation.hpp
++++ b/lib/gx/frame_interpolation.hpp
+@@ -33,10 +33,13 @@ struct InterpolatedUniformLayout {
+   size_t projectionOffset = 0;
+   size_t positionOffset = 0;
+   size_t normalOffset = 0;
+-  // Slot the live matrix occupies; a compacted position region holds it at 0.
++  // Which matrix is the live one, and its place in both regions.
+   size_t currentMatrix = 0;
++  size_t currentPlace = 0;
++  // The place of each position/texture matrix in its region (see UniformMatrices).
++  std::array<uint8_t, MaxPnMtx + MaxTexMtx> places{};
+   bool indexedMatrices = false;
+-  // Slots of the position/texture matrix block (bit i: postex_mtx[i], 0..19) that a texgen reads to
++  // The position/texture matrices (bit i: matrix i, 0..19) that a texgen reads to
+   // project the vertex position or normal: a shadow or a light laid over the ground. They move with
+   // the scene, so the inserted frames blend them too. UV-space animations are left out.
+   uint32_t spatialTexMatrices = 0;
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index bfd2a09..65f943c 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -672,6 +672,23 @@ struct GXBindGroups {
+   // Cached by the bind group cache for as long as the frames recorded with it are in flight.
+   WGPUBindGroup textureBindGroupHandle = nullptr;
+ };
++// The matrices that a draw's uniform block has for its vertices, and where.
++//
++// There are thirty that a vertex could go by, but a model goes by one for its positions and its normals, and by one
++// more for each texture that is laid over it from somewhere: those are the ones it has. All thirty made more than half
++// of a block, for each draw of each picture. The rare draw that tells in each vertex which ones it goes by has them all.
++struct UniformMatrices {
++  static constexpr u8 None = 0xFF;
++  // Those of the positions and the textures, one after another: which one is in each place, and in which place is each.
++  std::array<u8, MaxPnMtx + MaxTexMtx> ids{};
++  std::array<u8, MaxPnMtx + MaxTexMtx> places{};
++  u8 count = 0;
++  // How many of the normals come after them.
++  u8 normals = 0;
++  // The one the draw goes by is in the first place, whichever it is, and its normal's too.
++  bool liveFirst = false;
++};
++
+ // Output info from shader generation
+ struct ShaderInfo {
+   std::bitset<MaxTexCoord> sampledTexCoords;
+@@ -687,10 +704,14 @@ struct ShaderInfo {
+   std::bitset<MaxIndStages> usedIndStages;
+   std::bitset<MaxTextures> sampledIndTextures;
+   std::bitset<MaxIndTexMtxs> usedIndTexMtxs;
++  UniformMatrices matrices;
+   u32 uniformSize = 0;
+   bool usesFog : 1 = false;
+   bool usesZTexture : 1 = false;
+   bool lightingEnabled : 1 = false;
++  // Some of its lights get weaker with the distance or to the sides, so it needs more of them than place and colour.
++  bool lightsFade : 1 = false;
++  bool usesTexCoordScale : 1 = false;
+   u8 lineMode : 2 = 0;
+ };
+ struct BindGroupRanges {
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index 6739d64..b2c4086 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -978,7 +978,7 @@ auto channel_sources(const ShaderConfig& config, const ColorChannelConfig& cc, u
+   return {source(cc.ambSrc, "amb"sv), source(cc.matSrc, "mat"sv)};
+ }
+ 
+-// What `light` gives a vertex, before its color: `attn` for how near and how well aimed it is, and `diff` for the
++// What the light `number` gives a vertex, before its color: `attn` for how near and how well aimed it is, and `diff` for the
+ // way the surface faces.
+ auto light_strength(const ColorChannelConfig& cc) -> std::string {
+   constexpr std::string_view posVar = "mv_pos"sv;
+@@ -990,17 +990,17 @@ auto light_strength(const ColorChannelConfig& cc) -> std::string {
+     lightAttnFn = "attn = 1.0;"s;
+   } else if (cc.attnFn == GX_AF_SPOT) {
+     lightAttnFn = fmt::format(R"""(
+-          var cosine = max(0.0, dot(ldir, light.dir));
+-          var cos_attn = dot(light.cos_att, vec3f(1.0, cosine, cosine * cosine));
+-          var dist_attn = dot(light.dist_att, vec3f(1.0, dist, dist2));
++          var cosine = max(0.0, dot(ldir, ubuf.light_dir[number].xyz));
++          var cos_attn = dot(ubuf.light_cos_att[number].xyz, vec3f(1.0, cosine, cosine * cosine));
++          var dist_attn = dot(ubuf.light_dist_att[number].xyz, vec3f(1.0, dist, dist2));
+           attn = max(0.0, cos_attn / dist_attn);)""");
+   } else if (cc.attnFn == GX_AF_SPEC) {
+-    std::string dist_attn = diffFn != GX_DF_NONE ? "dot(normalize(light.dist_att), vec3f(1.0, attn, attn * attn))"
+-                                                 : "dot(light.dist_att, vec3f(1.0, attn, attn * attn))";
++    std::string dist_attn = diffFn != GX_DF_NONE ? "dot(normalize(ubuf.light_dist_att[number].xyz), vec3f(1.0, attn, attn * attn))"
++                                                 : "dot(ubuf.light_dist_att[number].xyz, vec3f(1.0, attn, attn * attn))";
+     // A zero distance term saturates rather than dividing by zero.
+     lightAttnFn = fmt::format(R"""(
+-          attn = select(0.0, max(0.0, dot({0}, light.dir)), dot({0}, ldir) >= 0.0);
+-          var cos_attn = dot(light.cos_att, vec3f(1.0, attn, attn * attn));
++          attn = select(0.0, max(0.0, dot({0}, ubuf.light_dir[number].xyz)), dot({0}, ldir) >= 0.0);
++          var cos_attn = dot(ubuf.light_cos_att[number].xyz, vec3f(1.0, attn, attn * attn));
+           var dist_attn = {1};
+           attn = select(select(0.0, 1.0, cos_attn > 0.0), max(0.0, cos_attn / dist_attn), dist_attn != 0.0);)""",
+                               nrmVar, dist_attn);
+@@ -1009,14 +1009,14 @@ auto light_strength(const ColorChannelConfig& cc) -> std::string {
+   std::string lightDirSetup;
+   if (cc.attnFn == GX_AF_NONE) {
+     lightDirSetup = fmt::format(R"""(
+-          var ldir = light.pos - {0};
++          var ldir = ubuf.light_pos[number].xyz - {0};
+           var dist2 = dot(ldir, ldir);
+           var dist = sqrt(dist2);
+           ldir = select({1}, ldir / max(dist, 1e-20), dist > 0.0);)""",
+                                 posVar, nrmVar);
+   } else {
+     lightDirSetup = fmt::format(R"""(
+-          var ldir = light.pos - {0};
++          var ldir = ubuf.light_pos[number].xyz - {0};
+           var dist2 = dot(ldir, ldir);
+           var dist = sqrt(dist2);
+           ldir = ldir / dist;)""",
+@@ -1066,8 +1066,8 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+     {{
+       var lighting = {4}(round({2}{3} * 255.0));
+       for (var lights = ubuf.lightState{0}{5}; lights != 0u; lights = lights >> 4u) {{
+-          var light = ubuf.lights[(lights & 15u) - 1u];{1}
+-          lighting = lighting + {4}(round(attn * diff * light.color{3} * 255.0));
++          let number = (lights & 15u) - 1u;{1}
++          lighting = lighting + {4}(round(attn * diff * ubuf.light_color[number]{3} * 255.0));
+       }}
+       let lacc = clamp(lighting, {6}, {7});
+       let material = {4}(round({8}{3} * 255.0));
+@@ -1088,9 +1088,8 @@ auto lighting_func_together(const ShaderConfig& config, const ColorChannelConfig
+       var lighting = vec4i(round(vec4f({2}.rgb, {3}.a) * 255.0));
+       for (var lights = ubuf.lightState{0}; lights != 0u; lights = lights >> 4u) {{
+           let number = (lights & 15u) - 1u;
+-          let takes = vec4i((vec4u(ubuf.lightState{0}a) >> (vec4u(0u, 0u, 0u, 8u) + number)) & vec4u(1u));
+-          var light = ubuf.lights[number];{1}
+-          lighting = lighting + vec4i(round(attn * diff * light.color * 255.0)) * takes;
++          let takes = vec4i((vec4u(ubuf.lightState{0}a) >> (vec4u(0u, 0u, 0u, 8u) + number)) & vec4u(1u));{1}
++          lighting = lighting + vec4i(round(attn * diff * ubuf.light_color[number] * 255.0)) * takes;
+       }}
+       let lacc = clamp(lighting, vec4i(0), vec4i(255));
+       let material = vec4i(round(vec4f({4}.rgb, {5}.a) * 255.0));
+@@ -1238,9 +1237,11 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+     }
+ 
+     vidxAttr = "in_vidx"sv;
+-  } else if (config.attrs[GX_VA_PNMTXIDX].attrType == GX_NONE) {
++  } else if (config.attrs[GX_VA_PNMTXIDX].attrType == GX_NONE && !info.matrices.liveFirst) {
+     vtxXfrAttrsPre += "\n    let in_pnmtxidx = imm.current_pnmtx;";
+   }
++  // The matrix the vertex goes by.
++  const auto live = info.matrices.liveFirst ? "0"sv : "in_pnmtxidx"sv;
+ 
+   // Load vertex attributes
+   for (GXAttr attr = GX_VA_PNMTXIDX; attr <= GX_VA_TEX7; attr = static_cast<GXAttr>(attr + 1)) {
+@@ -1281,9 +1282,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+ 
+   if (config.lineMode == 0) {
+     vtxXfrAttrsPre += fmt::format(
+-        "\n    let mv_pos = vec4f({}, 1.0) * ubuf.postex_mtx[in_pnmtxidx];"
++        "\n    let mv_pos = vec4f({}, 1.0) * ubuf.postex_mtx[{}];"
+         "\n    out.pos = vec4f(mv_pos, 1.0) * ubuf.proj;",
+-        vtx_attr(config, GX_VA_POS));
++        vtx_attr(config, GX_VA_POS), live);
+   } else if (config.lineMode == 3) {
+     // GX_POINTS: expand single vertex to axis-aligned screen-space square
+     vtxXfrAttrsPre +=
+@@ -1314,9 +1315,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+   }
+ 
+   vtxXfrAttrsPre += fmt::format(
+-      "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
++      "\n    let nrm_tmp = vec4f({}, 0.0) * ubuf.nrm_mtx[{}];"
+       "\n    let mv_nrm = select(nrm_tmp, normalize(nrm_tmp), dot(nrm_tmp, nrm_tmp) > 1e-10);",
+-      vtx_attr(config, GX_VA_NRM));
++      vtx_attr(config, GX_VA_NRM), live);
+   const bool useNormalTarget = normalAttachment != UINT32_MAX && config.attrs[GX_VA_NRM].attrType != GX_NONE;
+   if ((useNormalTarget && !info.lightingEnabled) || EnableNormalVisualization) {
+     vtxOutAttrs += fmt::format("\n    @location({}) mv_nrm: vec3f,", vtxOutIdx++);
+@@ -1324,8 +1325,8 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+   }
+ 
+   uniBufAttrs += "\n    proj: mat4x4f,";
+-  uniBufAttrs += fmt::format("\n    postex_mtx: array<mat3x4f, {}>,", MaxPnMtx + MaxTexMtx);
+-  uniBufAttrs += fmt::format("\n    nrm_mtx: array<mat3x4f, {}>,", MaxPnMtx);
++  uniBufAttrs += fmt::format("\n    postex_mtx: array<mat3x4f, {}>,", info.matrices.count);
++  uniBufAttrs += fmt::format("\n    nrm_mtx: array<mat3x4f, {}>,", info.matrices.normals);
+   std::string fragmentFnPre;
+   std::string fragmentFn;
+ 
+@@ -1409,21 +1410,21 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+ 
+   if (info.lightingEnabled) {
+     uniBufAttrs += fmt::format(FMT_STRING(R"""(
+-    lights: array<Light, {}>,
++    light_pos: array<vec4f, {0}>,
++    light_color: array<vec4f, {0}>,)"""),
++                               GX::MaxLights);
++    if (info.lightsFade) {
++      uniBufAttrs += fmt::format(FMT_STRING(R"""(
++    light_dir: array<vec4f, {0}>,
++    light_cos_att: array<vec4f, {0}>,
++    light_dist_att: array<vec4f, {0}>,)"""),
++                                 GX::MaxLights);
++    }
++    uniBufAttrs += R"""(
+     lightState0: u32,
+     lightState1: u32,
+     lightState0a: u32,
+-    lightState1a: u32,)"""),
+-                               GX::MaxLights);
+-    uniformPre +=
+-        "\n"
+-        "struct Light {\n"
+-        "    pos: vec3f,\n"
+-        "    dir: vec3f,\n"
+-        "    color: vec4f,\n"
+-        "    cos_att: vec3f,\n"
+-        "    dist_att: vec3f,\n"
+-        "};";
++    lightState1a: u32,)"""sv;
+   }
+ 
+   for (int i = 0; i < info.sampledColorChannels.size(); ++i) {
+@@ -1483,12 +1484,12 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+       // Emboss bump: offset the source texcoord by the light projected onto tangent/binormal
+       const u32 lightIdx = tcg.type - GX_TG_BUMP0;
+       vtxXfrAttrs += fmt::format(
+-          "\n    let bump_ldir{0} = normalize(ubuf.lights[{1}].pos - mv_pos);"
+-          "\n    let bump_tan{0} = vec4f(in_tangent, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
+-          "\n    let bump_bin{0} = vec4f(in_binrm, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
++          "\n    let bump_ldir{0} = normalize(ubuf.light_pos[{1}].xyz - mv_pos);"
++          "\n    let bump_tan{0} = vec4f(in_tangent, 0.0) * ubuf.nrm_mtx[{3}];"
++          "\n    let bump_bin{0} = vec4f(in_binrm, 0.0) * ubuf.nrm_mtx[{3}];"
+           "\n    out.tex{0}_uv = tc{2}_proj.xy + vec2f(dot(bump_ldir{0}, bump_tan{0}), dot(bump_ldir{0}, "
+           "bump_bin{0}));",
+-          i, lightIdx, tcg.embossSrc);
++          i, lightIdx, tcg.embossSrc, live);
+       fragmentFnPre += fmt::format("\n    var tex{0}_uv = in.tex{0}_uv.xy;", i);
+       continue;
+     }
+@@ -1524,8 +1525,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+       } else if (tcg.mtx == GX_IDENTITY) {
+         vtxXfrAttrs += fmt::format("\n    var tc{0}_tmp = tc{0}.xyz;", i);
+       } else {
+-        u32 texMtxIdx = (tcg.mtx) / 3;
+-        vtxXfrAttrs += fmt::format("\n    var tc{0}_tmp = tc{0} * ubuf.postex_mtx[{1}];", i, texMtxIdx);
++        const u32 texMtxIdx = tcg.mtx / 3;
++        vtxXfrAttrs += fmt::format("\n    var tc{0}_tmp = tc{0} * ubuf.postex_mtx[{1}];", i,
++                                   info.matrices.places[texMtxIdx]);
+       }
+ 
+       if (tcg.type == GX_TG_MTX2x4) {
+@@ -1544,7 +1546,8 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+     } else {
+       u32 postMtxIdx = (tcg.postMtx - GX_PTTEXMTX0) / 3;
+       vtxXfrAttrs +=
+-          fmt::format("\n    var tc{0}_proj = vec4f(tc{0}_tmp.xyz, 1.0) * ubuf.postmtx[{1}];", i, postMtxIdx);
++          fmt::format("\n    var tc{0}_proj = vec4f(tc{0}_tmp.xyz, 1.0) * ubuf.postmtx[{1}];", i,
++                      post_matrix_place(info, postMtxIdx));
+     }
+     if (tcg.type == GX_TG_MTX3x4) {
+       // A zero q leaves the coordinate unprojected; hardware clamps it instead of producing infinities.
+@@ -1819,7 +1822,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+   }
+ 
+   if (info.usesPTTexMtx.any()) {
+-    uniBufAttrs += fmt::format("\n    postmtx: array<mat3x4f, {}>,", MaxPTTexMtx);
++    uniBufAttrs += fmt::format("\n    postmtx: array<mat3x4f, {}>,", info.usesPTTexMtx.count());
+   }
+ 
+   std::string fogDepth = "in.pos.z";
+@@ -1917,7 +1920,9 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+     uniBufAttrs += "\n    z_texture: vec4u,";
+   }
+ 
+-  uniBufAttrs += fmt::format("\n    texcoord_scale: array<vec4f, {}>,", MaxTexCoord);
++  if (info.usesTexCoordScale) {
++    uniBufAttrs += fmt::format("\n    texcoord_scale: array<vec4f, {}>,", MaxTexCoord);
++  }
+ 
+   if (info.usedIndTexMtxs.any()) {
+     uniBufAttrs += fmt::format("\n    ind_mtx: array<vec4i, {}>,", MaxIndTexMtxs * 2);
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index 6215db0..2b0c7d7 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -252,6 +252,52 @@ u32 line_texcoord_mask() noexcept {
+ }
+ } // namespace
+ 
++UniformMatrices uniform_matrices(const ShaderConfig& config, const ShaderInfo& info) noexcept {
++  UniformMatrices matrices;
++  const auto add = [&](u32 id) {
++    if (matrices.places[id] == UniformMatrices::None) {
++      matrices.ids[matrices.count] = static_cast<u8>(id);
++      matrices.places[id] = matrices.count++;
++    }
++  };
++  const auto uses_matrix = [&](u32 i) {
++    const auto& tcg = config.tcgs[i];
++    return info.sampledTexCoords.test(i) && (tcg.type == GX_TG_MTX2x4 || tcg.type == GX_TG_MTX3x4);
++  };
++  const auto told_by_vertex = [&](u32 i) { return info.indexAttr.test(GX_VA_TEX0MTXIDX + i); };
++  matrices.places.fill(UniformMatrices::None);
++
++  // Lines and points are made of several vertices at once, each with its own.
++  bool any = config.lineMode != 0;
++  for (u32 i = 0; i < MaxTexCoord; ++i) {
++    any |= uses_matrix(i) && told_by_vertex(i);
++  }
++  if (any) {
++    for (u32 id = 0; id < matrices.places.size(); ++id) {
++      add(id);
++    }
++    matrices.normals = MaxPnMtx;
++    return matrices;
++  }
++
++  if (config.attrs[GX_VA_PNMTXIDX].attrType == GX_NONE) {
++    matrices.liveFirst = true;
++    matrices.count = 1;
++    matrices.normals = 1;
++  } else {
++    for (u32 id = 0; id < MaxPnMtx; ++id) {
++      add(id);
++    }
++    matrices.normals = MaxPnMtx;
++  }
++  for (u32 i = 0; i < MaxTexCoord; ++i) {
++    if (const u32 id = config.tcgs[i].mtx / 3; uses_matrix(i) && id < matrices.places.size()) {
++      add(id);
++    }
++  }
++  return matrices;
++}
++
+ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+   ZoneScoped;
+ 
+@@ -274,9 +320,6 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+     }
+   }
+ 
+-  // 10 position matrices, 10 texture matrices, 10 normal matrices.
+-  info.uniformSize += sizeof(Mat3x4<float>) * 30;
+-
+   for (int i = 0; i < config.tevStageCount; ++i) {
+     const auto& stage = config.tevStages[i];
+     // Color pass
+@@ -358,12 +401,14 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+       if (cc.lightingEnabled || cca.lightingEnabled) {
+         info.lightingEnabled = true;
+       }
++      info.lightsFade |= (cc.lightingEnabled && cc.attnFn != GX_AF_NONE) ||
++                         (cca.lightingEnabled && cca.attnFn != GX_AF_NONE);
+       info.litTogether.set(i, lit_together(cc, cca));
+     }
+   }
+   if (info.lightingEnabled) {
+-    // Lights + light state for all channels
+-    info.uniformSize += 16 + sizeof(Light) * GX::MaxLights;
++    // Light state for all channels, and the lights
++    info.uniformSize += 16 + sizeof(Vec4<float>) * (info.lightsFade ? 5 : 2) * GX::MaxLights;
+   }
+   for (int i = 0; i < info.sampledColorChannels.size(); ++i) {
+     if (info.sampledColorChannels.test(i)) {
+@@ -394,9 +439,9 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+       info.usesPTTexMtx.set(postMtxIdx);
+     }
+   }
+-  if (info.usesPTTexMtx.any()) {
+-    info.uniformSize += sizeof(Mat3x4<float>) * MaxPTTexMtx;
+-  }
++  info.uniformSize += sizeof(Mat3x4<float>) * info.usesPTTexMtx.count();
++  info.matrices = uniform_matrices(config, info);
++  info.uniformSize += sizeof(Mat3x4<float>) * (info.matrices.count + info.matrices.normals);
+   if (config.fogType != GX_FOG_NONE) {
+     info.usesFog = true;
+     info.uniformSize += sizeof(Fog);
+@@ -404,7 +449,13 @@ ShaderInfo build_shader_info(const ShaderConfig& config) noexcept {
+ 	if (info.usesZTexture) {
+ 		info.uniformSize += sizeof(Vec4<u32>);
+ 	}
+-  info.uniformSize += MaxTexCoord * sizeof(Vec4<float>);
++  info.usesTexCoordScale = info.usedIndStages.any();
++  for (u32 i = 0; i < config.tevStageCount; ++i) {
++    info.usesTexCoordScale |= tev_stage_uses_coord_state(config, i);
++  }
++  if (info.usesTexCoordScale) {
++    info.uniformSize += MaxTexCoord * sizeof(Vec4<float>);
++  }
+   if (info.usedIndTexMtxs.any()) {
+     info.uniformSize += MaxIndTexMtxs * sizeof(Mat2x4<float>);
+   }
+@@ -452,16 +503,18 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+   }
+   buf.append(proj);
+ 
+-  for (int i = 0; i < MaxPnMtx; i++) {
+-    buf.append(g_gxState.pnMtx[i].pos);
+-  }
+-
+-  for (int i = 0; i < MaxTexMtx; i++) {
+-    buf.append(g_gxState.texMtxs[i]);
++  const auto& matrices = info.matrices;
++  const u32 live = std::min<u32>(g_gxState.currentPnMtx, MaxPnMtx - 1);
++  for (u32 place = 0; place < matrices.count; ++place) {
++    const u32 id = place == 0 && matrices.liveFirst ? live : matrices.ids[place];
++    if (id < MaxPnMtx) {
++      buf.append(g_gxState.pnMtx[id].pos);
++    } else {
++      buf.append(g_gxState.texMtxs[id - MaxPnMtx]);
++    }
+   }
+-
+-  for (int i = 0; i < MaxPnMtx; i++) {
+-    buf.append(g_gxState.pnMtx[i].nrm);
++  for (u32 i = 0; i < matrices.normals; ++i) {
++    buf.append(g_gxState.pnMtx[matrices.liveFirst ? live : i].nrm);
+   }
+ 
+   for (int i = 0; i < info.loadsTevReg.size(); ++i) {
+@@ -470,10 +523,26 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+     }
+   }
+   if (info.lightingEnabled) {
+-    // Lights
+-    static_assert(sizeof(g_gxState.lights) == 80 * GX::MaxLights);
++    // Lights, one thing of all of them after another
++    static_assert(sizeof(Light) == 5 * sizeof(Vec4<float>));
+     for (const auto& light : g_gxState.lights) {
+-      buf.append(prepare_shader_light(light));
++      buf.append(light.pos);
++    }
++    for (const auto& light : g_gxState.lights) {
++      buf.append(light.color);
++    }
++    if (info.lightsFade) {
++      auto lights = g_gxState.lights;
++      for (auto& light : lights) {
++        light = prepare_shader_light(light);
++        buf.append(light.dir);
++      }
++      for (const auto& light : lights) {
++        buf.append(light.cosAtt);
++      }
++      for (const auto& light : lights) {
++        buf.append(light.distAtt);
++      }
+     }
+     // The lights that are on for each channel
+     std::array<u32, MaxColorChannels> lights{};
+@@ -514,8 +583,8 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+       buf.append(g_gxState.kcolors[i]);
+     }
+   }
+-  if (info.usesPTTexMtx.any()) {
+-    for (int i = 0; i < info.usesPTTexMtx.size(); ++i) {
++  for (int i = 0; i < info.usesPTTexMtx.size(); ++i) {
++    if (info.usesPTTexMtx.test(i)) {
+       buf.append(g_gxState.ptTexMtxs[i]);
+     }
+   }
+@@ -542,8 +611,10 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+ 	if (info.usesZTexture) {
+ 		buf.append(Vec4<u32>{g_gxState.zTextureBias, 0, 0, 0});
+ 	}
+-  for (const auto& scale : g_gxState.texCoordScales) {
+-    buf.append(Vec4{static_cast<f32>(scale.scaleS) + 1.0f, static_cast<f32>(scale.scaleT) + 1.0f, 0.0f, 0.0f});
++  if (info.usesTexCoordScale) {
++    for (const auto& scale : g_gxState.texCoordScales) {
++      buf.append(Vec4{static_cast<f32>(scale.scaleS) + 1.0f, static_cast<f32>(scale.scaleT) + 1.0f, 0.0f, 0.0f});
++    }
+   }
+   if (info.usedIndTexMtxs.any()) {
+     for (u32 i = 0; i < MaxIndTexMtxs; ++i) {
+diff --git a/lib/gx/shader_info.hpp b/lib/gx/shader_info.hpp
+index 5ebad44..e008db6 100644
+--- a/lib/gx/shader_info.hpp
++++ b/lib/gx/shader_info.hpp
+@@ -21,6 +21,12 @@ constexpr u32 light_list(u32 mask) noexcept {
+   }
+   return list;
+ }
++// The matrices that the vertex program of a draw needs (see UniformMatrices), once `info` has its texture coordinates.
++UniformMatrices uniform_matrices(const ShaderConfig& config, const ShaderInfo& info) noexcept;
++// The texture matrices of the second pass are in the block one after another too, only the ones that are used.
++inline u32 post_matrix_place(const ShaderInfo& info, u32 matrix) noexcept {
++  return static_cast<u32>((info.usesPTTexMtx & std::bitset<MaxPTTexMtx>{(1u << matrix) - 1}).count());
++}
+ // Whether the color and the alpha of a channel are lit the same way, so that the vertex program can go through the
+ // lights once for both.
+ constexpr bool lit_together(const ColorChannelConfig& color, const ColorChannelConfig& alpha) noexcept {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -257,6 +257,21 @@
+   )
+   gtest_discover_tests(gx_shared_corners_tests)
+ 
++  add_executable(gx_uniform_matrices_tests gx_uniform_matrices_test.cpp)
++  target_include_directories(gx_uniform_matrices_tests PRIVATE
++    ../include
++    ../lib
++  )
++  target_compile_definitions(gx_uniform_matrices_tests PRIVATE AURORA TARGET_PC=1)
++  target_link_libraries(gx_uniform_matrices_tests PRIVATE
++    ${aurora_test_renderer_libs}
++    absl::flat_hash_map
++    gtest
++    gtest_main
++  )
++  aurora_copy_runtime_dlls(gx_uniform_matrices_tests)
++  gtest_discover_tests(gx_uniform_matrices_tests)
++
+   add_executable(gx_texture_cache_tests
+     gx_texture_cache_test.cpp
+     gx_texture_cache_test_stubs.cpp
+diff --git a/tests/gx_uniform_matrices_test.cpp b/tests/gx_uniform_matrices_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_uniform_matrices_test.cpp
+@@ -0,0 +1,128 @@
++#include "gfx/resources.hpp"
++#include "gx/shader_info.hpp"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <vector>
++
++namespace aurora::gx {
++namespace {
++constexpr u8 None = UniformMatrices::None;
++
++// A model with a texture for each of these matrices, laid over it one after another.
++ShaderConfig model(const std::vector<int>& textures) {
++  ShaderConfig config{};
++  config.attrs[GX_VA_POS].attrType = GX_INDEX16;
++  config.tevStageCount = static_cast<u32>(std::max<size_t>(textures.size(), 1));
++  for (size_t i = 0; i < textures.size(); ++i) {
++    auto& stage = config.tevStages[i];
++    stage.colorPass.d = GX_CC_TEXC;
++    stage.texCoordId = static_cast<GXTexCoordID>(GX_TEXCOORD0 + i);
++    stage.texMapId = static_cast<GXTexMapID>(GX_TEXMAP0 + i);
++    config.tcgs[i].type = GX_TG_MTX2x4;
++    config.tcgs[i].src = GX_TG_TEX0;
++    config.tcgs[i].mtx = static_cast<GXTexMtx>(textures[i]);
++    config.tcgs[i].postMtx = GX_PTIDENTITY;
++  }
++  return config;
++}
++
++std::vector<u8> listed(const UniformMatrices& matrices) {
++  return {matrices.ids.begin(), matrices.ids.begin() + matrices.count};
++}
++} // namespace
++
++TEST(UniformMatrices, AModelHasTheOneItGoesBy) {
++  const auto matrices = build_shader_info(model({GX_IDENTITY})).matrices;
++  EXPECT_TRUE(matrices.liveFirst);
++  EXPECT_EQ(matrices.count, 1);
++  EXPECT_EQ(matrices.normals, 1);
++  EXPECT_TRUE(std::ranges::all_of(matrices.places, [](u8 place) { return place == None; }));
++}
++
++TEST(UniformMatrices, AndThoseOfItsTextures) {
++  const auto matrices = build_shader_info(model({GX_TEXMTX2, GX_IDENTITY, GX_TEXMTX0, GX_TEXMTX2})).matrices;
++  EXPECT_TRUE(matrices.liveFirst);
++  EXPECT_EQ(matrices.count, 3);
++  EXPECT_EQ(matrices.normals, 1);
++  EXPECT_EQ(matrices.places[MaxPnMtx + 2], 1);
++  EXPECT_EQ(matrices.places[MaxPnMtx + 0], 2);
++  EXPECT_EQ(matrices.ids[1], MaxPnMtx + 2);
++  EXPECT_EQ(matrices.ids[2], MaxPnMtx + 0);
++  EXPECT_EQ(matrices.places[MaxPnMtx + 1], None);
++}
++
++// The one the draw goes by can be any of them, so a texture that asks for one by its number has it on its own.
++TEST(UniformMatrices, ATextureLaidByAPositionMatrixHasItsOwn) {
++  const auto matrices = build_shader_info(model({GX_PNMTX3})).matrices;
++  EXPECT_TRUE(matrices.liveFirst);
++  EXPECT_EQ(matrices.count, 2);
++  EXPECT_EQ(matrices.places[3], 1);
++}
++
++TEST(UniformMatrices, WhenEachVertexTellsItsOwnAllThePositionsAreThere) {
++  auto config = model({GX_TEXMTX5, GX_PNMTX2});
++  config.attrs[GX_VA_PNMTXIDX].attrType = GX_DIRECT;
++  const auto matrices = build_shader_info(config).matrices;
++  EXPECT_FALSE(matrices.liveFirst);
++  EXPECT_EQ(matrices.normals, MaxPnMtx);
++  EXPECT_EQ(listed(matrices), (std::vector<u8>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15}));
++  for (u8 i = 0; i < MaxPnMtx; ++i) {
++    EXPECT_EQ(matrices.places[i], i);
++  }
++}
++
++TEST(UniformMatrices, AVertexThatTellsATexturesOwnNeedsThemAll) {
++  auto config = model({GX_TEXMTX5});
++  config.attrs[GX_VA_TEX0MTXIDX].attrType = GX_DIRECT;
++  const auto matrices = build_shader_info(config).matrices;
++  EXPECT_FALSE(matrices.liveFirst);
++  EXPECT_EQ(matrices.count, MaxPnMtx + MaxTexMtx);
++  EXPECT_EQ(matrices.normals, MaxPnMtx);
++  for (u8 i = 0; i < MaxPnMtx + MaxTexMtx; ++i) {
++    EXPECT_EQ(matrices.ids[i], i);
++    EXPECT_EQ(matrices.places[i], i);
++  }
++
++  // What tells it for a texture that is not used does not count.
++  config = model({GX_TEXMTX5});
++  config.attrs[GX_VA_TEX1MTXIDX].attrType = GX_DIRECT;
++  EXPECT_TRUE(build_shader_info(config).matrices.liveFirst);
++}
++
++TEST(UniformMatrices, LinesNeedThemAll) {
++  auto config = model({GX_IDENTITY});
++  config.lineMode = 1;
++  EXPECT_EQ(build_shader_info(config).matrices.count, MaxPnMtx + MaxTexMtx);
++}
++
++TEST(UniformMatrices, TheBlockIsAsLargeAsWhatItHas) {
++  gfx::detail::resources().limits.minUniformBufferOffsetAlignment = 16;
++  const auto size = [](const ShaderConfig& config) { return build_shader_info(config).uniformSize; };
++  const auto small = size(model({GX_IDENTITY}));
++  EXPECT_EQ(small, 16 + 64 + 2 * 48 + 16); // viewports, projection, two matrices, the texture's size
++  auto lit = model({GX_IDENTITY});
++  lit.tevStages[0].colorPass.d = GX_CC_RASC;
++  lit.tevStages[0].channelId = GX_COLOR0A0;
++  lit.colorChannels[0].lightingEnabled = true;
++  lit.colorChannels[0].attnFn = GX_AF_NONE;
++  lit.colorChannels[0].ambSrc = GX_SRC_VTX;
++  lit.colorChannels[0].matSrc = GX_SRC_VTX;
++  lit.colorChannels[GX_ALPHA0].matSrc = GX_SRC_VTX;
++  const auto near = build_shader_info(lit);
++  EXPECT_FALSE(near.lightsFade);
++  lit.colorChannels[0].attnFn = GX_AF_SPOT;
++  const auto fading = build_shader_info(lit);
++  EXPECT_TRUE(fading.lightsFade);
++  EXPECT_EQ(fading.uniformSize - near.uniformSize, 3 * 8 * 16);
++}
++
++TEST(UniformMatrices, SecondPassOnesGoOneAfterAnother) {
++  ShaderInfo info;
++  info.usesPTTexMtx.set(2).set(5).set(19);
++  EXPECT_EQ(post_matrix_place(info, 2), 0);
++  EXPECT_EQ(post_matrix_place(info, 5), 1);
++  EXPECT_EQ(post_matrix_place(info, 19), 2);
++}
++} // namespace aurora::gx

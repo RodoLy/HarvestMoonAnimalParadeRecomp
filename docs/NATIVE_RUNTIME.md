@@ -642,6 +642,14 @@ explícita en lugar de tramos:
   un rectángulo que no deja ver nada a través cubre todo lo que la pasada llevaba dibujado
   (`note_draw_solid`), eso se quita (`forget_hidden_start`), siempre que el dibujo que tapa ya
   esté listo para salir (`pipeline_ready`).
+- `patches/wiicompiled/aurora-small-uniform-blocks.patch`: cada dibujo lleva solo las matrices
+  y los datos de las luces que usa. Llevaba siempre las treinta matrices que puede haber,
+  aunque un modelo se mueve con una y usa otra más por cada textura que se le pone encima
+  (`UniformMatrices`, en `lib/gx/gx.hpp`), y de cada luz lo que solo hace falta cuando se
+  debilita con la distancia. Un dibujo de la granja pasó de 2,390 a 670 bytes, y son unos
+  ochocientos en cada imagen: hay menos que escribir, menos que mandar a la tarjeta y menos que
+  ella tiene que leer. Las imágenes intermedias mueven las mismas matrices que antes, cada una
+  en su nuevo lugar.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1739,6 +1747,14 @@ instead of stretches:
   just as large. When a rectangle that nothing shows through covers all that the pass had drawn
   (`note_draw_solid`), that is taken out (`forget_hidden_start`), as long as the draw that
   covers it is ready to come out (`pipeline_ready`).
+- `patches/wiicompiled/aurora-small-uniform-blocks.patch`: each draw has only the matrices and
+  the data of the lights that it uses. It always had all thirty matrices there can be, although
+  a model moves by one and uses one more for each texture that is laid over it
+  (`UniformMatrices`, in `lib/gx/gx.hpp`), and of each light what is only needed when it gets
+  weaker with the distance. A draw of the farm went from 2,390 to 670 bytes, and there are some
+  eight hundred of them in each picture: there is less to write, less to send to the card and
+  less for it to read. The inserted pictures move the same matrices as before, each in its new
+  place.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
