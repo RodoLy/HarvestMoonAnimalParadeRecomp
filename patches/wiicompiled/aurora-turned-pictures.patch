@@ -1,0 +1,697 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+index 4f3a69c..6008505 100644
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -90,6 +90,7 @@ if (AURORA_ENABLE_GX)
+             lib/webgpu/gpu.cpp
+             lib/webgpu/gpu_cache.cpp
+             lib/webgpu/gpu_prof.cpp
++            lib/webgpu/screen_turn.cpp
+             lib/gfx/presentation.cpp
+             lib/gfx/second_screen.cpp
+             lib/gfx/second_screen_shapes.cpp
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index df2b012..0a2f8b8 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -22,6 +22,7 @@
+ #include "webgpu/gpu.hpp"
+ #include "webgpu/gpu_prof.hpp"
+ #include "webgpu/metalfx.hpp"
++#include "webgpu/screen_turn.hpp"
+ #include <webgpu/webgpu_cpp.h>
+ #endif
+ 
+@@ -542,6 +543,7 @@ bool begin_frame_gx() noexcept {
+ #ifdef AURORA_ENABLE_GX
+   gx::update();
+   window::apply_pending_surface_changes();
++  webgpu::follow_screen_turn();
+   if (!gfx::begin_frame()) {
+     return false;
+   }
+@@ -690,25 +692,28 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+           }
+ 
+           pass.SetBindGroup(0, presentBindGroup, 0, nullptr);
+-          set_present_viewport(pass, viewport, webgpu::g_graphicsConfig.surfaceConfiguration.width,
+-                               webgpu::g_graphicsConfig.surfaceConfiguration.height);
++          const auto quarters = webgpu::screen_quarters();
++          const webgpu::screen_turn::Size surface{webgpu::g_graphicsConfig.surfaceConfiguration.width,
++                                                  webgpu::g_graphicsConfig.surfaceConfiguration.height};
++          const auto turned = webgpu::screen_turn::turned(surface, quarters);
++          const uint32_t firstVertex = webgpu::screen_turn::first_vertex(quarters);
++          set_present_viewport(pass, webgpu::screen_turn::turned(viewport, surface, quarters), turned.width,
++                               turned.height);
+ 
+           if (!black) {
+-            pass.Draw(3);
++            pass.Draw(3, 1, firstVertex);
+           }
+ 
+           if (rmlBindGroup && rmlOverlay) {
+             pass.SetPipeline(webgpu::g_CopyPremultipliedAlphaPipeline);
+             pass.SetBindGroup(0, rmlBindGroup, 0, nullptr);
+-            pass.Draw(3);
++            pass.Draw(3, 1, firstVertex);
+           }
+ 
+           // The menus, the counter and the on-screen controller go over it in the same pass: in one of
+           // their own, a phone's graphics card would bring the whole screen back to draw them.
+-          const auto surfaceWidth = webgpu::g_graphicsConfig.surfaceConfiguration.width;
+-          const auto surfaceHeight = webgpu::g_graphicsConfig.surfaceConfiguration.height;
+-          pass.SetViewport(0.f, 0.f, static_cast<float>(surfaceWidth), static_cast<float>(surfaceHeight), 0.f, 1.f);
+-          pass.SetScissorRect(0, 0, surfaceWidth, surfaceHeight);
++          pass.SetViewport(0.f, 0.f, static_cast<float>(turned.width), static_cast<float>(turned.height), 0.f, 1.f);
++          pass.SetScissorRect(0, 0, turned.width, turned.height);
+           imgui::render(pass, imguiDrawData);
+           pass.End();
+         }
+@@ -753,6 +758,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+ 
+           if (window::is_presentable()) {
+             presentCallNanos = gfx::presentation::now_nanos();
++            webgpu::tell_screen_turn();
+             status = g_surface.Present();
+             surfaceWaitNanos += gfx::presentation::now_nanos() - presentCallNanos;
+           }
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+index f452870..015d674 100644
+--- a/lib/gfx/second_screen.cpp
++++ b/lib/gfx/second_screen.cpp
+@@ -7,6 +7,7 @@
+ #include "../internal.hpp"
+ #include "../webgpu/gpu.hpp"
+ #include "../webgpu/gpu_prof.hpp"
++#include "../webgpu/screen_turn.hpp"
+ #include "../window.hpp"
+ 
+ #include <aurora/second_screen.h>
+@@ -33,6 +34,9 @@ std::atomic_bool g_wanted{false};
+ // or the app's UI thread (Android) makes it, resizes it or lets it go.
+ std::mutex g_surfaceMutex;
+ wgpu::Surface g_surface;
++// Android's window it was made from, and how its pictures are turned for the screen (webgpu/screen_turn.hpp).
++void* g_surfaceWindow = nullptr;
++webgpu::screen_turn::Quarters g_quarters = 0;
+ wgpu::SurfaceConfiguration g_configuration{};
+ bool g_configured = false;
+ uint32_t g_pendingWidth = 0;
+@@ -85,13 +89,14 @@ void request_size(uint32_t width, uint32_t height) noexcept {
+   g_configured = false;
+ }
+ 
+-void set_surface(wgpu::Surface surface, uint32_t width, uint32_t height) noexcept {
++void set_surface(wgpu::Surface surface, uint32_t width, uint32_t height, void* nativeWindow = nullptr) noexcept {
+   std::lock_guard lock(g_surfaceMutex);
+   if (g_surface && g_configured) {
+     g_surface.Unconfigure();
+   }
+   g_acquired = {};
+   g_surface = std::move(surface);
++  g_surfaceWindow = nativeWindow;
+   g_configured = false;
+   g_pendingWidth = width;
+   g_pendingHeight = height;
+@@ -293,7 +298,9 @@ void draw(const wgpu::CommandEncoder& encoder, bool paused) noexcept {
+     if (g_pendingWidth == 0 || g_pendingHeight == 0) {
+       return;
+     }
+-    g_configured = webgpu::configure_extra_surface(g_surface, g_pendingWidth, g_pendingHeight, g_configuration);
++    g_quarters = webgpu::screen_turn::asked_for(g_surfaceWindow);
++    g_configured =
++        webgpu::configure_extra_surface(g_surface, g_pendingWidth, g_pendingHeight, g_quarters, g_configuration);
+     if (!g_configured) {
+       // It would fail the same way every frame.
+       g_surface = {};
+@@ -344,8 +351,10 @@ void draw(const wgpu::CommandEncoder& encoder, bool paused) noexcept {
+     if (g_shownAt.width > 0.f && g_shownAt.height > 0.f) {
+       pass.SetPipeline(paused ? webgpu::g_CopyGreyPipeline : webgpu::g_CopyPipeline);
+       pass.SetBindGroup(0, webgpu::create_copy_bind_group(picture), 0, nullptr);
+-      pass.SetViewport(g_shownAt.left, g_shownAt.top, g_shownAt.width, g_shownAt.height, 0.f, 1.f);
+-      pass.Draw(3);
++      const auto at =
++          webgpu::screen_turn::turned(g_shownAt, {g_configuration.width, g_configuration.height}, g_quarters);
++      pass.SetViewport(at.left, at.top, at.width, at.height, 0.f, 1.f);
++      pass.Draw(3, 1, webgpu::screen_turn::first_vertex(g_quarters));
+     }
+   }
+   pass.End();
+@@ -354,7 +363,12 @@ void draw(const wgpu::CommandEncoder& encoder, bool paused) noexcept {
+ void present_after_submit() noexcept {
+   std::lock_guard lock(g_surfaceMutex);
+   if (g_acquired && g_surface) {
+-    if (!g_surface.Present()) {
++    if (g_quarters != 0) {
++      webgpu::screen_turn::tell(g_surfaceWindow, g_quarters);
++    }
++    const bool presented = static_cast<bool>(g_surface.Present());
++    // Set up again when it fails, and when the device was put the other way round.
++    if (!presented || webgpu::screen_turn::asked_for(g_surfaceWindow) != g_quarters) {
+       g_configured = false;
+       g_pendingWidth = g_configuration.width;
+       g_pendingHeight = g_configuration.height;
+@@ -422,7 +436,7 @@ void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint3
+       .nextInChain = &source,
+       .label = "Second screen surface",
+   };
+-  set_surface(aurora::webgpu::g_instance.CreateSurface(&descriptor), width, height);
++  set_surface(aurora::webgpu::g_instance.CreateSurface(&descriptor), width, height, nativeWindow);
+ #else
+   (void)width;
+   (void)height;
+diff --git a/lib/imgui.cpp b/lib/imgui.cpp
+index c53f6a7..e55ae33 100644
+--- a/lib/imgui.cpp
++++ b/lib/imgui.cpp
+@@ -1,5 +1,6 @@
+ #include "imgui.hpp"
+ 
++#include <algorithm>
+ #include <cstddef>
+ #include <cmath>
+ #include <cstring>
+@@ -16,6 +17,7 @@
+ #include "gfx/render_worker.hpp"
+ #include "input/router.hpp"
+ #include "webgpu/gpu.hpp"
++#include "webgpu/screen_turn.hpp"
+ #include "window.hpp"
+ 
+ #define IMGUI_IMPL_WEBGPU_BACKEND_DAWN
+@@ -119,8 +121,48 @@ bool input_layer_captures(const input::InputSource& source, void*) {
+ struct DrawData::Impl {
+   ImDrawData drawData;
+   std::vector<std::unique_ptr<ImDrawList>> drawLists;
++  webgpu::screen_turn::Quarters quarters = 0;
++
++  // Turns everything, for a screen that takes its pictures turned (webgpu/screen_turn.hpp).
++  void turn(webgpu::screen_turn::Quarters by) noexcept;
+ };
+ 
++void DrawData::Impl::turn(webgpu::screen_turn::Quarters by) noexcept {
++  quarters = by;
++  if (quarters == 0) {
++    return;
++  }
++  const ImVec2 origin = drawData.DisplayPos;
++  const ImVec2 size = drawData.DisplaySize;
++  const auto turned = [&](float x, float y) {
++    x -= origin.x;
++    y -= origin.y;
++    switch (quarters) {
++    case 1:
++      return ImVec2{size.y - y, x};
++    case 2:
++      return ImVec2{size.x - x, size.y - y};
++    default:
++      return ImVec2{y, size.x - x};
++    }
++  };
++  for (const auto& list : drawLists) {
++    for (auto& vertex : list->VtxBuffer) {
++      vertex.pos = turned(vertex.pos.x, vertex.pos.y);
++    }
++    for (auto& command : list->CmdBuffer) {
++      const ImVec2 a = turned(command.ClipRect.x, command.ClipRect.y);
++      const ImVec2 b = turned(command.ClipRect.z, command.ClipRect.w);
++      command.ClipRect = {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)};
++    }
++  }
++  drawData.DisplayPos = {0.f, 0.f};
++  if (quarters != 2) {
++    drawData.DisplaySize = {size.y, size.x};
++    drawData.FramebufferScale = {drawData.FramebufferScale.y, drawData.FramebufferScale.x};
++  }
++}
++
+ void create_context() noexcept {
+   IMGUI_CHECKVERSION();
+   ImGui::CreateContext();
+@@ -258,6 +300,7 @@ DrawData freeze() noexcept {
+     frozen->drawLists.emplace_back(data->CmdLists[i]->CloneOutput());
+     frozen->drawData.CmdLists[i] = frozen->drawLists.back().get();
+   }
++  frozen->turn(webgpu::screen_quarters());
+   return DrawData{std::move(frozen)};
+ }
+ 
+@@ -268,7 +311,8 @@ void render(const wgpu::RenderPassEncoder& pass, const DrawData& drawData) noexc
+     return;
+   }
+   auto* data = &drawData.m_impl->drawData;
+-  if (data->CmdListsCount == 0) {
++  // Turned for the screen as it was a moment ago: the next frame has them right.
++  if (data->CmdListsCount == 0 || drawData.m_impl->quarters != webgpu::screen_quarters()) {
+     return;
+   }
+   if (g_useSdlRenderer) {
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index e2c4703..55f3726 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -29,6 +29,9 @@
+ #include "../internal.hpp"
+ #include "../window.hpp"
+ #include "gpu_prof.hpp"
++#include "screen_turn.hpp"
++
++#include <SDL3/SDL_video.h>
+ 
+ #ifdef WEBGPU_DAWN
+ #include "../dawn/TracyPlatform.hpp"
+@@ -111,6 +114,19 @@ struct ResampleUniformBlock {
+   float frameHeight = 0.f;
+ };
+ 
++// For the programs that cover a whole picture with one triangle. Each three vertices are that triangle turned a
++// quarter more, clockwise (screen_turn::first_vertex).
++constexpr std::string_view turnShaderSource = R"(
++fn turned(p: vec2<f32>, quarters: u32) -> vec2<f32> {
++    switch (quarters) {
++        case 1u: { return vec2<f32>(p.y, -p.x); }
++        case 2u: { return -p; }
++        case 3u: { return vec2<f32>(-p.y, p.x); }
++        default: { return p; }
++    }
++}
++)"sv;
++
+ constexpr std::string_view resampleShaderSource = R"(
+ struct Uniforms {
+     sampler_mode: u32,
+@@ -141,8 +157,8 @@ var<private> uvs: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
+ @vertex
+ fn vs_main(@builtin(vertex_index) vtxIdx: u32) -> VertexOutput {
+     var out: VertexOutput;
+-    out.position = vec4<f32>(pos[vtxIdx], 0.0, 1.0);
+-    out.uv = uvs[vtxIdx];
++    out.position = vec4<f32>(turned(pos[vtxIdx % 3u], vtxIdx / 3u), 0.0, 1.0);
++    out.uv = uvs[vtxIdx % 3u];
+     return out;
+ }
+ 
+@@ -451,8 +467,7 @@ bool enable_normal_buffer() {
+ }
+ 
+ void create_copy_pipeline() {
+-  wgpu::ShaderSourceWGSL sourceDescriptor{};
+-  sourceDescriptor.code = R"""(
++  const std::string source = std::string{turnShaderSource} + R"""(
+ @group(0) @binding(0)
+ var efb_sampler: sampler;
+ @group(0) @binding(1)
+@@ -477,8 +492,8 @@ var<private> uvs: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
+ @vertex
+ fn vs_main(@builtin(vertex_index) vtxIdx: u32) -> VertexOutput {
+     var out: VertexOutput;
+-    out.pos = vec4<f32>(pos[vtxIdx], 0.0, 1.0);
+-    out.uv = uvs[vtxIdx];
++    out.pos = vec4<f32>(turned(pos[vtxIdx % 3u], vtxIdx / 3u), 0.0, 1.0);
++    out.uv = uvs[vtxIdx % 3u];
+     return out;
+ }
+ 
+@@ -501,6 +516,8 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+     return textureSample(efb_texture, efb_sampler, in.uv);
+ }
+ )""";
++  wgpu::ShaderSourceWGSL sourceDescriptor{};
++  sourceDescriptor.code = std::string_view{source};
+   const wgpu::ShaderModuleDescriptor moduleDescriptor{
+       .nextInChain = &sourceDescriptor,
+       .label = "XFB Copy Module",
+@@ -605,8 +622,9 @@ fn fs_premultiplied_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
+ }
+ 
+ void create_resample_pipeline() {
++  const std::string source = std::string{turnShaderSource}.append(resampleShaderSource);
+   wgpu::ShaderSourceWGSL sourceDescriptor{};
+-  sourceDescriptor.code = resampleShaderSource;
++  sourceDescriptor.code = std::string_view{source};
+   const wgpu::ShaderModuleDescriptor moduleDescriptor{
+       .nextInChain = &sourceDescriptor,
+       .label = "Present Resample Module",
+@@ -688,7 +706,7 @@ void create_resample_pipeline() {
+   g_ResampleUniformBuffer = g_device.CreateBuffer(&uniformBufferDescriptor);
+ }
+ 
+-bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint32_t height,
++bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint32_t height, uint32_t quarters,
+                              wgpu::SurfaceConfiguration& configuration) {
+   if (!surface || !g_adapter || !g_device || width == 0 || height == 0) {
+     return false;
+@@ -724,7 +742,11 @@ bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint3
+       .height = height,
+       .presentMode = presentMode,
+   };
+-  surface.Configure(&configuration);
++  auto asMade = configuration;
++  const auto size = screen_turn::turned({width, height}, quarters);
++  asMade.width = size.width;
++  asMade.height = size.height;
++  surface.Configure(&asMade);
+   return true;
+ }
+ 
+@@ -888,12 +910,18 @@ wgpu::Buffer try_create_buffer(const wgpu::BufferDescriptor& descriptor) {
+   return try_create([&] { return g_device.CreateBuffer(&descriptor); });
+ }
+ 
++// The window g_surface was made from, where its pictures can be turned (Android), and how they are.
++static void* g_surfaceWindow = nullptr;
++static std::atomic_uint32_t g_screenQuarters = 0;
++static std::atomic_bool g_screenTurned = false;
++
+ static bool release_surface_locked() noexcept {
+   if (!g_surface) {
+     return false;
+   }
+   g_surface.Unconfigure();
+   g_surface = {};
++  g_surfaceWindow = nullptr;
+   return true;
+ }
+ 
+@@ -968,6 +996,10 @@ static bool create_surface() {
+     Log.error("Failed to create surface");
+     return false;
+   }
++#if defined(SDL_PLATFORM_ANDROID)
++  g_surfaceWindow =
++      SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
++#endif
+   return true;
+ }
+ 
+@@ -1632,6 +1664,13 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   surfaceConfiguration.device = g_device;
+   {
+     window::SurfaceLock surfaceLock;
++    const auto quarters = screen_turn::asked_for(g_surfaceWindow);
++    if (g_screenQuarters.exchange(quarters, std::memory_order_acq_rel) != quarters) {
++      Log.info("Pictures go to the screen turned by {} degrees", quarters * 90);
++    }
++    const auto turned = screen_turn::turned({nativeWidth, nativeHeight}, quarters);
++    surfaceConfiguration.width = turned.width;
++    surfaceConfiguration.height = turned.height;
+     g_surface.Configure(&surfaceConfiguration);
+   }
+   g_frameBuffer = create_render_texture(width, height, true);
+@@ -1680,6 +1719,24 @@ bool refresh_surface(bool recreate) {
+   return true;
+ }
+ 
++uint32_t screen_quarters() noexcept { return g_screenQuarters.load(std::memory_order_acquire); }
++
++void follow_screen_turn() {
++  if (g_screenTurned.exchange(false, std::memory_order_acq_rel)) {
++    refresh_surface(false);
++  }
++}
++
++void tell_screen_turn() noexcept {
++  const auto quarters = screen_quarters();
++  if (screen_turn::asked_for(g_surfaceWindow) != quarters) {
++    g_screenTurned.store(true, std::memory_order_release);
++  }
++  if (quarters != 0) {
++    screen_turn::tell(g_surfaceWindow, quarters);
++  }
++}
++
+ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force) {
+   gfx::gpu_synchronize();
+   resize_swapchain_internal(width, height, nativeWidth, nativeHeight, force);
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index f9c9686..d2e38da 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -110,6 +110,13 @@ void forget_renderer_failures();
+ void shutdown();
+ void release_surface() noexcept;
+ bool refresh_surface(bool recreate = true);
++// How the pictures of the window are turned for its screen (screen_turn.hpp). It only changes while nothing is being
++// drawn.
++uint32_t screen_quarters() noexcept;
++// Sets the surface up again when the screen asks for another turn: the device was put the other way round.
++void follow_screen_turn();
++// To be called before each picture is shown, under the window's lock.
++void tell_screen_turn() noexcept;
+ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uint32_t nativeHeight, bool force = false);
+ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool multisampled);
+ // These two are for what the game can do without: when the card has no memory left for it, it comes back
+@@ -127,9 +134,10 @@ bool enable_normal_buffer();
+ const TextureWithSampler& present_source() noexcept;
+ wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
+ // Sets up a surface other than the window's (the second screen, gfx/second_screen.cpp) at a size, in
+-// the window's surface format, presenting without waiting when it can. False when the surface
+-// cannot take that format (g_CopyPipeline draws in it).
+-bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint32_t height,
++// the window's surface format, presenting without waiting when it can. Its pictures are turned by
++// `quarters` (screen_turn.hpp), and `configuration` keeps the size they have before. False when the
++// surface cannot take that format (g_CopyPipeline draws in it).
++bool configure_extra_surface(const wgpu::Surface& surface, uint32_t width, uint32_t height, uint32_t quarters,
+                              wgpu::SurfaceConfiguration& configuration);
+ void set_resampler(AuroraSampler sampler) noexcept;
+ AuroraSampler get_resampler() noexcept;
+diff --git a/lib/webgpu/screen_turn.cpp b/lib/webgpu/screen_turn.cpp
+new file mode 100644
+index 0000000..a997d83
+--- /dev/null
++++ b/lib/webgpu/screen_turn.cpp
+@@ -0,0 +1,70 @@
++#include "screen_turn.hpp"
++
++#if defined(__ANDROID__)
++#include <android/native_window.h>
++#include <dlfcn.h>
++#endif
++
++namespace aurora::webgpu::screen_turn {
++
++#if defined(__ANDROID__)
++namespace {
++// How Android is going to turn a window's pictures, as Vulkan's own code asks for it. libnativewindow has it since
++// Android 11, but the headers for apps do not name it.
++constexpr int QueryTransformHint = 8;
++using Query = int (*)(const ANativeWindow*, int, int*);
++using SetBuffersTransform = int32_t (*)(ANativeWindow*, int32_t);
++
++struct Functions {
++  Query query = nullptr;
++  SetBuffersTransform setBuffersTransform = nullptr;
++};
++
++const Functions& functions() noexcept {
++  static const Functions found = [] {
++    Functions each;
++    if (void* library = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL)) {
++      each.query = reinterpret_cast<Query>(dlsym(library, "ANativeWindow_query"));
++      each.setBuffersTransform =
++          reinterpret_cast<SetBuffersTransform>(dlsym(library, "ANativeWindow_setBuffersTransform"));
++    }
++    return each;
++  }();
++  return found;
++}
++
++// By quarters of a turn, clockwise.
++constexpr int32_t Transforms[]{ANATIVEWINDOW_TRANSFORM_IDENTITY, ANATIVEWINDOW_TRANSFORM_ROTATE_90,
++                               ANATIVEWINDOW_TRANSFORM_ROTATE_180, ANATIVEWINDOW_TRANSFORM_ROTATE_270};
++} // namespace
++
++Quarters asked_for(void* nativeWindow) noexcept {
++  const auto& [query, setBuffersTransform] = functions();
++  if (nativeWindow == nullptr || query == nullptr || setBuffersTransform == nullptr ||
++      g_backendType != wgpu::BackendType::Vulkan) {
++    return 0;
++  }
++  int transform = 0;
++  if (query(static_cast<const ANativeWindow*>(nativeWindow), QueryTransformHint, &transform) != 0) {
++    return 0;
++  }
++  for (Quarters quarters = 1; quarters < 4; ++quarters) {
++    if (transform == Transforms[quarters]) {
++      return quarters;
++    }
++  }
++  return 0; // not turned, or a mirror, which no screen is
++}
++
++void tell(void* nativeWindow, Quarters quarters) noexcept {
++  if (const auto set = functions().setBuffersTransform; nativeWindow != nullptr && set != nullptr) {
++    // What is left for Android to do: the rest of the whole turn.
++    set(static_cast<ANativeWindow*>(nativeWindow), Transforms[(4 - quarters) % 4]);
++  }
++}
++#else
++Quarters asked_for(void*) noexcept { return 0; }
++void tell(void*, Quarters) noexcept {}
++#endif
++
++} // namespace aurora::webgpu::screen_turn
+diff --git a/lib/webgpu/screen_turn.hpp b/lib/webgpu/screen_turn.hpp
+new file mode 100644
+index 0000000..de0ee6f
+--- /dev/null
++++ b/lib/webgpu/screen_turn.hpp
+@@ -0,0 +1,61 @@
++#pragma once
++
++#include "gpu.hpp"
++
++#include <cstdint>
++
++// Pictures that come already turned for the screen they are for.
++//
++// The screen of a phone, and of most handheld consoles, is made standing up, and a game is played with it lying on
++// its side: every picture has to be turned before it is shown. OpenGL's drivers do it as they draw. With Vulkan it is
++// up to the game, and when the game does not do it, Android does: often with the graphics card, which has to leave
++// what it was drawing for the game, once for each picture of each screen.
++//
++// Android says how it is going to turn what it is given. So the last pass, the one that puts the picture on the
++// screen, draws it turned that way in a buffer with the shape the screen was made with, and tells Android that it
++// comes turned: nothing is left to be done. The picture is shown the right way up whatever the answer was.
++namespace aurora::webgpu::screen_turn {
++
++// Quarters of a turn, clockwise: from 0 to 3.
++using Quarters = uint32_t;
++
++// How this window's pictures are going to be turned. 0 when they are not, where nobody says it, and with a renderer
++// that already takes care of it.
++Quarters asked_for(void* nativeWindow) noexcept;
++
++// Tells the window that the pictures it is given come turned. It is said before each one, because a swapchain that
++// is made again starts from nothing.
++void tell(void* nativeWindow, Quarters quarters) noexcept;
++
++struct Size {
++  uint32_t width;
++  uint32_t height;
++};
++
++// The size of the turned picture of a screen that is `size`.
++constexpr Size turned(Size size, Quarters quarters) noexcept {
++  return quarters % 2 == 1 ? Size{size.height, size.width} : size;
++}
++
++// Where a part of a screen that is `size` goes in its turned picture.
++constexpr Viewport turned(const Viewport& part, Size size, Quarters quarters) noexcept {
++  const auto width = static_cast<float>(size.width);
++  const auto height = static_cast<float>(size.height);
++  switch (quarters) {
++  case 1:
++    return {height - part.top - part.height, part.left, part.height, part.width, part.znear, part.zfar};
++  case 2:
++    return {width - part.left - part.width, height - part.top - part.height, part.width, part.height, part.znear,
++            part.zfar};
++  case 3:
++    return {part.top, width - part.left - part.width, part.height, part.width, part.znear, part.zfar};
++  default:
++    return part;
++  }
++}
++
++// The first of the three vertices that cover the whole picture, for the pipelines of gpu.cpp: they have them once for
++// each turn.
++constexpr uint32_t first_vertex(Quarters quarters) noexcept { return quarters * 3; }
++
++} // namespace aurora::webgpu::screen_turn
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -219,6 +219,24 @@
+   )
+   gtest_discover_tests(gx_shell_tests)
+ 
++  add_executable(screen_turn_tests screen_turn_test.cpp ../lib/webgpu/screen_turn.cpp)
++  target_include_directories(screen_turn_tests PRIVATE
++    ../include
++    ../lib
++  )
++  target_compile_definitions(screen_turn_tests PRIVATE AURORA TARGET_PC=1)
++  target_link_libraries(screen_turn_tests PRIVATE
++    gtest
++    gtest_main
++    fmt::fmt
++    xxHash::xxhash
++    absl::flat_hash_map
++    dawn::dawncpp_headers
++    Tracy::TracyClient
++    ${AURORA_SDL3_TARGET}
++  )
++  gtest_discover_tests(screen_turn_tests)
++
+   add_executable(gx_texture_cache_tests
+     gx_texture_cache_test.cpp
+     gx_texture_cache_test_stubs.cpp
+diff --git a/tests/screen_turn_test.cpp b/tests/screen_turn_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/screen_turn_test.cpp
+@@ -0,0 +1,64 @@
++#include <gtest/gtest.h>
++
++#include <array>
++
++#include "webgpu/screen_turn.hpp"
++
++// Pictures that are given to the screen already turned (webgpu/screen_turn.hpp).
++namespace {
++using namespace aurora::webgpu;
++using screen_turn::Quarters;
++using screen_turn::Size;
++
++constexpr Size Screen{1920, 1080};
++
++// How far each side of a part is from the same side of the screen: left, top, right and bottom. In that order each
++// one is where the one before it goes in a quarter of a turn.
++std::array<float, 4> margins(const Viewport& part, Size size) {
++  return {part.left, part.top, static_cast<float>(size.width) - part.left - part.width,
++          static_cast<float>(size.height) - part.top - part.height};
++}
++
++TEST(ScreenTurn, HasTheShapeTheScreenWasMadeWith) {
++  for (const Quarters quarters : {0u, 2u}) {
++    EXPECT_EQ(turned(Screen, quarters).width, 1920u);
++    EXPECT_EQ(turned(Screen, quarters).height, 1080u);
++  }
++  for (const Quarters quarters : {1u, 3u}) {
++    EXPECT_EQ(turned(Screen, quarters).width, 1080u);
++    EXPECT_EQ(turned(Screen, quarters).height, 1920u);
++  }
++}
++
++TEST(ScreenTurn, EachSideGoesWhereTheTurnTakesIt) {
++  // The whole screen, the picture between its bars, and a corner.
++  for (const Viewport& part : {Viewport{0, 0, 1920, 1080, 0, 1}, Viewport{240, 0, 1440, 1080, 0, 1},
++                               Viewport{10, 20, 300, 400, 0.25f, 0.75f}}) {
++    const auto before = margins(part, Screen);
++    for (Quarters quarters = 0; quarters < 4; ++quarters) {
++      const auto at = turned(part, Screen, quarters);
++      const auto after = margins(at, turned(Screen, quarters));
++      for (size_t side = 0; side < 4; ++side) {
++        EXPECT_EQ(after[(side + quarters) % 4], before[side]) << quarters << " quarters, side " << side;
++      }
++      EXPECT_EQ(at.znear, part.znear);
++      EXPECT_EQ(at.zfar, part.zfar);
++    }
++  }
++}
++
++TEST(ScreenTurn, HasThreeVerticesForEachTurn) {
++  for (Quarters quarters = 0; quarters < 4; ++quarters) {
++    EXPECT_EQ(screen_turn::first_vertex(quarters), quarters * 3);
++  }
++}
++
++// Only Android turns pictures: elsewhere nobody asks for it.
++TEST(ScreenTurn, IsNotAskedForElsewhere) {
++#if !defined(__ANDROID__)
++  int window = 0;
++  EXPECT_EQ(screen_turn::asked_for(nullptr), 0u);
++  EXPECT_EQ(screen_turn::asked_for(&window), 0u);
++#endif
++}
++} // namespace

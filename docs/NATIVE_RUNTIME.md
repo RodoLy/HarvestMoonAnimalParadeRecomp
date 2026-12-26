@@ -609,6 +609,15 @@ explícita en lugar de tramos:
   Los controladores de algunas tarjetas Adreno sacaban los vértices de su lugar cuando se les
   dejaba juntar lecturas, así que en ellas solo se hace en la 740 con Vulkan, donde se
   compararon las imágenes.
+- `patches/wiicompiled/aurora-turned-pictures.patch`: la imagen se entrega ya girada a las
+  pantallas que están hechas de pie. Así son las de los teléfonos y las de casi todas las
+  consolas portátiles, también las dos de una AYN Thor, y para jugar acostado hay que girar
+  cada imagen. Con OpenGL lo hace el controlador. Con Vulkan le toca al juego, y si no lo hace
+  lo hace Android, muchas veces con la tarjeta gráfica, que tiene que dejar a medias lo que
+  estaba dibujando. Ahora se le pregunta a Android cómo va a girarla (`asked_for`, en
+  `lib/webgpu/screen_turn.hpp`), la última pasada la dibuja así, con los menús y los controles
+  de la pantalla, y se le avisa que ya va girada (`tell`).
+  En una AYN Thor, la tarjeta tardó lo mismo de las dos maneras.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1674,6 +1683,15 @@ instead of stretches:
   On an AYN Thor at 3x it takes 0.14 ms off each picture.
   The drivers of some Adreno cards put vertices out of place when they were left to join reads, so among those it
   is only done on the 740 with Vulkan, where the pictures were compared.
+- `patches/wiicompiled/aurora-turned-pictures.patch`: screens that are made standing up get the
+  picture already turned. Those of phones and of nearly every handheld console are, both of an
+  AYN Thor's among them, and to play with it on its side each picture has to be turned. With
+  OpenGL the driver does it. With Vulkan it is up to the game, and when the game does not,
+  Android does, often with the graphics card, which has to leave what it was drawing halfway.
+  Now Android is asked how it is going to turn it (`asked_for`, in
+  `lib/webgpu/screen_turn.hpp`), the last pass draws it that way, along with the menus and the
+  on-screen controls, and Android is told that it comes turned (`tell`).
+  On an AYN Thor the card took the same both ways.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
