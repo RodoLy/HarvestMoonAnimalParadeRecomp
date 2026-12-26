@@ -636,6 +636,12 @@ explícita en lugar de tramos:
   tarjeta calculaba más del doble de las que hay. Ahora cada dibujo lleva una lista que dice
   cuál es cuál (`SharedCorners`, en `lib/gx/shared_corners.hpp`). Se hace la segunda vez que
   llegan las mismas esquinas y se guarda mientras se sigan usando.
+- `patches/wiicompiled/aurora-covered-start.patch`: lo que un dibujo tapa por completo ya no se
+  dibuja. El juego arma la imagen por partes, y antes de los contadores vuelve a poner encima
+  la imagen que ya estaba, a pantalla completa, sobre otras tres capas igual de grandes. Cuando
+  un rectángulo que no deja ver nada a través cubre todo lo que la pasada llevaba dibujado
+  (`note_draw_solid`), eso se quita (`forget_hidden_start`), siempre que el dibujo que tapa ya
+  esté listo para salir (`pipeline_ready`).
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1727,6 +1733,12 @@ instead of stretches:
   out more than twice as many as there are. Now each draw has a list of which is which
   (`SharedCorners`, in `lib/gx/shared_corners.hpp`). It is made the second time the same
   corners come, and kept for as long as they are used.
+- `patches/wiicompiled/aurora-covered-start.patch`: what a draw covers altogether is no longer
+  drawn. The game puts the picture together in parts, and before the counters it lays the
+  picture that was already there on top again, as large as the screen, over three other layers
+  just as large. When a rectangle that nothing shows through covers all that the pass had drawn
+  (`note_draw_solid`), that is taken out (`forget_hidden_start`), as long as the draw that
+  covers it is ready to come out (`pipeline_ready`).
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

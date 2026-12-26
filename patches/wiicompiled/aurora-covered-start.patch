@@ -1,0 +1,657 @@
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index 475bd59..2d2430a 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -131,9 +131,14 @@ struct RenderPass {
+   // back; and how many of the first commands of this one are those of the pass before.
+   bool drawnAgain = false;
+   uint32_t repeatedCommands = 0;
+-  // Of its own draws, the first one on the colour hides everything there was before.
++  // One of its own draws hides everything there was in the colour before it, and so many of the first commands are
++  // for nothing.
+   bool hidesStart = false;
+-  bool hasColorDraws = false;
++  uint32_t hiddenCommands = 0;
++  // What the last draw recorded would hide if nothing showed through it: what the pass began with, or also what its
++  // own draws did. That takes that they only wrote the colour.
++  enum class Covers : uint8_t { Nothing, Start, All } covers = Covers::Nothing;
++  bool onlyColor = true;
+   // It draws straight into the texture of its copy, with a depth of its own: there is nothing to copy, and
+   // the game's picture is left as it was.
+   bool straight = false;
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+index 9c938cd..ea66766 100644
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -1317,6 +1317,12 @@ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline) {
+   return true;
+ }
+ 
++bool pipeline_ready(PipelineRef ref) noexcept {
++  std::lock_guard guard{g_pipelineMutex};
++  const auto it = g_pipelines.find(ref);
++  return it != g_pipelines.end() && it->second.main;
++}
++
+ } // namespace aurora::gfx
+ 
+ void aurora_get_frame_work(AuroraFrameWork* work) {
+diff --git a/lib/gfx/pipeline_cache.hpp b/lib/gfx/pipeline_cache.hpp
+index ffc6477..e73f53c 100644
+--- a/lib/gfx/pipeline_cache.hpp
++++ b/lib/gfx/pipeline_cache.hpp
+@@ -42,6 +42,8 @@ PipelineRef find_pipeline(const clear::PipelineConfig& config, const RenderTarge
+ PipelineRef find_pipeline(const rmlui::PipelineConfig& config);
+ 
+ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline);
++// Whether it is made already. Until then its draws are left out, so what they would hide has to be drawn.
++bool pipeline_ready(PipelineRef ref) noexcept;
+ 
+ // While alive, get_pipeline on this thread waits for pending pipelines instead of skipping the draw.
+ struct RequireReadyPipelinesScope {
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 5d9d866..4bdb71a 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -603,13 +603,24 @@ bool reads_copy(const RenderPass& pass, const TextureRef& texture) noexcept {
+   return std::ranges::find(pass.copiesRead, &texture) != pass.copiesRead.end();
+ }
+ 
+-// The first of the pass's own draws hides all there was: it starts from nothing, as the frame does.
++// One of the pass's own draws hides all there was: it starts from nothing, as the frame does, and with that draw.
+ void forget_hidden_start(RenderPass& pass) {
+   if (!pass.hidesStart) {
+     return;
+   }
+-  pass.commands.erase(pass.commands.begin(), pass.commands.begin() + pass.repeatedCommands);
++  const auto hiddenEnd = pass.commands.begin() + pass.hiddenCommands;
++  // The viewport and the scissor that were set last go on.
++  CommandList still;
++  for (const auto type : {CommandType::SetViewport, CommandType::SetScissor}) {
++    const auto last = std::find_if(std::make_reverse_iterator(hiddenEnd), pass.commands.rend(),
++                                   [type](const Command& command) { return command.type == type; });
++    if (last != pass.commands.rend()) {
++      still.push_back(*last);
++    }
++  }
++  pass.commands.erase(std::ranges::copy(still, pass.commands.begin()).out, hiddenEnd);
+   pass.repeatedCommands = 0;
++  pass.hiddenCommands = 0;
+   auto& color = pass.colorAttachments[SceneColorAttachmentIndex];
+   color.clear = true;
+   color.clearValue = g_recorder.picture.color;
+@@ -1315,7 +1326,7 @@ namespace {
+ // note_draw_reach has them; here a pixel counts when it is inside without any doubt.
+ bool hides_the_picture(const RenderPass& pass, float left, float right, float bottom, float top) noexcept {
+   const auto& picture = g_recorder.picture;
+-  if (picture.alphaDrawn.width != 0 || (pass.repeatedCommands != 0 && picture.depthDrawn.width != 0)) {
++  if (picture.alphaDrawn.width != 0) {
+     return false;
+   }
+   const auto& viewport = g_recorder.cachedViewport;
+@@ -1336,7 +1347,7 @@ bool hides_the_picture(const RenderPass& pass, float left, float right, float bo
+ } // namespace
+ 
+ void note_draw_reach(float left, float right, float bottom, float top, bool color, bool alpha, bool depth,
+-                     uint32_t vertices, bool solid) noexcept {
++                     uint32_t vertices) noexcept {
+   const auto& viewport = g_recorder.cachedViewport;
+   const auto& scissor = g_recorder.cachedScissor;
+   // A pixel is drawn when its centre is inside, so an edge that lands right between two pixels does not
+@@ -1356,14 +1367,28 @@ void note_draw_reach(float left, float right, float bottom, float top, bool colo
+     auto& pass = current_render_passes()[g_recorder.currentRenderPass];
+     ++pass.drawCount;
+     pass.vertexCount += vertices;
+-    if (color && !pass.hasColorDraws) {
+-      pass.hasColorDraws = true;
+-      pass.hidesStart = solid && pass.followed && hides_the_picture(pass, left, right, bottom, top);
++    pass.covers = RenderPass::Covers::Nothing;
++    // The draws of the pass before that this one repeats may have left some depth too.
++    const bool repeatsDepth = pass.repeatedCommands != 0 && g_recorder.picture.depthDrawn.width != 0;
++    if (color && pass.followed && !repeatsDepth && hides_the_picture(pass, left, right, bottom, top)) {
++      pass.covers = pass.onlyColor ? RenderPass::Covers::All : RenderPass::Covers::Start;
+     }
++    pass.onlyColor &= !depth;
+   }
+   note_drawn(part, color, alpha, depth);
+ }
+ 
++void note_draw_solid() noexcept {
++  if (g_recorder.currentRenderPass != UINT32_MAX) {
++    auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++    if (pass.covers != RenderPass::Covers::Nothing) {
++      pass.hidesStart = true;
++      pass.hiddenCommands = pass.covers == RenderPass::Covers::All ? static_cast<uint32_t>(pass.commands.size())
++                                                                   : std::max(pass.hiddenCommands, pass.repeatedCommands);
++    }
++  }
++}
++
+ void note_copy_read(const TextureRef& texture, bool palette) noexcept {
+   if (g_recorder.currentRenderPass == UINT32_MAX) {
+     return;
+@@ -1383,6 +1408,9 @@ bool current_pass_reads(const TextureRef& texture) noexcept {
+ template <>
+ void push_draw_command(clear::DrawData data) {
+   widen_reach(data.rect.x, data.rect.y, data.rect.x + data.rect.width, data.rect.y + data.rect.height);
++  if (g_recorder.currentRenderPass != UINT32_MAX) {
++    current_render_passes()[g_recorder.currentRenderPass].onlyColor = false;
++  }
+   push_draw_command(make_draw_command<clear::render>(data));
+ }
+ 
+@@ -1401,6 +1429,12 @@ void resolve_pass_into(TextureHandle texture, ClipRect rect, bool clearColor, bo
+   prevPass.resolveRect = rect;
+   prevPass.resolveFormat = resolveFormat;
+   prevPass.resolveSourceFormat = sourceFormat;
++  if (prevPass.resolveTarget) {
++    // The copy of a picture without alpha has it full.
++    const bool alphaFull = !gx::efb_has_alpha(sourceFormat) && !gx::is_depth_format(resolveFormat) &&
++                           !tex_copy_conv::needs_conversion(resolveFormat);
++    prevPass.resolveTarget->leastAlpha = alphaFull ? 1.f : 0.f;
++  }
+   const auto srcW = static_cast<float>(prevPass.colorAttachments[SceneColorAttachmentIndex].size.width);
+   const auto srcH = static_cast<float>(prevPass.colorAttachments[SceneColorAttachmentIndex].size.height);
+   const auto& filter = options.copyFilter;
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index bd74be0..dd8a89c 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -131,9 +131,11 @@ void push_draw_command(DrawData data);
+ // Tells the current pass how far its next draw reaches, in the viewport from -1 (its left, its bottom)
+ // to 1 (its right, its top), and what it writes there: the pass has only that part of the picture (see
+ // RenderPass::reach). Every draw of the game says it, those that join the one before too.
+-// `solid`: it is a rectangle that nothing shows through, neither what is under it nor through holes of its own.
+ void note_draw_reach(float left, float right, float bottom, float top, bool color, bool alpha, bool depth,
+-                     uint32_t vertices = 0, bool solid = false) noexcept;
++                     uint32_t vertices = 0) noexcept;
++// The draw that was just told of, and that is about to be pushed on its own, is a rectangle that nothing shows
++// through: neither what is under it, nor through holes of its own. What it covers does not have to be drawn.
++void note_draw_solid() noexcept;
+ // Tells the current pass that its next draw reads the texture of one of the game's copies, or one made from it
+ // with a palette.
+ void note_copy_read(const TextureRef& texture, bool palette) noexcept;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index bf62536..5db77b7 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "alpha_range.hpp"
+ #include "../dolphin/vi/vi_internal.hpp"
++#include "../gfx/pipeline_cache.hpp"
+ #include "../gfx/recording.hpp"
+ #include "../gfx/second_screen.hpp"
+ #include "../internal.hpp"
+@@ -21,11 +22,13 @@
+ #include <tracy/Tracy.hpp>
+ 
+ #include <algorithm>
++#include <bit>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
+ #include <limits>
+ #include <span>
++#include <utility>
+ #include <vector>
+ 
+ namespace aurora::gx::fifo {
+@@ -525,7 +528,7 @@ struct OrthoDrawExtent {
+   float bottom = 0.f;
+   float top = 0.f;
+   // Its first vertices, and whether all of them are between the two depths where the picture ends.
+-  std::array<Vec2<float>, 4> corners{};
++  std::array<Vec2<float>, 6> corners{};
+   bool depthInside = true;
+ };
+ 
+@@ -680,24 +683,61 @@ static void classify_ortho_draw(const u8* vertices, u16 vtxCount, u32 vtxStride,
+   }
+ }
+ 
+-// Whether a flat draw is an upright rectangle that nothing shows through: neither what is under it, nor
+-// holes of its own, nor the parts of it that something in front would hide.
+-static bool solid_rectangle(GXPrimitive prim, u16 vtxCount, const OrthoDrawExtent& extent) noexcept {
++// Whether a triangle on the frame is drawn, by the side of it that shows.
++static bool shows_a_drawn_side(const Vec2<float>& a, const Vec2<float>& b, const Vec2<float>& c) noexcept {
++  const float turn = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); // below zero, it goes like a clock
++  switch (g_gxState.cullMode) {
++  case GX_CULL_NONE:
++    return true;
++  case GX_CULL_BACK:
++    return turn < 0.f;
++  case GX_CULL_FRONT:
++    return turn > 0.f;
++  default:
++    return false;
++  }
++}
++
++// Whether a flat draw is an upright rectangle, all of it drawn whatever is in front.
++static bool whole_rectangle(GXPrimitive prim, u16 vtxCount, const OrthoDrawExtent& extent) noexcept {
+   const auto& state = g_gxState;
+-  const bool replaces = state.blendMode == GX_BM_NONE || (state.blendMode == GX_BM_BLEND &&
+-                                                          state.blendFacSrc == GX_BL_ONE && state.blendFacDst == GX_BL_ZERO);
+-  const bool passes = !state.alphaCompare && (!state.depthCompare || state.depthFunc == GX_ALWAYS);
+-  if ((prim != GX_QUADS && prim != GX_TRIANGLEFAN) || vtxCount != 4 || !extent.known || !extent.depthInside ||
+-      state.cullMode != GX_CULL_NONE || !replaces || !passes) {
++  const bool square = (prim == GX_QUADS || prim == GX_TRIANGLEFAN) && vtxCount == 4;
++  if (!square && !(prim == GX_TRIANGLES && vtxCount == 6)) {
++    return false;
++  }
++  if (!extent.known || !extent.depthInside || (state.depthCompare && state.depthFunc != GX_ALWAYS) ||
++      extent.left == extent.right || extent.bottom == extent.top) {
+     return false;
+   }
+-  // Its corners go around: each side of it runs along the frame, and no two of them the same way in a row.
+-  const auto& [a, b, c, d] = extent.corners;
+-  const bool across = a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x;
+-  const bool down = a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y;
+-  return (across || down) && a.x != c.x && a.y != c.y;
++  // Two triangles. Each has three of the rectangle's corners, and the ones they miss are across from each other.
++  constexpr std::array<u8, 6> Square{0, 1, 2, 0, 2, 3};
++  constexpr std::array<u8, 6> Loose{0, 1, 2, 3, 4, 5};
++  const auto& order = square ? Square : Loose;
++  std::array<u32, 2> missing{};
++  for (size_t half = 0; half < 2; ++half) {
++    u32 left = 0b1111;
++    for (size_t i = 0; i < 3; ++i) {
++      const auto& corner = extent.corners[order[half * 3 + i]];
++      const bool atRight = corner.x == extent.right;
++      const bool atTop = corner.y == extent.top;
++      if ((!atRight && corner.x != extent.left) || (!atTop && corner.y != extent.bottom)) {
++        return false;
++      }
++      left &= ~(1u << ((atRight ? 1u : 0u) | (atTop ? 2u : 0u)));
++    }
++    if (std::popcount(left) != 1 ||
++        !shows_a_drawn_side(extent.corners[order[half * 3]], extent.corners[order[half * 3 + 1]],
++                            extent.corners[order[half * 3 + 2]])) {
++      return false;
++    }
++    missing[half] = static_cast<u32>(std::countr_zero(left));
++  }
++  return (missing[0] ^ missing[1]) == 3;
+ }
+ 
++// The draw being recorded is one of those. Whether something shows through it is known once its textures are.
++static bool sWholeRectangle = false;
++
+ // Tells the pass which copies of the screen the draw reads.
+ static void note_copies_read(const ShaderInfo& info) noexcept {
+   const auto sampled = info.sampledTextures | info.sampledIndTextures;
+@@ -719,17 +759,18 @@ static void note_reach(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 v
+   const bool color = g_gxState.colorUpdate;
+   const bool alpha = g_gxState.alphaUpdate && efb_has_alpha(g_gxState.pixelFmt);
+   const bool depth = g_gxState.depthCompare && g_gxState.depthUpdate;
++  sWholeRectangle = false;
+   if (g_gxState.projType == GX_ORTHOGRAPHIC && vtxCount <= kFewVertices && !hasWidth) {
+     auto extent = measure_ortho_draw(vertices, vtxCount, vtxStride, fmt, false);
+     if (extent.known && extent.bottom <= extent.top) {
+-      bool solid = solid_rectangle(prim, vtxCount, extent);
++      sWholeRectangle = whole_rectangle(prim, vtxCount, extent);
+       // In a wide picture it lands nearer the middle, now or at the end of the frame (hold_wide_draw).
+       if (const float wide = wide_frame_factor(); wide > 1.f && !g_gxState.orthoDrawFillsWidth) {
+         extent.left = std::min(extent.left, extent.left / wide);
+         extent.right = std::max(extent.right, extent.right / wide);
+-        solid = false;
++        sWholeRectangle = false;
+       }
+-      gfx::note_draw_reach(extent.left, extent.right, extent.bottom, extent.top, color, alpha, depth, vtxCount, solid);
++      gfx::note_draw_reach(extent.left, extent.right, extent.bottom, extent.top, color, alpha, depth, vtxCount);
+       return;
+     }
+   }
+@@ -1088,7 +1129,8 @@ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+   const float nearEnd = proj.m2[3] / (proj.m2[2] - 1.f) * std::sqrt(1.f + across * across + down * down);
+   if (sky.count != 0 && config.cullMode == GX_CULL_NONE && config.colorUpdate && config.depthCompare &&
+       config.depthUpdate && config.depthFunc == GX_LEQUAL && nothing_shows_through(vertices, vtxCount, vtxStride) &&
+-      sky.shell.make(sky.corners, seen_by_camera) && sky.shell.nearest() > 4.f * std::abs(nearEnd)) {
++      gfx::pipeline_ready(sDrawCache.pipelineRef) && sky.shell.make(sky.corners, seen_by_camera) &&
++      sky.shell.nearest() > 4.f * std::abs(nearEnd)) {
+     size_t left = sky.count;
+     for (; left != 0; --left) {
+       const auto& before = sky.layers[left - 1];
+@@ -1165,6 +1207,11 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     }
+   }
+ 
++  if (std::exchange(sWholeRectangle, false) && !outOfView && vtxCount != 0 &&
++      nothing_shows_through(vertexData, vtxCount, vertRange.size / vtxCount) &&
++      gfx::pipeline_ready(cache.pipelineRef)) {
++    gfx::note_draw_solid();
++  }
+   if (!outOfView && looseTriangles) {
+     hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
+   }
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -117,7 +117,9 @@
+   add_executable(gx_fifo_tests
+     gx_fifo_test.cpp
+     gx_sky_test.cpp
++    gx_rectangle_test.cpp
+     gx_test_stubs.cpp
++    gx_port_stubs.cpp
+     # GX API implementations (encoders)
+     ../lib/dolphin/gx/GXBump.cpp
+     ../lib/dolphin/gx/GXCull.cpp
+diff --git a/tests/gfx_recording_test.cpp b/tests/gfx_recording_test.cpp
+--- a/tests/gfx_recording_test.cpp
++++ b/tests/gfx_recording_test.cpp
+@@ -237,7 +237,10 @@
+ void draw_corner(float part, bool color, bool depth, bool solid = false) {
+   set_viewport({0.f, 0.f, 640.f, 480.f, 0.f, 1.f});
+   set_scissor({0, 0, 640, 480});
+-  note_draw_reach(-1.f, part * 2.f - 1.f, 1.f - part * 2.f, 1.f, color, false, depth, 4, solid);
++  note_draw_reach(-1.f, part * 2.f - 1.f, 1.f - part * 2.f, 1.f, color, false, depth, 4);
++  if (solid) {
++    note_draw_solid();
++  }
+   push_draw_command(gx::DrawData{});
+ }
+ 
+@@ -364,18 +367,23 @@
+   EXPECT_FALSE(frame.renderPasses[0].drawnAgain);
+ }
+ 
++size_t count_draws(const detail::RenderPass& pass) {
++  return static_cast<size_t>(
++      std::ranges::count_if(pass.commands, [](const auto& command) { return command.type == detail::CommandType::Draw; }));
++}
++
+ TEST_F(GfxRecordingTest, WhatASolidDrawHidesIsForgotten) {
+   const auto& passes = frame.renderPasses;
+   draw_corner(0.5f, true, false);
+   copy_one_value({0, 0, 640, 480}, false);
+   EXPECT_NE(passes[1].repeatedCommands, 0u);
+-  const size_t before = passes[1].commands.size();
+   draw_corner(1.f, true, false, true);
++  EXPECT_EQ(count_draws(passes[1]), 2u);
+   copy_one_value({0, 0, 640, 480}, true);
+   EXPECT_EQ(passes[1].repeatedCommands, 0u);
+-  EXPECT_EQ(passes[1].commands.size(), before + 1 - passes[0].commands.size());
+-
+-  // Too many to be drawn again, but hidden too.
++  EXPECT_EQ(count_draws(passes[1]), 1u);
++
++  // Too many to be drawn again, but hidden too: they are not brought back.
+   draw_corner_often(0.5f, true, false);
+   copy_one_value({0, 0, 640, 480}, false);
+   EXPECT_FALSE(starts_clear(passes[3]));
+@@ -383,13 +391,86 @@
+   copy_one_value({0, 0, 640, 480}, true);
+   EXPECT_TRUE(passes[3].colorAttachments[SceneColorAttachmentIndex].clear);
+ 
+-  // One that leaves a part of it in sight, or that is not the first.
++  // One that leaves a part of it in sight.
+   draw_corner_often(0.5f, true, false);
+   copy_one_value({0, 0, 640, 480}, false);
+   draw_corner(0.4f, true, false, true);
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_FALSE(passes[5].colorAttachments[SceneColorAttachmentIndex].clear);
++}
++
++// So are the pass's own draws before it, however many there are.
++TEST_F(GfxRecordingTest, ASolidDrawHidesTheOnesOfItsOwnPass) {
++  const auto& passes = frame.renderPasses;
++  draw_corner(0.5f, true, false);
++  copy_one_value({0, 0, 640, 480}, false);
++  draw_corner(0.75f, true, false);
+   draw_corner(1.f, true, false, true);
+-  copy_one_value({0, 0, 640, 480}, true);
+-  EXPECT_FALSE(passes[5].colorAttachments[SceneColorAttachmentIndex].clear);
++  draw_corner(1.f, true, false);
++  draw_corner(1.f, true, false, true);
++  draw_corner(0.25f, true, false);
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_EQ(count_draws(passes[1]), 2u);
++  EXPECT_TRUE(starts_clear(passes[1]));
++}
++
++// What is drawn after it still goes where it did.
++TEST_F(GfxRecordingTest, TheViewportOutlivesWhatIsForgotten) {
++  const auto& pass = frame.renderPasses[0];
++  draw_corner(0.5f, true, false);
++  set_viewport({0.f, 0.f, 640.f, 480.f, 0.f, 0.5f});
++  set_scissor({0, 0, 639, 480});
++  set_scissor({0, 0, 640, 480});
++  note_draw_reach(-1.f, 1.f, -1.f, 1.f, true, false, false, 4);
++  note_draw_solid();
++  push_draw_command(gx::DrawData{});
++  copy_one_value({0, 0, 640, 480}, true);
++  ASSERT_EQ(pass.commands.size(), 3u);
++  ASSERT_EQ(pass.commands[0].type, detail::CommandType::SetViewport);
++  EXPECT_EQ(pass.commands[0].data.setViewport.zfar, 0.5f);
++  ASSERT_EQ(pass.commands[1].type, detail::CommandType::SetScissor);
++  EXPECT_EQ(pass.commands[1].data.setScissor, (ClipRect{0, 0, 640, 480}));
++  EXPECT_EQ(pass.commands[2].type, detail::CommandType::Draw);
++}
++
++// It hides the colour only: draws that left some depth, or clears, still count.
++TEST_F(GfxRecordingTest, WhatWroteTheDepthStays) {
++  const auto& passes = frame.renderPasses;
++  draw_corner(0.5f, true, true);
++  draw_corner(1.f, true, false, true);
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_EQ(count_draws(passes[0]), 2u);
++
++  // Drawn again for its depth.
++  draw_corner(0.5f, true, true);
++  copy_one_value({0, 0, 640, 480}, false);
++  draw_corner(1.f, true, false, true);
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_EQ(count_draws(passes[2]), 2u);
++
++  // The depth is brought back, so its own draws are all there is to forget.
++  draw_corner_often(0.5f, true, true);
++  copy_one_value({0, 0, 640, 480}, false);
++  draw_corner(0.5f, true, false);
++  draw_corner(1.f, true, false, true);
++  copy_one_value({0, 0, 640, 480}, true);
++  EXPECT_EQ(count_draws(passes[4]), 1u);
++  EXPECT_TRUE(passes[4].colorAttachments[SceneColorAttachmentIndex].clear);
++  EXPECT_FALSE(passes[4].clearDepth);
++}
++
++TEST_F(GfxRecordingTest, TheCopyOfAPictureWithoutAlphaHasItFull) {
++  const auto target = make_copy_target({640, 480, 1});
++  const auto copy = [&](GXTexFmt format, GXPixelFmt pixels) {
++    target->leastAlpha = 0.5f;
++    resolve_pass_into(target, {0, 0, 640, 480}, true, true, true, {0.f, 0.f, 0.f, 1.f}, 0.f, format, pixels, {});
++    return target->leastAlpha;
++  };
++  EXPECT_EQ(copy(GX_TF_RGBA8, GX_PF_RGB8_Z24), 1.f);
++  EXPECT_EQ(copy(GX_TF_RGBA8, GX_PF_RGBA6_Z24), 0.f);
++  EXPECT_EQ(copy(GX_TF_Z24X8, GX_PF_RGB8_Z24), 0.f);
++  // One that is not kept.
++  resolve_pass_into(nullptr, {0, 0, 640, 480}, true, true, true, {0.f, 0.f, 0.f, 1.f}, 0.f, GX_TF_RGBA8, GX_PF_RGB8_Z24, {});
+ }
+ 
+ TEST_F(GfxRecordingTest, PassAfterTheScreensCopyIsLeftOut) {
+diff --git a/tests/gx_port_stubs.cpp b/tests/gx_port_stubs.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_port_stubs.cpp
+@@ -0,0 +1,61 @@
++// Stubs for what this port added to the renderer, so that the tests of the drawing commands link without it (see
++// gx_test_stubs.cpp for the rest).
++#include "dolphin/vi/vi_internal.hpp"
++#include "gfx/frame.hpp"
++#include "gfx/pipeline_cache.hpp"
++#include "gfx/recording.hpp"
++#include "gfx/second_screen.hpp"
++#include "gx/gx.hpp"
++#include "gx/texture.hpp"
++#include "webgpu/gpu.hpp"
++
++#include <chrono>
++#include <vector>
++
++namespace aurora::gfx {
++// For each draw, whether it leaves nothing in sight of what it covers (gx_rectangle_test.cpp).
++std::vector<bool> g_testRectangles;
++
++void note_draw_reach(float, float, float, float, bool, bool, bool, uint32_t) noexcept {
++  g_testRectangles.push_back(false);
++}
++void note_draw_solid() noexcept { g_testRectangles.back() = true; }
++void note_copy_read(const TextureRef&, bool) noexcept {}
++bool pipeline_ready(PipelineRef) noexcept { return true; }
++bool index_space_available(size_t) noexcept { return true; }
++void wait_for_gpu(std::chrono::nanoseconds) {}
++
++bool begin_second_screen(uint32_t, uint32_t) { return false; }
++void end_second_screen() {}
++bool is_second_screen() noexcept { return false; }
++void set_second_screen_paused(bool) noexcept {}
++namespace second_screen {
++uint32_t surface_height() noexcept { return 0; }
++} // namespace second_screen
++} // namespace aurora::gfx
++
++namespace aurora::gx {
++void set_wide_picture(float) noexcept {}
++float wide_picture_factor() noexcept { return 1.f; }
++float wide_frame_factor() noexcept { return 1.f; }
++void refresh_wide_scissor() noexcept {}
++bool wide_copies_pending() noexcept { return false; }
++void finish_wide_frame() noexcept {}
++bool wide_draw_held() noexcept { return false; }
++void hold_wide_draw(const gfx::Range&, u32) noexcept {}
++void read_back_wide_draws(const WideCopyArea&) noexcept {}
++void release_wide_draws() noexcept {}
++namespace texture {
++uint64_t current_frame() noexcept { return 1; }
++bool copy_goes_unread(const GXState::CopyTextureRef&) noexcept { return false; }
++} // namespace texture
++} // namespace aurora::gx
++
++namespace aurora::vi {
++Vec2<uint32_t> visible_fb_size() noexcept { return {640, 448}; }
++float present_aspect_correction() noexcept { return 1.f; }
++} // namespace aurora::vi
++
++namespace aurora::webgpu {
++FrameBufferSize frame_buffer_size() noexcept { return {640, 528}; }
++} // namespace aurora::webgpu
+diff --git a/tests/gx_rectangle_test.cpp b/tests/gx_rectangle_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_rectangle_test.cpp
+@@ -0,0 +1,113 @@
++#include "gx_test_common.hpp"
++
++#include <vector>
++
++namespace aurora::gfx {
++extern std::vector<bool> g_testRectangles;
++} // namespace aurora::gfx
++
++// A flat draw that nothing shows through and that covers the whole picture leaves nothing of what was there before:
++// that does not have to be drawn. The game's are squares, or two loose triangles.
++class GXRectangleTest : public GXFifoTest {
++protected:
++  struct Place {
++    f32 x, y;
++  };
++
++  void SetUp() override {
++    GXFifoTest::SetUp();
++    GXClearVtxDesc();
++    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++    // What C_MTXOrtho makes for a picture from -1 to 1, seen from 0 to 1 away.
++    const f32 projection[4][4] = {{1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, -1.f, -1.f}, {0.f, 0.f, 0.f, 1.f}};
++    GXSetProjection(projection, GX_ORTHOGRAPHIC);
++    const f32 place[3][4] = {{1.f, 0.f, 0.f, 0.f}, {0.f, 1.f, 0.f, 0.f}, {0.f, 0.f, 1.f, 0.f}};
++    GXLoadPosMtxImm(place, GX_PNMTX0);
++    GXSetCurrentMtx(GX_PNMTX0);
++    GXSetCullMode(GX_CULL_NONE);
++    GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
++    GXSetColorUpdate(GX_TRUE);
++    GXSetDstAlpha(GX_FALSE, 0);
++    GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
++    GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_COPY);
++  }
++
++  static void draw(GXPrimitive primitive, const std::vector<Place>& places) {
++    GXBegin(primitive, GX_VTXFMT0, static_cast<u16>(places.size()));
++    for (const auto& [x, y] : places) {
++      GXPosition3f32(x, y, -0.5f);
++    }
++    GXEnd();
++  }
++
++  std::vector<bool> covering() {
++    const auto bytes = flush_and_capture();
++    aurora::gfx::g_testRectangles.clear();
++    decode_fifo(bytes);
++    return aurora::gfx::g_testRectangles;
++  }
++
++  static constexpr Place A{-1.f, 1.f}, B{1.f, 1.f}, C{1.f, -1.f}, D{-1.f, -1.f}; // like a clock from the top left
++};
++
++TEST_F(GXRectangleTest, ASquareIsOne) {
++  draw(GX_QUADS, {A, B, C, D});
++  draw(GX_QUADS, {B, C, D, A});
++  draw(GX_QUADS, {D, C, B, A});
++  draw(GX_TRIANGLEFAN, {A, B, C, D});
++  EXPECT_EQ(covering(), (std::vector<bool>{true, true, true, true}));
++}
++
++TEST_F(GXRectangleTest, SoAreTwoTrianglesWithAllItsCorners) {
++  draw(GX_TRIANGLES, {A, B, D, D, B, C}); // as this game's counters begin
++  EXPECT_EQ(covering(), (std::vector<bool>{true}));
++  draw(GX_TRIANGLES, {A, B, C, A, C, D});
++  EXPECT_EQ(covering(), (std::vector<bool>{true}));
++  draw(GX_TRIANGLES, {A, D, B, C, D, B});
++  EXPECT_EQ(covering(), (std::vector<bool>{true}));
++}
++
++TEST_F(GXRectangleTest, ButNotWhenAPartIsLeftOut) {
++  draw(GX_TRIANGLES, {A, B, D, A, B, D}); // the same half twice
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_TRIANGLES, {A, B, D, A, B, C}); // two halves that lie over each other
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_TRIANGLES, {A, B, D, D, B, {0.5f, -1.f}});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_TRIANGLES, {A, B, D, D, B, B});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_QUADS, {A, C, B, D}); // crossed
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_QUADS, {A, B, C, {-0.5f, -1.f}});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_QUADS, {A, A, A, A});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++}
++
++TEST_F(GXRectangleTest, OnlyTheSideThatIsDrawnCounts) {
++  GXSetCullMode(GX_CULL_BACK);
++  draw(GX_TRIANGLES, {A, B, D, D, B, C});
++  EXPECT_EQ(covering(), (std::vector<bool>{true}));
++  draw(GX_TRIANGLES, {A, B, D, D, C, B}); // the second one shows its back
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_QUADS, {A, B, C, D});
++  EXPECT_EQ(covering(), (std::vector<bool>{true}));
++  draw(GX_QUADS, {D, C, B, A});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  GXSetCullMode(GX_CULL_FRONT);
++  draw(GX_QUADS, {A, B, C, D});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  draw(GX_QUADS, {D, C, B, A});
++  EXPECT_EQ(covering(), (std::vector<bool>{true}));
++}
++
++TEST_F(GXRectangleTest, NothingMayShowThroughIt) {
++  GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE); // something in front could hide a part of it
++  draw(GX_QUADS, {A, B, C, D});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++  GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
++  GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ONE, GX_LO_COPY);
++  draw(GX_QUADS, {A, B, C, D});
++  EXPECT_EQ(covering(), (std::vector<bool>{false}));
++}
