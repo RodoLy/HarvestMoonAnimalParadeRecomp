@@ -630,6 +630,12 @@ explícita en lugar de tramos:
   versión, los de Mario Kart Wii se quitan también de la lista guardada
   (`PipelineCacheSchema`). En Android además no se encontraba, porque la carpeta del programa
   es otra.
+- `patches/wiicompiled/aurora-shared-corners.patch`: cada esquina de un modelo se calcula una
+  sola vez. Los modelos del juego son triángulos sueltos: cada uno trae escritas sus tres
+  esquinas, aunque casi todas son también esquinas de los triángulos de al lado, así que la
+  tarjeta calculaba más del doble de las que hay. Ahora cada dibujo lleva una lista que dice
+  cuál es cuál (`SharedCorners`, en `lib/gx/shared_corners.hpp`). Se hace la segunda vez que
+  llegan las mismas esquinas y se guarda mientras se sigan usando.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1715,6 +1721,12 @@ instead of stretches:
   `tools/pipeline_list.py` adds the ones of another session. The first time this version is
   opened, Mario Kart Wii's also leave the saved list (`PipelineCacheSchema`). On Android it was
   never found either, because the program's folder is another one.
+- `patches/wiicompiled/aurora-shared-corners.patch`: each corner of a model is worked out
+  once. The game's models are loose triangles: each one has its three corners written out,
+  although nearly all of them are corners of the triangles next to it too, so the card worked
+  out more than twice as many as there are. Now each draw has a list of which is which
+  (`SharedCorners`, in `lib/gx/shared_corners.hpp`). It is made the second time the same
+  corners come, and kept for as long as they are used.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

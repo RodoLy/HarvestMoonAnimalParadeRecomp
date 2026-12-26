@@ -1,0 +1,429 @@
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index 03cb66f..5d9d866 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -2009,6 +2009,15 @@ bool uniform_space_available(size_t length, size_t count, size_t reserve) noexce
+   return uniforms.size() + needed <= uniforms.capacity();
+ }
+ 
++bool index_space_available(size_t length) noexcept {
++  if (!g_recorder.active()) {
++    return false;
++  }
++  constexpr size_t Reserve = IndexBufferSize / 4;
++  const auto& indices = current_frame_packet().indices;
++  return indices.owned() || indices.size() + length + Reserve <= indices.capacity();
++}
++
+ uint8_t* mutable_uniform_data(const Range& range) noexcept {
+   return current_frame_packet().uniforms.data() + range.offset;
+ }
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index 0c17a3e..bd74be0 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -106,6 +106,8 @@ Range push_uniform(const uint8_t* data, size_t length);
+ std::pair<std::span<uint8_t>, Range> map_uniform(size_t length);
+ // Whether `count` more aligned uniform blocks of `length` bytes fit while leaving `reserve` bytes free.
+ bool uniform_space_available(size_t length, size_t count, size_t reserve) noexcept;
++// Whether the frame has room for a list of indices of this many bytes, and for those that cannot do without one.
++bool index_space_available(size_t length) noexcept;
+ // Staged bytes of a uniform range pushed this frame, to change a block before the frame is handed
+ // to the GPU (the staging buffer stays mapped until then).
+ uint8_t* mutable_uniform_data(const Range& range) noexcept;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 7daf62e..bf62536 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -13,6 +13,7 @@
+ #include "readback.hpp"
+ #include "regs.hpp"
+ #include "shader_info.hpp"
++#include "shared_corners.hpp"
+ #include "shell.hpp"
+ #include "texture.hpp"
+ #include "view_edges.hpp"
+@@ -1112,7 +1113,7 @@ static void hide_what_is_behind(GXPrimitive prim, const u8* vertices, u16 vtxCou
+ // `vertexData` is the command-stream copy of the vertices staged at `vertRange`; interpolation reads
+ // it instead of the write-combined staging.
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData, gfx::Range vertRange,
+-                         gfx::Range idxRange, u32 numIndices, bool outOfView) noexcept {
++                         gfx::Range idxRange, u32 numIndices, bool looseTriangles, bool outOfView) noexcept {
+   auto& state = g_gxState;
+   auto& cache = sDrawCache;
+ 
+@@ -1164,7 +1165,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     }
+   }
+ 
+-  if (!outOfView && numIndices == 0) {
++  if (!outOfView && looseTriangles) {
+     hide_what_is_behind(prim, vertexData, vtxCount, vtxCount != 0 ? vertRange.size / vtxCount : 0, fmt);
+   }
+ 
+@@ -1292,21 +1293,49 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+   });
+ }
+ 
++static SharedCorners sSharedCorners;
++
++// The corners that the triangles of a draw have in common, when it is made of loose ones.
++static std::span<const u16> shared_corners(GXPrimitive prim, const u8* vertices, u16 vtxCount, u32 vtxSize) {
++  if (prim != GX_TRIANGLES) {
++    return {};
++  }
++  const auto shared = sSharedCorners.find(vertices, vtxCount, vtxSize);
++  return gfx::index_space_available(shared.size_bytes()) ? shared : std::span<const u16>{};
++}
++
++// Adds the corners of a draw to a list, for vertices that begin at `vtxStart`. How many there are.
++static u32 append_corners(ByteBuffer& list, GXPrimitive prim, u16 vtxStart, u16 vtxCount,
++                          std::span<const u16> shared) noexcept {
++  if (shared.empty()) {
++    return prepare_idx_buffer(list, prim, vtxStart, vtxCount);
++  }
++  const size_t offset = list.size();
++  list.append(shared.data(), shared.size_bytes());
++  if (vtxStart != 0) {
++    auto* corners = reinterpret_cast<u16*>(list.data() + offset);
++    for (size_t i = 0; i < shared.size(); ++i) {
++      corners[i] = static_cast<u16>(corners[i] + vtxStart);
++    }
++  }
++  return static_cast<u32>(shared.size());
++}
++
+ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* vertexData,
+-                                 gfx::Range vertRange, bool outOfView) noexcept {
++                                 gfx::Range vertRange, std::span<const u16> shared, bool outOfView) noexcept {
+   ZoneScoped;
+   u32 numIndices = 0;
+   gfx::Range idxRange;
+ 
+-  if (prim != GX_TRIANGLES) {
++  if (prim != GX_TRIANGLES || !shared.empty()) {
+     ZoneScopedN("build idx buffer");
+     static ByteBuffer idxBuf;
+-    numIndices = prepare_idx_buffer(idxBuf, prim, 0, vtxCount);
++    numIndices = append_corners(idxBuf, prim, 0, vtxCount, shared);
+     idxRange = gfx::push_indices(idxBuf.data(), idxBuf.size(), 4);
+     idxBuf.clear();
+   }
+ 
+-  push_gx_draw(prim, fmt, vtxCount, vertexData, vertRange, idxRange, numIndices, outOfView);
++  push_gx_draw(prim, fmt, vtxCount, vertexData, vertRange, idxRange, numIndices, prim == GX_TRIANGLES, outOfView);
+ }
+ 
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader& reader) noexcept {
+@@ -1359,6 +1388,8 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+ 
+   // Push raw vertex data to buffer. Merged draws must remain contiguous with the previous range.
+   gfx::Range vertRange = gfx::push_verts(vertexData.data(), vertexData.size(), canMerge ? 0 : 4);
++  const auto shared =
++      outOfView ? std::span<const u16>{} : shared_corners(prim, vertexData.data(), vtxCount, vtxSize);
+ 
+   // Try to merge with previous draw call
+   if (canMerge) {
+@@ -1366,12 +1397,12 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+     gfx::Range idxRange;
+     static ByteBuffer idxBuf;
+     const bool hadIndexRange = lastDraw->idxRange.size != 0;
+-    if (lastDraw->indexCount == 0 && prim != GX_TRIANGLES) {
++    if (lastDraw->indexCount == 0 && (prim != GX_TRIANGLES || !shared.empty())) {
+       // Generate triangle index buffer for previous draw
+       lastDraw->indexCount = prepare_idx_buffer(idxBuf, GX_TRIANGLES, 0, lastDraw->vtxCount);
+     }
+     if (lastDraw->indexCount != 0) {
+-      numIndices += prepare_idx_buffer(idxBuf, prim, lastDraw->vtxCount, vtxCount);
++      numIndices += append_corners(idxBuf, prim, lastDraw->vtxCount, vtxCount, shared);
+       idxRange = gfx::push_indices(idxBuf.data(), idxBuf.size(), hadIndexRange ? 0 : 4);
+       idxBuf.clear();
+     }
+@@ -1400,7 +1431,7 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+     return;
+   }
+ 
+-  handle_draw_unmerged(prim, fmt, vtxCount, vertexData.data(), vertRange, outOfView);
++  handle_draw_unmerged(prim, fmt, vtxCount, vertexData.data(), vertRange, shared, outOfView);
+ }
+ 
+ static void handle_draw(u8 cmd, ByteReader& reader) noexcept {
+@@ -1706,7 +1737,7 @@ void handle_aurora(ByteReader& reader) noexcept {
+       // Index data is always host-endian; push it to the GPU buffer as-is
+       const gfx::Range idxRange = gfx::push_indices(indexData.data(), indexData.size(), 4);
+       const gfx::Range vertRange = gfx::push_verts(vertexData.data(), vertexData.size(), 4);
+-      push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vertRange, idxRange, indexCount, outOfView);
++      push_gx_draw(prim, fmt, vtxCount, vertexData.data(), vertRange, idxRange, indexCount, false, outOfView);
+     }
+   } else if (subCmd == GX_AURORA_DEBUG_GROUP_PUSH) {
+     auto label = reader.read_string();
+@@ -1728,6 +1759,7 @@ void clear_draw_cache() noexcept {
+   sDrawCache.uniformRange = {};
+   sDrawCache.fogRange = {};
+   sDrawCache.hasFogRange = false;
++  sSharedCorners.end_frame();
+ }
+ 
+ } // namespace aurora::gx::fifo
+diff --git a/lib/gx/shared_corners.hpp b/lib/gx/shared_corners.hpp
+new file mode 100644
+index 0000000..94ef5bc
+--- /dev/null
++++ b/lib/gx/shared_corners.hpp
+@@ -0,0 +1,104 @@
++#pragma once
++
++#include "../gfx/hash.hpp"
++
++#include <absl/container/flat_hash_map.h>
++
++#include <algorithm>
++#include <bit>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <span>
++#include <vector>
++
++namespace aurora::gx {
++
++// Which corners of the triangles of a draw are the same one.
++//
++// The game's models are loose triangles: each one has its three corners written out, although nearly all of them are
++// corners of the triangles around it too. The graphics card works out every corner it is given, and a phone's does
++// it once more for each tile of the picture the triangle is in: more than half of that work was done over and over.
++// With a list of which corner is which, each one is worked out once, and the picture is the same.
++//
++// A list is made the second time the same corners come, and kept while they keep coming: what is different in every
++// frame would only cost.
++class SharedCorners {
++public:
++  // Fewer corners than these are not worth a list.
++  static constexpr size_t FewestCorners = 12;
++
++  // For each corner, the first of them that has the same bytes. Nothing when the draw goes better without a list.
++  std::span<const uint16_t> find(const uint8_t* corners, size_t count, size_t stride) {
++    if (count < FewestCorners || count > MostCorners || stride == 0) {
++      return {};
++    }
++    const auto key = xxh3_hash_s(corners, count * stride, count << 16 | stride);
++    auto [it, isNew] = m_lists.try_emplace(key);
++    auto& list = it->second;
++    list.lastFrame = m_frame;
++    if (isNew) {
++      return {};
++    }
++    if (list.state == State::Seen) {
++      make(list, corners, count, stride);
++    }
++    return list.first;
++  }
++
++  void end_frame() {
++    constexpr uint32_t LookEvery = 64;
++    constexpr uint32_t KeepFor = 600;
++    if (++m_frame % LookEvery == 0) {
++      absl::erase_if(m_lists, [this](const auto& entry) {
++        const auto& list = entry.second;
++        return m_frame - list.lastFrame > (list.state == State::Seen ? 2 : KeepFor);
++      });
++    }
++  }
++
++  size_t size() const noexcept { return m_lists.size(); }
++
++private:
++  static constexpr size_t MostCorners = UINT16_MAX;
++
++  enum class State : uint8_t { Seen, Known };
++  struct List {
++    std::vector<uint16_t> first;
++    uint32_t lastFrame = 0;
++    State state = State::Seen;
++  };
++
++  void make(List& list, const uint8_t* corners, size_t count, size_t stride) {
++    list.state = State::Known;
++    constexpr uint16_t Free = UINT16_MAX;
++    const size_t mask = std::bit_ceil(count * 2) - 1;
++    m_table.assign(mask + 1, Free);
++    m_first.resize(count);
++    size_t different = 0;
++    for (size_t i = 0; i < count; ++i) {
++      const auto* corner = corners + i * stride;
++      size_t at = xxh3_hash_s(corner, stride) & mask;
++      while (m_table[at] != Free && std::memcmp(corners + m_table[at] * stride, corner, stride) != 0) {
++        at = (at + 1) & mask;
++      }
++      if (m_table[at] == Free) {
++        m_table[at] = static_cast<uint16_t>(i);
++        ++different;
++      }
++      m_first[i] = m_table[at];
++    }
++    // With hardly any in common, a list is one more thing to read.
++    if (different * 8 <= count * 7) {
++      list.first = m_first;
++    }
++  }
++
++  absl::flat_hash_map<HashType, List> m_lists;
++  uint32_t m_frame = 0;
++  // Kept from one list to the next, to make them with.
++  std::vector<uint16_t> m_table;
++  std::vector<uint16_t> m_first;
++};
++
++} // namespace aurora::gx
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -237,6 +237,24 @@
+   )
+   gtest_discover_tests(screen_turn_tests)
+ 
++  add_executable(gx_shared_corners_tests gx_shared_corners_test.cpp)
++  target_include_directories(gx_shared_corners_tests PRIVATE
++    ../include
++    ../lib
++  )
++  target_compile_definitions(gx_shared_corners_tests PRIVATE AURORA TARGET_PC=1)
++  target_link_libraries(gx_shared_corners_tests PRIVATE
++    gtest
++    gtest_main
++    fmt::fmt
++    xxHash::xxhash
++    absl::flat_hash_map
++    dawn::dawncpp_headers
++    Tracy::TracyClient
++    ${AURORA_SDL3_TARGET}
++  )
++  gtest_discover_tests(gx_shared_corners_tests)
++
+   add_executable(gx_texture_cache_tests
+     gx_texture_cache_test.cpp
+     gx_texture_cache_test_stubs.cpp
+diff --git a/tests/gx_shared_corners_test.cpp b/tests/gx_shared_corners_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/gx_shared_corners_test.cpp
+@@ -0,0 +1,119 @@
++#include <gtest/gtest.h>
++
++#include <array>
++#include <cstdint>
++#include <span>
++#include <vector>
++
++#include "gx/shared_corners.hpp"
++
++// The corners that the triangles of a draw have in common (gx/shared_corners.hpp).
++namespace {
++using aurora::gx::SharedCorners;
++
++constexpr size_t Stride = 6;
++
++// A corner as a display list has it: the numbers of its position, its normal and its texture coordinate.
++void push(std::vector<uint8_t>& corners, uint16_t position, uint16_t normal = 7, uint16_t texture = 9) {
++  for (const uint16_t each : {position, normal, texture}) {
++    corners.push_back(static_cast<uint8_t>(each >> 8));
++    corners.push_back(static_cast<uint8_t>(each));
++  }
++}
++
++// A strip of `squares` squares, two loose triangles for each.
++std::vector<uint8_t> strip(uint16_t squares, uint16_t firstPosition = 0) {
++  std::vector<uint8_t> corners;
++  for (uint16_t square = 0; square < squares; ++square) {
++    const auto at = static_cast<uint16_t>(firstPosition + square * 2);
++    for (const uint16_t corner : {0, 1, 2, 2, 1, 3}) {
++      push(corners, static_cast<uint16_t>(at + corner));
++    }
++  }
++  return corners;
++}
++
++std::span<const uint16_t> find(SharedCorners& shared, const std::vector<uint8_t>& corners) {
++  return shared.find(corners.data(), corners.size() / Stride, Stride);
++}
++
++TEST(SharedCorners, EachOneIsTheFirstWithTheSameBytes) {
++  SharedCorners shared;
++  const auto corners = strip(3);
++  find(shared, corners);
++  const auto list = find(shared, corners);
++  ASSERT_EQ(list.size(), 18u);
++  const std::array<uint16_t, 18> expected{0, 1, 2, 2, 1, 5, 2, 5, 8, 8, 5, 11, 8, 11, 14, 14, 11, 17};
++  EXPECT_TRUE(std::equal(list.begin(), list.end(), expected.begin()));
++}
++
++TEST(SharedCorners, ACornerWithAnotherNormalIsAnotherOne) {
++  SharedCorners shared;
++  auto corners = strip(3);
++  corners[3 * Stride + 3] = 8; // the fourth, which was the third again
++  find(shared, corners);
++  const auto list = find(shared, corners);
++  ASSERT_EQ(list.size(), 18u);
++  EXPECT_EQ(list[3], 3u);
++  EXPECT_EQ(list[6], 2u);
++}
++
++TEST(SharedCorners, WhatComesOnceGetsNoList) {
++  SharedCorners shared;
++  for (uint16_t frame = 0; frame < 10; ++frame) {
++    EXPECT_TRUE(find(shared, strip(4, static_cast<uint16_t>(frame * 100))).empty());
++    shared.end_frame();
++  }
++}
++
++TEST(SharedCorners, FewCornersOrFewInCommonGetNone) {
++  SharedCorners shared;
++  const auto few = strip(1);
++  find(shared, few);
++  EXPECT_TRUE(find(shared, few).empty());
++
++  std::vector<uint8_t> loose;
++  for (uint16_t corner = 0; corner < 30; ++corner) {
++    push(loose, corner);
++  }
++  find(shared, loose);
++  EXPECT_TRUE(find(shared, loose).empty());
++}
++
++TEST(SharedCorners, TheListGoesWhenItsCornersStopComing) {
++  SharedCorners shared;
++  const auto kept = strip(4);
++  const auto left = strip(4, 500);
++  const auto once = strip(4, 900);
++  for (int frame = 0; frame < 2; ++frame) {
++    find(shared, kept);
++    find(shared, left);
++    shared.end_frame();
++  }
++  find(shared, once);
++  EXPECT_EQ(shared.size(), 3u);
++  for (int frame = 0; frame < 700; ++frame) {
++    EXPECT_FALSE(find(shared, kept).empty());
++    shared.end_frame();
++  }
++  EXPECT_EQ(shared.size(), 1u);
++}
++
++TEST(SharedCorners, TheTrianglesAreTheSame) {
++  // Whatever the corners are, each one of the list has the bytes of the one it stands for.
++  SharedCorners shared;
++  std::vector<uint8_t> corners;
++  uint32_t seed = 1;
++  for (int corner = 0; corner < 3000; ++corner) {
++    seed = seed * 1103515245u + 12345u;
++    push(corners, static_cast<uint16_t>((seed >> 16) % 700), static_cast<uint16_t>((seed >> 8) % 2));
++  }
++  find(shared, corners);
++  const auto list = find(shared, corners);
++  ASSERT_EQ(list.size(), 3000u);
++  for (size_t i = 0; i < list.size(); ++i) {
++    ASSERT_LE(list[i], i);
++    ASSERT_EQ(std::memcmp(corners.data() + list[i] * Stride, corners.data() + i * Stride, Stride), 0);
++  }
++}
++} // namespace
