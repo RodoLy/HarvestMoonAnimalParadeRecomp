@@ -487,6 +487,9 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-second-screen-shapes.patch` deja dibujar formas
   propias en la segunda pantalla (`AuroraSecondScreenDrawShape`): cajas de
   esquinas redondas, botones con relieve y los dibujos que llevan.
+- `patches/wiicompiled/aurora-second-screen-steady-shapes.patch`: una forma que no ha cambiado no se le
+  vuelve a mandar a la tarjeta. Se mandaban todas en cada cuadro, una por una, y con OpenGL ES cada
+  envío es tomar y soltar el contexto.
 - `patches/wiicompiled/runtime-second-screen-touch.patch`: la segunda pantalla
   tiene botones que se ven como botones (Sostener, Tirar, Atrás, Información,
   Perseguir, el más y el menos) en lugar de la guía del control. Lo que pregunta
@@ -1675,6 +1678,9 @@ instead of stretches:
 - `patches/wiicompiled/aurora-second-screen-shapes.patch` lets shapes of our own
   be drawn on the second screen (`AuroraSecondScreenDrawShape`): boxes with round
   corners, buttons that stand out and the pictures on them.
+- `patches/wiicompiled/aurora-second-screen-steady-shapes.patch`: a shape that has not changed is not
+  sent to the card again. All of them were sent every frame, one by one, and with OpenGL ES each time is
+  a context taken and let go.
 - `patches/wiicompiled/runtime-second-screen-touch.patch`: the second screen has
   buttons that look like buttons (Hold, Throw Away, Back, Information, Track, more
   and less) in place of the guide to the controller's. What the menu asks shows

@@ -1,0 +1,70 @@
+diff --git a/lib/gfx/second_screen_shapes.cpp b/lib/gfx/second_screen_shapes.cpp
+index 8d6fe27..54d3770 100644
+--- a/lib/gfx/second_screen_shapes.cpp
++++ b/lib/gfx/second_screen_shapes.cpp
+@@ -185,19 +185,25 @@ fn fs_main(@builtin(position) at: vec4f) -> @location(0) vec4f {
+ )""";
+ 
+ // Everything below is the render worker's.
+-// Each draw has a slot of its own in the buffer: what is written to it is all in place before the
+-// frame's draws run, so no two of a frame can share one.
++// Each shape has a slot of its own in the buffer: what is written to it is all in place before the
++// frame's draws run, so no two of a frame can share one unless they are the same.
+ constexpr uint32_t SlotSize = 256; // what a uniform's offset is a multiple of on every GPU
+ constexpr uint32_t SlotCount = 256;
+ static_assert(sizeof(Uniform) <= SlotSize);
+ 
++struct Slot {
++  Uniform shape{};
++  uint64_t drawn = 0; // when it last was, counted in shapes
++};
++
+ struct Resources {
+   wgpu::BindGroupLayout bindGroupLayout;
+   wgpu::PipelineLayout pipelineLayout;
+   wgpu::ShaderModule module;
+   wgpu::Buffer buffer;
+   wgpu::BindGroup bindGroup;
+-  uint32_t nextSlot = 0;
++  std::array<Slot, SlotCount> slots;
++  uint64_t shapesDrawn = 0;
+   // The pipeline for the kind of picture drawn to (only changes with the window's format).
+   uint64_t layoutKey = 0;
+   wgpu::RenderPipeline pipeline;
+@@ -301,6 +307,25 @@ std::array<float, 4> colour(uint32_t rgba) {
+   };
+ }
+ 
++// The slot with this shape. Most are the same frame after frame, and those are not sent again.
++uint32_t slot_of(const wgpu::Queue& queue, const Uniform& shape) {
++  auto& slots = g_resources.slots;
++  auto slot = std::ranges::find_if(slots, [&](const Slot& each) {
++    return each.drawn != 0 && std::memcmp(&each.shape, &shape, sizeof(shape)) == 0;
++  });
++  const bool sent = slot != slots.end();
++  if (!sent) {
++    slot = std::ranges::min_element(slots, {}, &Slot::drawn);
++    slot->shape = shape;
++  }
++  slot->drawn = ++g_resources.shapesDrawn;
++  const auto index = static_cast<uint32_t>(slot - slots.begin());
++  if (!sent) {
++    queue.WriteBuffer(g_resources.buffer, index * SlotSize, &shape, sizeof(shape));
++  }
++  return index;
++}
++
+ void draw(const DrawContext& ctx, const wgpu::RenderPassEncoder& pass, const void* payload, size_t payloadSize,
+           void* /*userdata*/) {
+   AuroraSecondScreenShape shape;
+@@ -333,9 +358,7 @@ void draw(const DrawContext& ctx, const wgpu::RenderPassEncoder& pass, const voi
+                shape.iconBorder * height},
+       .frame = {width, height, static_cast<float>(shape.icon), 0.f},
+   };
+-  const uint32_t offset = SlotSize * g_resources.nextSlot;
+-  g_resources.nextSlot = (g_resources.nextSlot + 1) % SlotCount;
+-  ctx.queue.WriteBuffer(g_resources.buffer, offset, &uniform, sizeof(uniform));
++  const uint32_t offset = SlotSize * slot_of(ctx.queue, uniform);
+   pass.SetViewport(0.f, 0.f, width, height, 0.f, 1.f);
+   pass.SetScissorRect(0, 0, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+   pass.SetPipeline(g_resources.pipeline);
