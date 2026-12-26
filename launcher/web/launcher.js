@@ -220,7 +220,7 @@ const OPTS = [
     hint: { es: 'Ancha llena una ventana panorámica: las cámaras 3D ven más a los lados, el reloj y el dinero van a las orillas de la ventana y los menús conservan su forma en el centro.', en: 'Wide fills a widescreen window: the 3D cameras see more at the sides, the clock and the money go to the sides of the window and the menus keep their shape in the middle.' } },
   { key: 'interpolation', es: 'Interpolación de cuadros', en: 'Frame interpolation',
     values: { es: ['Desactivada', '60 FPS', '120 FPS', '180 FPS'], en: ['Off', '60 FPS', '120 FPS', '180 FPS'] }, settings: [0, 60, 120, 180],
-    hint: { es: 'El juego corre a 30 FPS; esto muestra más cuadros, sin cambiar su velocidad. Con el disco europeo a 50 Hz son 25, y aquí 50, 100 y 150.', en: 'The game runs at 30 FPS; this shows more frames, without changing its speed. With the European disc at 50 Hz it is 25, and here 50, 100 and 150.' } },
+    hint: { es: 'El juego corre a 30 FPS; esto muestra más cuadros, sin cambiar su velocidad. 120 y 180 piden una pantalla de esos Hz. Con el disco europeo a 50 Hz son 25, y aquí 50, 100 y 150.', en: 'The game runs at 30 FPS; this shows more frames, without changing its speed. 120 and 180 take a screen of that many Hz. With the European disc at 50 Hz it is 25, and here 50, 100 and 150.' } },
   { key: 'resolution', es: 'Resolución', en: 'Resolution',
     values: { es: ['Original (480p)', 'La de la ventana', '720p', '960p', '1080p', '1440p', '4K'], en: ['Original (480p)', 'The window\'s', '720p', '960p', '1080p', '1440p', '4K'] }, settings: [1, 0, 1.5, 2, 2.5, 3, 5],
     hint: { es: 'Más resolución se ve más nítido y pide más a la tarjeta gráfica.', en: 'More resolution looks sharper and asks more of the graphics card.' } },

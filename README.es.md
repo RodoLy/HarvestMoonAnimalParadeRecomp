@@ -40,7 +40,7 @@ menú **F10** dentro del juego.
 | **Nativo en Windows x64 y Windows en ARM** | Dos paquetes: x86-64, y ARM64 para laptops Snapdragon X, para que el juego corra nativo y no con la emulación de x86-64. |
 | **Linux, macOS y Android** | Paquetes para Linux (x86-64 y ARM64, que incluye una Nintendo Switch con switchroot Linux) y Macs con Apple Silicon, y una app de Android (un teléfono, una tableta o una Switch con switchroot Android) con un control Classic en pantalla. Trabajo en progreso: ver abajo. |
 | **Imagen ancha** | *F10 > Graphics > Picture > Wide* llena una ventana panorámica: las cámaras 3D ven más a los lados, y los menús y textos conservan su forma en el centro. El reloj y el dinero del campo van a las orillas de la ventana. |
-| **Interpolación de cuadros** | El juego corre a 30 FPS; *F10 > Graphics > Frame interpolation* lo muestra a 60, 120 o 180 FPS (50, 100 o 150 con el disco europeo a 50 Hz) metiendo cuadros intermedios. La velocidad del juego no cambia. |
+| **Interpolación de cuadros** | El juego corre a 30 FPS; *F10 > Graphics > Frame interpolation* lo muestra a 60, 120 o 180 FPS (50, 100 o 150 con el disco europeo a 50 Hz) metiendo cuadros intermedios. La velocidad del juego no cambia. Para 120 y 180 la pantalla tiene que ir a esos Hz: la opción lo dice cuando la tuya no va. |
 | **Estados guardados** | *F10 > Save states* guarda 3 copias del juego entero tal como va; **F5** guarda en el espacio elegido, **F7** lo carga y **F6** pasa al siguiente espacio; con el mod *Estados guardados con el control*, mantener Back (Select, Create, −) y presionar RB, LB o la cruceta a la derecha hace lo mismo. Las teclas y los botones se cambian en la pestaña Controles del launcher o en F10. Se guardan en disco (SaveStates, en la carpeta de datos del usuario), así que siguen ahí al cerrar el juego; F10 muestra cuándo se guardó cada uno y permite borrarlo. Un estado solo carga en la misma versión del juego que lo guardó. Cargar uno marca los logros de RecompLauncher como Casual. |
 | **Hasta 4K** | La *Resolución* en el launcher (o en *F10 > Graphics*) dibuja el juego a 720p, 960p, 1080p, 1440p, 4K o al tamaño de la ventana en lugar de los 480p de la Wii. 4K le pide mucho a la tarjeta gráfica. |
 | **Antialiasing** | El *Antialiasing (MSAA)* en el launcher (o en *F10 > Graphics*) suaviza los bordes dentados de los modelos con MSAA 4x, el único valor que permite WebGPU además de apagado. Se aplica al abrir el juego, y pide más a la tarjeta gráfica con mucha resolución. |
@@ -319,6 +319,11 @@ original. Sube la *Resolución* en Opciones del launcher (o en *F10 > Graphics*)
 
 **El contador de FPS dice 30.** El juego corre a 30 cuadros por segundo, como en la Wii. Activa
 *Frame interpolation* en F10 para ver el doble, el cuádruple o el séxtuple.
+
+**Elegí 120 o 180 FPS y sigo viendo 60.** La pantalla está a 60 Hz, y nadie ve más imágenes de las
+que ella muestra. *Frame interpolation*, en *F10 > Graphics*, dice a cuántos Hz va y si puede ir más
+rápido. Eso se elige en los ajustes de pantalla del sistema o, en un teléfono o una consola portátil,
+en los suyos. En Android el juego pide esa velocidad por su cuenta, pero el aparato decide.
 
 **Con la interpolación, en algunas zonas el contador no llega a los FPS elegidos.** En zonas
 pesadas, cuando un cuadro del juego llega tarde no hay cuadro que meter para él. La velocidad

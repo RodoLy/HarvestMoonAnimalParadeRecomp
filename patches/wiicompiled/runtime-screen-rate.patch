@@ -1,0 +1,251 @@
+diff --git a/runtime/include/screen_rate.h b/runtime/include/screen_rate.h
+new file mode 100644
+index 0000000..47f39b9
+--- /dev/null
++++ b/runtime/include/screen_rate.h
+@@ -0,0 +1,27 @@
++#pragma once
++
++#include <string>
++
++// How fast the screen goes, for what the settings and the FPS counter say about the frame rate that was chosen.
++//
++// More pictures than the screen's cannot be seen, and many screens have a faster speed that nothing uses until it
++// is chosen in the system's settings. Someone who picks 180 FPS and still sees 60 has to be told which of the two
++// it is.
++//
++// Qué tan rápido va la pantalla: nadie ve más imágenes de las que ella muestra, y muchas tienen una velocidad más
++// alta que no se usa hasta que se elige en los ajustes del sistema. Esto se lo dice a quien elige 180 y ve 60.
++namespace ScreenRate {
++
++// The pictures a second chosen in "Frame interpolation": 0 when it is off, and five sixths of the option's number
++// at the 50 Hz of a European console.
++double Chosen() noexcept;
++
++// The fastest the screen goes at the resolution it is at, in Hz; 0 when it is not known. Main thread only: on a
++// computer the system is asked for the screen's modes, every few seconds at the most.
++double Fastest();
++
++// What the player is told when the screen shows fewer pictures than were chosen, and nothing when it shows them
++// all. The three are a second: `now` and `fastest` are the screen's speeds, 0 when not known.
++std::string Limit(double chosen, double now, double fastest);
++
++} // namespace ScreenRate
+diff --git a/runtime/src/platform/android_screen_rate.cpp b/runtime/src/platform/android_screen_rate.cpp
+new file mode 100644
+index 0000000..90ec0e5
+--- /dev/null
++++ b/runtime/src/platform/android_screen_rate.cpp
+@@ -0,0 +1,33 @@
++// Android: what the app needs to ask for a screen as fast as the frame rate that was chosen
++// (android/java/.../ScreenRate.java), and how fast that screen can go, which only the app can tell.
++
++#if defined(__ANDROID__)
++
++#include "screen_rate.h"
++
++#include <jni.h>
++
++#include <atomic>
++
++namespace {
++std::atomic<float> g_fastest{0.0f};
++}
++
++namespace ScreenRate {
++double Fastest() { return g_fastest.load(std::memory_order_relaxed); }
++} // namespace ScreenRate
++
++extern "C" {
++
++JNIEXPORT jfloat JNICALL Java_io_github_hmaprecomp_animalparade_ScreenRate_nativeChosen(JNIEnv*, jclass) {
++    return static_cast<jfloat>(ScreenRate::Chosen());
++}
++
++JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_ScreenRate_nativeSetFastest(JNIEnv*, jclass,
++                                                                                          jfloat hertz) {
++    g_fastest.store(hertz, std::memory_order_relaxed);
++}
++
++} // extern "C"
++
++#endif
+diff --git a/runtime/src/screen_rate.cpp b/runtime/src/screen_rate.cpp
+new file mode 100644
+index 0000000..925dc5b
+--- /dev/null
++++ b/runtime/src/screen_rate.cpp
+@@ -0,0 +1,82 @@
++#include "screen_rate.h"
++
++#include "hle_stubs.h"
++
++#include <aurora/aurora.h>
++#include <aurora/gfx.h>
++
++#if !defined(__ANDROID__)
++#include <SDL3/SDL_stdinc.h>
++#include <SDL3/SDL_video.h>
++#endif
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++
++namespace ScreenRate {
++namespace {
++
++// Two speeds this close are the same one (59.94 and 60 Hz).
++constexpr double kSame = 1.0;
++
++} // namespace
++
++double Chosen() noexcept {
++    const double chosen = aurora_get_frame_interpolation_fps();
++    return VI_HLE_TvFormat() == 1 ? chosen * 50.0 / 60.0 : chosen;  // 1 = VI_PAL
++}
++
++#if !defined(__ANDROID__)  // there the app knows (platform/android_screen_rate.cpp)
++double Fastest() {
++    using Clock = std::chrono::steady_clock;
++    static double s_fastest = 0.0;
++    static Clock::time_point s_askedAt{};
++    // The window may have gone to another screen, or the system's settings may have changed.
++    if (s_askedAt != Clock::time_point{} && Clock::now() - s_askedAt < std::chrono::seconds(5)) {
++        return s_fastest;
++    }
++    s_askedAt = Clock::now();
++    s_fastest = 0.0;
++    SDL_Window* window = aurora_get_window();
++    const SDL_DisplayID display = window != nullptr ? SDL_GetDisplayForWindow(window) : 0;
++    const SDL_DisplayMode* desktop = display != 0 ? SDL_GetDesktopDisplayMode(display) : nullptr;
++    if (desktop == nullptr) {
++        return s_fastest;
++    }
++    const int width = desktop->w, height = desktop->h;
++    s_fastest = desktop->refresh_rate;
++    int count = 0;
++    if (SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &count)) {
++        for (int i = 0; i < count; ++i) {
++            if (modes[i]->w == width && modes[i]->h == height) {
++                s_fastest = std::max(s_fastest, static_cast<double>(modes[i]->refresh_rate));
++            }
++        }
++        SDL_free(modes);
++    }
++    return s_fastest;
++}
++#endif
++
++std::string Limit(double chosen, double now, double fastest) {
++    if (now <= 0.0 || chosen <= now + kSame) {
++        return {};
++    }
++#if defined(__ANDROID__)
++    constexpr const char* kWhere = "the device's settings";
++#else
++    constexpr const char* kWhere = "the system's display settings";
++#endif
++    char text[200];
++    if (fastest > now + kSame) {
++        std::snprintf(text, sizeof(text),
++                      "The screen is at %.0f Hz, so %.0f FPS is the most it shows. It can go at %.0f Hz: choose that in %s.",
++                      now, now, fastest, kWhere);
++    } else {
++        std::snprintf(text, sizeof(text), "This screen goes at %.0f Hz, so %.0f FPS is the most it shows.", now, now);
++    }
++    return text;
++}
++
++} // namespace ScreenRate
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index e037faf..26daf98 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -17,6 +17,7 @@
+ #include "runtime_config.h"
+ #include "game_mods.h"
+ #include "save_states.h"
++#include "screen_rate.h"
+ #include "thread_load.h"
+ #include "hle_stubs.h"
+ #include "runtime_log.h"
+@@ -1479,6 +1480,25 @@ void DrawLanguageChoice() {
+     }
+ }
+ 
++// Under "Frame interpolation": that the screen shows fewer pictures than were chosen, and what can be done about it.
++void DrawScreenLimit() {
++    const double chosen = ScreenRate::Chosen();
++    const double now = aurora_get_display_refresh_rate();
++    static Clock::time_point s_shownAllAt{};
++    if (chosen <= now + 1.0) {
++        s_shownAllAt = Clock::now();
++        return;
++    }
++    // A phone's screen takes a moment to go faster once the game has asked for it.
++    if (kAndroid && Clock::now() - s_shownAllAt < std::chrono::seconds(2)) {
++        return;
++    }
++    const std::string limit = ScreenRate::Limit(chosen, now, ScreenRate::Fastest());
++    if (!limit.empty()) {
++        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", limit.c_str());
++    }
++}
++
+ void DrawGraphicsSettings() {
+     g_displayMode = static_cast<int>(aurora_get_display_mode());
+     // The aspect, force-aspect and bloom settings below drive Mario Kart Wii's own screens and
+@@ -1603,6 +1623,7 @@ void DrawGraphicsSettings() {
+         }
+     }
+     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
++    DrawScreenLimit();
+     ImGui::TextDisabled("Frame interpolation is experimental, you might find visual artifacts");
+     ImGui::PopTextWrapPos();
+ #if defined(__APPLE__)
+@@ -2284,7 +2305,22 @@ void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
+         s_readAt = now;
+         s_framesPerSecond = framesPerSecond;
+     }
+-    ImGui::Text("FPS: %.1f", s_framesPerSecond);
++    const double chosen = ScreenRate::Chosen();
++    if (chosen > 0.0) {
++        ImGui::Text("FPS: %.1f of %.0f", s_framesPerSecond, chosen);
++    } else {
++        ImGui::Text("FPS: %.1f", s_framesPerSecond);
++    }
++    // The app knows it on Android; on a computer the system is asked only when it matters.
++    const double fastest = kAndroid || chosen > refreshRate + 1.0 ? ScreenRate::Fastest() : 0.0;
++    const char* vsync = aurora_waits_for_display() ? "on" : "off";
++    if (refreshRate <= 0.0) {
++        ImGui::Text("VSync %s", vsync);
++    } else if (fastest > 0.0) {
++        ImGui::Text("screen at %.0f of %.0f Hz, VSync %s", refreshRate, fastest, vsync);
++    } else {
++        ImGui::Text("screen at %.0f Hz, VSync %s", refreshRate, vsync);
++    }
+     const auto average = [](uint64_t nanos, uint64_t pictures) {
+         return pictures != 0 ? static_cast<double>(nanos) / 1e6 / static_cast<double>(pictures) : 0.0;
+     };
+@@ -2316,9 +2352,8 @@ void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
+         ImGui::Text("starts at %+.1f ms, worst %+.1f", s_shown.startMs, s_shown.worstStartMs);
+     }
+     const ImGuiIO& io = ImGui::GetIO();
+-    ImGui::Text("%s, %.4gx on %.0fx%.0f %.0f Hz", GraphicsApiDisplayName(), g_resolutionScale,
+-                io.DisplaySize.x * io.DisplayFramebufferScale.x, io.DisplaySize.y * io.DisplayFramebufferScale.y,
+-                refreshRate);
++    ImGui::Text("%s, %.4gx on %.0fx%.0f", GraphicsApiDisplayName(), g_resolutionScale,
++                io.DisplaySize.x * io.DisplayFramebufferScale.x, io.DisplaySize.y * io.DisplayFramebufferScale.y);
+     const std::string cores = ThreadLoad::CoresNow();
+     if (!cores.empty()) {
+         ImGui::Text("cores %s", cores.c_str());
+@@ -2343,7 +2378,7 @@ void DrawFpsOverlay() {
+     const double refreshRate = aurora_get_display_refresh_rate();
+     const bool interpolationInactive = targetFps > 60 && !aurora_display_shows_interpolation();
+     const bool unevenPacing =
+-        !g_vsync && !interpolationInactive && refreshRate > 0.0 && targetFps > refreshRate + 1.0;
++        !aurora_waits_for_display() && !interpolationInactive && refreshRate > 0.0 && targetFps > refreshRate + 1.0;
+     PerfStats::SetOverlayEnabled(g_debugOverlay);
+     const bool showFps = g_showFps || g_debugOverlay;
+     aurora_set_card_timing(showFps && g_fpsDetails);

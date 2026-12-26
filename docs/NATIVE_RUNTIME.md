@@ -711,6 +711,12 @@ explícita en lugar de tramos:
   entero de imágenes, se hacen esas y no más (`pictures_for_screen`, en
   `lib/gfx/screen_pictures.hpp`): 120 a 120 Hz, 90 a 90 Hz y 60 a 60 Hz. En una pantalla que no es
   múltiplo del juego (144 Hz) y sin VSync se hacen las elegidas, como antes.
+- `patches/wiicompiled/runtime-screen-rate.patch`: F10 dice por qué no se ven los FPS elegidos
+  cuando es por la pantalla (`ScreenRate`, en `runtime/include/screen_rate.h`). Bajo *Frame
+  interpolation* aparece a cuántos Hz está y, si puede ir más rápido, que eso se elige en los
+  ajustes del sistema o del aparato. *Show FPS with details* pone al principio los FPS elegidos, los
+  Hz de la pantalla y si hay VSync. En Android la app le pide a la pantalla que vaya así de rápido
+  (`ScreenRate.java`, `runtime/src/platform/android_screen_rate.cpp`).
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1878,6 +1884,12 @@ instead of stretches:
   frame, those are made and no more (`pictures_for_screen`, in `lib/gfx/screen_pictures.hpp`):
   120 at 120 Hz, 90 at 90 Hz and 60 at 60 Hz. On a screen that is no multiple of the game
   (144 Hz), and without VSync, the chosen ones are made, as before.
+- `patches/wiicompiled/runtime-screen-rate.patch`: F10 tells why the chosen FPS are not seen when it
+  is because of the screen (`ScreenRate`, in `runtime/include/screen_rate.h`). Under *Frame
+  interpolation* it says how many Hz it is at and, if it can go faster, that this is chosen in the
+  system's or the device's settings. *Show FPS with details* starts with the FPS that were chosen,
+  the screen's Hz and whether VSync is on. On Android the app asks the screen to go that fast
+  (`ScreenRate.java`, `runtime/src/platform/android_screen_rate.cpp`).
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
