@@ -1,0 +1,251 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 614a742..2602209 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -812,9 +812,9 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+                  ? schedule.baseNanos + schedule.intervalNanos * slot / groupSize
+                  : 0;
+     };
+-    const auto admit = [&](uint64_t presentAt) {
++    const auto admit = [&](uint64_t presentAt, bool always) {
+       return !blockingPresent ||
+-             gfx::presentation::admit_display_present(std::max(presentAt, gfx::presentation::now_nanos()));
++             gfx::presentation::admit_display_present(std::max(presentAt, gfx::presentation::now_nanos()), always);
+     };
+     if (const uint64_t due = deadline(0); due != 0) {
+       gfx::presentation::record_drawing_start(static_cast<int64_t>(gfx::presentation::now_nanos()) -
+@@ -826,7 +826,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+         gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::Late);
+         continue;
+       }
+-      if (!admit(deadline(slot))) {
++      if (!admit(deadline(slot), false)) {
+         gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::NoRoom);
+         continue;
+       }
+@@ -842,7 +842,13 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+     const bool steadyNative = slots == 0 && gx::frame_interpolation_fps() == 0 && schedule.intervalNanos != 0;
+     const uint64_t nativeDeadline =
+         slots != 0 ? deadline(slots) : (steadyNative ? gfx::presentation::native_present_deadline(schedule) : 0);
+-    present(encoder, true, admit(nativeDeadline), nativeDeadline, steadyNative);
++    // Between inserted pictures the game's own one is always shown: the card has drawn it already, so leaving it
++    // out would save nothing.
++    const bool showNative = admit(nativeDeadline, slots != 0);
++    if (!showNative) {
++      gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::NoRoom);
++    }
++    present(encoder, true, showNative, nativeDeadline, steadyNative);
+ 
+     for (auto& callback : afterSubmitCallbacks) {
+       if (callback) {
+diff --git a/lib/gfx/display_waits.hpp b/lib/gfx/display_waits.hpp
+new file mode 100644
+index 0000000..358551b
+--- /dev/null
++++ b/lib/gfx/display_waits.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace aurora::gfx::presentation {
++
++// A present that has to wait for the screen usually means that the screen's queue is full: the pictures come
++// a little faster than it shows them. Leaving one out makes room, and the waits are over for many seconds.
++//
++// On a phone it can mean something else. The card needs nearly all the time there is between two pictures, so
++// every buffer of the screen is in use and each picture waits for one. Leaving a picture out does not end those
++// waits. It takes away the one that was in reserve, so that the next small delay shows, and the picture after it
++// waits just the same.
++//
++// So this learns what the waits mean from what leaving a picture out did. If they went on, they do not count
++// for ten seconds, then for twenty, and so on up to about five minutes. A picture that really comes too late is
++// left out all the same, because by then the next one is due (aurora.cpp).
++class DisplayWaits {
++public:
++  // A present waited long for the screen. Whether to leave the next picture out for it.
++  bool leave_one_out(uint64_t nowNanos) noexcept {
++    if (nowNanos < m_notUntil) {
++      return false;
++    }
++    if (m_leftOutAt != 0 && nowNanos - m_leftOutAt < WentOnNanos) {
++      m_notFor = std::clamp(m_notFor * 2, ShortestNanos, LongestNanos);
++      m_notUntil = nowNanos + m_notFor;
++      m_leftOutAt = 0;
++      return false;
++    }
++    if (m_leftOutAt != 0) {
++      m_notFor = 0; // the last one ended them
++    }
++    m_leftOutAt = nowNanos;
++    return true;
++  }
++
++private:
++  // Waits this soon after a picture was left out are still the same ones. A screen that shows 59.94 pictures a
++  // second needs one left out every 16 seconds.
++  static constexpr uint64_t WentOnNanos = 4'000'000'000;
++  static constexpr uint64_t ShortestNanos = 10'000'000'000;
++  static constexpr uint64_t LongestNanos = 320'000'000'000;
++
++  uint64_t m_leftOutAt = 0; // for the last wait that counted; 0 once it proved useless
++  uint64_t m_notFor = 0;
++  uint64_t m_notUntil = 0;
++};
++
++} // namespace aurora::gfx::presentation
+diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
+index 7aa7abd..af1769d 100644
+--- a/lib/gfx/presentation.cpp
++++ b/lib/gfx/presentation.cpp
+@@ -1,5 +1,6 @@
+ #include "presentation.hpp"
+ 
++#include "display_waits.hpp"
+ #include "render_worker.hpp"
+ #include "resources.hpp"
+ #include "../gx/frame_interpolation.hpp"
+@@ -63,8 +64,11 @@ std::atomic_bool g_producerPaced = true;
+ // Display present budget in refresh periods. The cap and the admit threshold absorb frame jitter.
+ constexpr double MaxDisplayCredit = 2.0;
+ constexpr double AdmitDisplayCredit = 0.75;
++// As far as it goes into debt for pictures that are shown whatever it says.
++constexpr double MinDisplayCredit = -1.0;
+ double g_displayCredit = MaxDisplayCredit;
+ uint64_t g_displayCreditAt = 0;
++DisplayWaits g_displayWaits;
+ 
+ // Native present offset (see native_present_deadline). Render worker only.
+ // Three seconds at 60 Hz: the game does a few ms of extra scene work about once a second, so the
+@@ -267,7 +271,7 @@ void report_native_ready(const Schedule& schedule, uint64_t readyNanos) noexcept
+                    : std::max(target, g_nativeOffsetNanos - std::min(g_nativeOffsetNanos, OffsetDecayNanos)));
+ }
+ 
+-bool admit_display_present(uint64_t atNanos) noexcept {
++bool admit_display_present(uint64_t atNanos, bool always) noexcept {
+   const uint64_t period = window::refresh_period_nanos();
+   if (period == 0) {
+     return true;
+@@ -277,17 +281,16 @@ bool admit_display_present(uint64_t atNanos) noexcept {
+   }
+   g_displayCreditAt = std::max(g_displayCreditAt, atNanos);
+   g_displayCredit = std::min(g_displayCredit, MaxDisplayCredit);
+-  if (g_displayCredit < AdmitDisplayCredit) {
++  if (g_displayCredit < AdmitDisplayCredit && !always) {
+     return false;
+   }
+-  g_displayCredit -= 1.0;
++  g_displayCredit = std::max(g_displayCredit - 1.0, MinDisplayCredit);
+   return true;
+ }
+ 
+ void report_display_present_wait(uint64_t waitNanos) noexcept {
+-  // A present that waited for a vblank means the display queue is full.
+   const uint64_t period = window::refresh_period_nanos();
+-  if (period != 0 && waitNanos > period / 2) {
++  if (period != 0 && waitNanos > period / 2 && g_displayWaits.leave_one_out(now_nanos())) {
+     // Hold off for a full period before the next admit.
+     g_displayCredit = std::min(g_displayCredit, AdmitDisplayCredit - 1.0);
+   }
+diff --git a/lib/gfx/presentation.hpp b/lib/gfx/presentation.hpp
+index c3608ea..641fa95 100644
+--- a/lib/gfx/presentation.hpp
++++ b/lib/gfx/presentation.hpp
+@@ -36,9 +36,10 @@ void report_native_ready(const Schedule& schedule, uint64_t readyNanos) noexcept
+ bool producer_paced() noexcept;
+ 
+ // Paces presents in blocking present modes to the display refresh so surplus frames are dropped
+-// instead of stalling the producer. Render worker only.
+-bool admit_display_present(uint64_t atNanos) noexcept;
+-// Reports how long acquiring and presenting the surface blocked.
++// instead of stalling the producer. Render worker only. `always` is for a picture that is shown
++// whatever the budget says; the next one makes up for it.
++bool admit_display_present(uint64_t atNanos, bool always = false) noexcept;
++// Reports how long acquiring and presenting the surface blocked (see display_waits.hpp).
+ void report_display_present_wait(uint64_t waitNanos) noexcept;
+ // Whether the display refreshes fast enough to show frames between native frames `intervalNanos` apart.
+ bool display_shows_interpolation(uint64_t intervalNanos) noexcept;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -105,6 +105,11 @@
+ target_compile_definitions(os_time_tests PRIVATE AURORA TARGET_PC=1)
+ target_link_libraries(os_time_tests PRIVATE fmt::fmt gtest gtest_main)
+ gtest_discover_tests(os_time_tests)
++
++add_executable(display_waits_tests display_waits_test.cpp)
++target_include_directories(display_waits_tests PRIVATE ../lib)
++target_link_libraries(display_waits_tests PRIVATE gtest gtest_main)
++gtest_discover_tests(display_waits_tests)
+ 
+ if (AURORA_ENABLE_GX)
+   # GX FIFO round-trip tests
+diff --git a/tests/display_waits_test.cpp b/tests/display_waits_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/display_waits_test.cpp
+@@ -0,0 +1,63 @@
++#include "gfx/display_waits.hpp"
++
++#include <gtest/gtest.h>
++
++#include <cstdint>
++
++using aurora::gfx::presentation::DisplayWaits;
++
++namespace {
++constexpr uint64_t Second = 1'000'000'000;
++constexpr uint64_t Start = 1000 * Second;
++
++// How many pictures are left out while a wait comes every `everyNanos`, over `seconds`.
++int left_out(DisplayWaits& waits, uint64_t from, uint64_t seconds, uint64_t everyNanos) {
++  int count = 0;
++  for (uint64_t at = from; at < from + seconds * Second; at += everyNanos) {
++    count += waits.leave_one_out(at) ? 1 : 0;
++  }
++  return count;
++}
++} // namespace
++
++// A screen a little slower than the pictures: each one left out makes room for many seconds, so all count.
++TEST(DisplayWaits, AScreenALittleSlowerGetsRoomEveryTime) {
++  DisplayWaits waits;
++  for (uint64_t i = 0; i < 20; ++i) {
++    EXPECT_TRUE(waits.leave_one_out(Start + i * 16 * Second)) << i;
++  }
++}
++
++// A phone whose card is slowed down to just what the game needs: the waits never end, so they stop counting.
++TEST(DisplayWaits, WaitsThatGoOnStopCounting) {
++  DisplayWaits waits;
++  EXPECT_TRUE(waits.leave_one_out(Start));
++  EXPECT_FALSE(waits.leave_one_out(Start + Second / 5));
++  EXPECT_FALSE(waits.leave_one_out(Start + 9 * Second));
++}
++
++// Over ten minutes of waits in every picture only a few are left out to find out again.
++TEST(DisplayWaits, AsksAgainLessAndLess) {
++  DisplayWaits waits;
++  const int first = left_out(waits, Start, 60, Second / 60);
++  EXPECT_LE(first, 3);
++  EXPECT_GE(first, 1);
++  EXPECT_LE(left_out(waits, Start + 60 * Second, 540, Second / 60), 4);
++}
++
++// One hiccup a second, as the game's own, is the same thing: leaving one out for each would lose one a second.
++TEST(DisplayWaits, OneASecondDoesNotCountEither) {
++  DisplayWaits waits;
++  EXPECT_LE(left_out(waits, Start, 60, Second), 3);
++}
++
++// Once leaving one out ends them again, every wait counts as at first.
++TEST(DisplayWaits, CountsAgainOnceItHelps) {
++  DisplayWaits waits;
++  left_out(waits, Start, 5, Second / 60); // a while of waits: they stop counting
++  EXPECT_TRUE(waits.leave_one_out(Start + 60 * Second));
++  EXPECT_TRUE(waits.leave_one_out(Start + 76 * Second));
++  EXPECT_FALSE(waits.leave_one_out(Start + 77 * Second)); // they go on: not for ten seconds, as the first time
++  EXPECT_FALSE(waits.leave_one_out(Start + 86 * Second));
++  EXPECT_TRUE(waits.leave_one_out(Start + 88 * Second));
++}

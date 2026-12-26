@@ -545,6 +545,17 @@ explícita en lugar de tramos:
   copia grande lleva tres segundos sin que nadie la lea, solo se hace una de cada
   ocho (`copy_goes_unread`, en `lib/gx/texture.cpp`). El día que algo la lea encuentra
   una de hace un cuarto de segundo cuando mucho, y nada más en ese primer cuadro.
+- `patches/wiicompiled/aurora-display-waits.patch`: cuando una imagen tiene que esperar a
+  que la pantalla le haga lugar, aurora deja fuera la siguiente, porque lo normal es que
+  lleguen un poco más rápido de lo que la pantalla las muestra. En un teléfono puede ser
+  otra cosa: a la tarjeta gráfica se le va casi todo el tiempo que hay entre dos imágenes,
+  todos los lugares de la pantalla están ocupados siempre y cada imagen espera el suyo.
+  Ahí dejar una fuera no quita las esperas; quita la imagen que había de reserva, y la
+  siguiente espera igual. En una AYN Thor, con 60 FPS elegidos y la cámara libre, se
+  veían 42 a 3x y 55 a 2x. Ahora se aprende de lo que pasó al dejar una fuera
+  (`DisplayWaits`, en `lib/gfx/display_waits.hpp`): si las esperas siguieron, dejan de
+  contar un rato. Y la imagen propia del juego se muestra siempre cuando hay insertadas:
+  la tarjeta ya la dibujó.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1538,6 +1549,17 @@ instead of stretches:
   gone three seconds without anybody reading it, only one in eight is made
   (`copy_goes_unread`, in `lib/gx/texture.cpp`). The day something reads it, what it
   finds is a quarter of a second old at most, and just for that first frame.
+- `patches/wiicompiled/aurora-display-waits.patch`: when a picture has to wait for the
+  screen to make room for it, aurora leaves the next one out, because as a rule they come
+  a little faster than the screen shows them. On a phone it can be another matter: the
+  graphics card needs nearly all the time there is between two pictures, every place on
+  the screen is taken all the time, and each picture waits for its own. Leaving one out
+  does not end the waits there; it takes away the picture that was in reserve, and the
+  next one waits just the same. On an AYN Thor, with 60 FPS chosen and the free
+  camera, that left 42 at 3x and 55 at 2x. Now it learns from what leaving one out did
+  (`DisplayWaits`, in `lib/gfx/display_waits.hpp`): if the waits went on, they do not
+  count for a while. And the game's own picture is always shown between inserted ones:
+  the card has already drawn it.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the
