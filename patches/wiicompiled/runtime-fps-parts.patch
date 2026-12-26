@@ -1,0 +1,218 @@
+diff --git a/runtime/include/thread_load.h b/runtime/include/thread_load.h
+index 1033999..a6d4a6f 100644
+--- a/runtime/include/thread_load.h
++++ b/runtime/include/thread_load.h
+@@ -10,7 +10,7 @@
+ //   the FIFO thread    turns those commands into work for the graphics card (aurora's FIFO
+ //                      processor);
+ //   the render thread  hands that work to the graphics card and shows the frame (aurora's render
+-//                      worker; its time includes waiting for the card).
++//                      worker; its waits for the screen are told apart).
+ // A thread's busy time is the time it was not waiting for one of the others or for the display. The
+ // one whose busy time per frame is close to the time a frame takes is the one to look at. The line
+ // also tells how long the game thread waited for the GX work (the GX thread catching up, or the
+@@ -44,6 +44,8 @@ struct Load {
+     double gx = 0.0, gxRenderWait = 0.0;
+     double fifo = 0.0;
+     double render = 0.0;
++    // What the render thread waits for: the screen, the second screen, and the moment a picture is due.
++    double screenWait = 0.0, secondScreenWait = 0.0, dueWait = 0.0;
+ };
+ // The load of the last second, for the FPS counter's details; nothing before the first one is over. It is
+ // only worked out while somebody asks for it.
+@@ -51,6 +53,8 @@ bool LastSecond(Load& load) noexcept;
+ // How fast the processor's cores go and their top speed, in GHz, read once a second; empty where a game
+ // cannot read it.
+ std::string CoresNow();
++// The same for the graphics card: how busy it is and its clock. Only an Adreno's, where the device allows it.
++std::string CardNow();
+ 
+ // Counts the time until it goes out of scope as the game thread waiting for the GX work.
+ class GxWaitScope {
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 44c8e85..8c69e75 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2257,12 +2257,14 @@ void DrawSaveStateNotice() {
+     ImGui::End();
+ }
+ 
+-// Under the FPS counter, what the last second took and what held it back: what to look at, or to take a
+-// picture of, when the game does not reach the frame rate it was asked for.
+-void DrawFpsDetails(double refreshRate) {
++// The FPS counter with details: what the last second took and what held it back. It is what to look at, or to
++// take a picture of, when the game does not reach the frame rate it was asked for. The FPS are of that same
++// second too, so that everything on it goes together.
++void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
+     static Clock::time_point s_readAt{};
+     static AuroraPictureTimes s_before{};
+     static AuroraPictureTimes s_shown{};  // of the last second: the totals are what changed in it
++    static double s_framesPerSecond = 0.0;
+     const auto now = Clock::now();
+     if (now - s_readAt >= std::chrono::seconds(1)) {
+         AuroraPictureTimes times{};
+@@ -2274,12 +2276,15 @@ void DrawFpsDetails(double refreshRate) {
+         s_shown.insertedCardPictures -= s_before.insertedCardPictures;
+         s_shown.leftOutLate -= s_before.leftOutLate;
+         s_shown.leftOutNoRoom -= s_before.leftOutNoRoom;
++        s_shown.framesAlone -= s_before.framesAlone;
+         if (s_readAt == Clock::time_point{}) {
+             s_shown = {};
+         }
+         s_before = times;
+         s_readAt = now;
++        s_framesPerSecond = framesPerSecond;
+     }
++    ImGui::Text("FPS: %.1f", s_framesPerSecond);
+     const auto average = [](uint64_t nanos, uint64_t pictures) {
+         return pictures != 0 ? static_cast<double>(nanos) / 1e6 / static_cast<double>(pictures) : 0.0;
+     };
+@@ -2296,12 +2301,18 @@ void DrawFpsDetails(double refreshRate) {
+     } else {
+         ImGui::TextUnformatted("card not timed");
+     }
++    if (const std::string card = ThreadLoad::CardNow(); !card.empty()) {
++        ImGui::Text("card %s", card.c_str());
++    }
+     ImGui::Text("busy: game %.1f, GX %.1f", load.game, load.gx);
+     ImGui::Text("      FIFO %.1f, drawing %.1f", load.fifo, load.render);
+     ImGui::Text("waits: game %.1f, GX %.1f", load.gameGxWait, load.gxRenderWait);
++    ImGui::Text("       screen %.1f + %.1f, due %.1f", load.screenWait, load.secondScreenWait, load.dueWait);
+     if (g_frameInterpolationMode != 0) {
+-        ImGui::Text("left out: %llu late, %llu no room", static_cast<unsigned long long>(s_shown.leftOutLate),
+-                    static_cast<unsigned long long>(s_shown.leftOutNoRoom));
++        ImGui::Text("left out: %llu late, %llu no room, %llu alone",
++                    static_cast<unsigned long long>(s_shown.leftOutLate),
++                    static_cast<unsigned long long>(s_shown.leftOutNoRoom),
++                    static_cast<unsigned long long>(s_shown.framesAlone));
+         ImGui::Text("starts at %+.1f ms, worst %+.1f", s_shown.startMs, s_shown.worstStartMs);
+     }
+     const ImGuiIO& io = ImGui::GetIO();
+@@ -2312,6 +2323,17 @@ void DrawFpsDetails(double refreshRate) {
+     if (!cores.empty()) {
+         ImGui::Text("cores %s", cores.c_str());
+     }
++    // One picture of that second, pass by pass: the ones the card takes longest with.
++    AuroraPictureParts parts{};
++    std::array<AuroraPassTime, 5> longest{};
++    aurora_get_picture_parts(&parts, longest.data(), static_cast<uint32_t>(longest.size()));
++    if (parts.passes != 0) {
++        ImGui::Text("a picture: %u passes, %.1f ms, idle %.1f", parts.passes, parts.workMs, parts.idleMs);
++        for (size_t i = 0; i < std::min<size_t>(longest.size(), parts.passes); ++i) {
++            ImGui::Text(" %u: %ux%u, %u draws, %.1f", longest[i].number, longest[i].width, longest[i].height,
++                        longest[i].draws, longest[i].ms);
++        }
++    }
+ }
+ 
+ void DrawFpsOverlay() {
+@@ -2347,7 +2369,11 @@ void DrawFpsOverlay() {
+         } else if (showFps) {
+             // Present timing includes the additional frames produced by
+             // interpolation, so this remains the actual displayed FPS.
+-            ImGui::Text("FPS: %.1f", presentTiming.framesPerSecond);
++            if (g_fpsDetails) {
++                DrawFpsWithDetails(presentTiming.framesPerSecond, refreshRate);
++            } else {
++                ImGui::Text("FPS: %.1f", presentTiming.framesPerSecond);
++            }
+             // Replay-unsafe frames hold the presented cadence with duplicated
+             // slots, so the counter alone reads 180 while the motion on screen
+             // is 60 Hz. Surface the divergence instead of hiding it.
+@@ -2356,9 +2382,6 @@ void DrawFpsOverlay() {
+                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "Motion: %.1f",
+                                    presentTiming.effectiveFramesPerSecond);
+             }
+-            if (g_fpsDetails) {
+-                DrawFpsDetails(refreshRate);
+-            }
+         }
+         if (interpolationInactive) {
+             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f),
+diff --git a/runtime/src/thread_load.cpp b/runtime/src/thread_load.cpp
+index 60cadb5..b3151f0 100644
+--- a/runtime/src/thread_load.cpp
++++ b/runtime/src/thread_load.cpp
+@@ -65,6 +65,11 @@ Load Between(const Totals& before, const Totals& now, uint32_t frames) noexcept
+     const uint64_t gxRenderWait = since(now.aurora.producerWaitNanos, before.aurora.producerWaitNanos);
+     // The GX thread is busy while it is neither idle nor waiting for the render thread to make room.
+     const uint64_t gxAway = since(now.gxIdle, before.gxIdle) + gxRenderWait;
++    const uint64_t screenWait = since(now.aurora.renderScreenWaitNanos, before.aurora.renderScreenWaitNanos);
++    const uint64_t secondScreenWait =
++        since(now.aurora.renderSecondScreenWaitNanos, before.aurora.renderSecondScreenWaitNanos);
++    const uint64_t dueWait = since(now.aurora.renderDueWaitNanos, before.aurora.renderDueWaitNanos);
++    const uint64_t render = since(now.aurora.renderBusyNanos, before.aurora.renderBusyNanos);
+     return {
+         .frame = perFrame(wall),
+         .game = perFrame(since(wall, gameWait)),
+@@ -72,7 +77,10 @@ Load Between(const Totals& before, const Totals& now, uint32_t frames) noexcept
+         .gx = perFrame(since(wall, gxAway)),
+         .gxRenderWait = perFrame(gxRenderWait),
+         .fifo = perFrame(since(now.aurora.fifoBusyNanos, before.aurora.fifoBusyNanos)),
+-        .render = perFrame(since(now.aurora.renderBusyNanos, before.aurora.renderBusyNanos)),
++        .render = perFrame(since(render, screenWait + secondScreenWait + dueWait)),
++        .screenWait = perFrame(screenWait),
++        .secondScreenWait = perFrame(secondScreenWait),
++        .dueWait = perFrame(dueWait),
+     };
+ }
+ 
+@@ -238,6 +246,7 @@ void ReportProcessor() {
+ #else
+ void ReportProcessor() {}
+ std::string CoreClocks(bool = false) { return {}; }
++std::string CardClock() { return {}; }
+ #endif
+ 
+ // What the pictures cost the graphics card and why inserted ones were left out, since the last time.
+@@ -250,14 +259,15 @@ void ReportPictures() {
+     };
+     RT_LOGF("perf",
+             "pictures: the graphics card took %.1f ms with each of the game's and %.1f ms with each inserted one "
+-            "(0: not timed, see Show FPS with details); %llu inserted ones left out for starting late, %llu for lack of "
+-            "room on the screen; drawing starts %.1f ms after its time (%.1f at worst, in the last second)\n",
++            "(0: not timed, see Show FPS with details); %llu left out for starting late, %llu for lack of room on the "
++            "screen, %llu frames had none to insert; drawing starts %.1f ms after its time (%.1f at worst, in the last "
++            "second)\n",
+             average(now.cardNanos - s_before.cardNanos, now.cardPictures - s_before.cardPictures),
+             average(now.insertedCardNanos - s_before.insertedCardNanos,
+                     now.insertedCardPictures - s_before.insertedCardPictures),
+             static_cast<unsigned long long>(now.leftOutLate - s_before.leftOutLate),
+-            static_cast<unsigned long long>(now.leftOutNoRoom - s_before.leftOutNoRoom), now.startMs,
+-            now.worstStartMs);
++            static_cast<unsigned long long>(now.leftOutNoRoom - s_before.leftOutNoRoom),
++            static_cast<unsigned long long>(now.framesAlone - s_before.framesAlone), now.startMs, now.worstStartMs);
+     s_before = now;
+ }
+ 
+@@ -297,6 +307,16 @@ std::string CoresNow() {
+     return s_text;
+ }
+ 
++std::string CardNow() {
++    static Clock::time_point s_readAt{};
++    static std::string s_text;
++    if (const auto now = Clock::now(); now - s_readAt >= std::chrono::seconds(1)) {
++        s_readAt = now;
++        s_text = CardClock();
++    }
++    return s_text;
++}
++
+ void OnFramePresented() noexcept {
+     CountSecond();
+     static uint32_t s_frames = 0;
+@@ -313,9 +333,11 @@ void OnFramePresented() noexcept {
+     RT_LOGF("perf",
+             "last %u frames, %.1f ms each (%.1f FPS); busy per frame: game thread %.1f ms (and %.1f ms waiting "
+             "for the GX work), GX thread %.1f ms (and %.1f ms waiting for the render thread), FIFO thread %.1f ms, "
+-            "render thread %.1f ms\n",
++            "render thread %.1f ms (and %.1f ms waiting for the screen, %.1f for the second one, %.1f for a picture's "
++            "time)\n",
+             kReportFrames, load.frame, load.frame > 0.0 ? 1000.0 / load.frame : 0.0, load.game, load.gameGxWait,
+-            load.gx, load.gxRenderWait, load.fifo, load.render);
++            load.gx, load.gxRenderWait, load.fifo, load.render, load.screenWait, load.secondScreenWait,
++            load.dueWait);
+     ReportPictures();
+     ReportProcessor();
+ }
