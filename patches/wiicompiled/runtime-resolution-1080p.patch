@@ -17,3 +17,16 @@ index 8c69e75..e037faf 100644
      {"3x", 3.0f}, {"4x", 4.0f}, {"5x (4K)", 5.0f}, {"6x", 6.0f}, {"8x", 8.0f},
  }};
  
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index 5ac5a24..c16ccbc 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -170,7 +170,7 @@ inline std::string Trim(std::string_view text) {
+ }
+ 
+ inline bool IsSupportedResolutionMultiplier(float value) {
+-    static constexpr std::array values{0.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
++    static constexpr std::array values{0.0f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
+     return std::find(values.begin(), values.end(), value) != values.end();
+ }
+ 
