@@ -1,0 +1,243 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index d244a98..ba4a12c 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -832,9 +832,9 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+       gfx::presentation::record_drawing_start(static_cast<int64_t>(gfx::presentation::now_nanos()) -
+                                               static_cast<int64_t>(due));
+     }
++    gfx::presentation::frame_pictures_start(schedule.intervalNanos, groupSize);
+     for (uint32_t slot = 0; slot < slots; ++slot) {
+-      // A slot that would only show after the next one is due adds latency without motion.
+-      if (const uint64_t next = deadline(slot + 1); next != 0 && gfx::presentation::now_nanos() >= next) {
++      if (gfx::presentation::too_late_to_show(deadline(slot + 1))) {
+         gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::Late);
+         continue;
+       }
+diff --git a/lib/gfx/late_pictures.hpp b/lib/gfx/late_pictures.hpp
+new file mode 100644
+index 0000000..92d8a59
+--- /dev/null
++++ b/lib/gfx/late_pictures.hpp
+@@ -0,0 +1,48 @@
++#pragma once
++
++#include <cstdint>
++
++namespace aurora::gfx::presentation {
++
++// An inserted picture comes too late once the next one is due as well: shown, it would only push that one back. So
++// it is left out, and what is on the screen catches up with the game at once.
++//
++// But a game takes longer over some frames than over others, and now and then the pictures of one start late on a
++// device that has time to spare. Left out, each of those shows as a jump: a phone that draws 120 pictures a second
++// with ease stayed at 117. Drawn all the same, the late one and the ones after it wait their turn in the screen's
++// queue, which has one in reserve from then on, and the next slow frame is not seen at all.
++//
++// That takes a device that catches up. One that cannot draw as many as were chosen is late in every frame, and the
++// reserve would only make it later. So this goes by how many of the last frames had a late picture. It also takes a
++// screen with time for all of them: when some have to go anyway, the late ones go first.
++class LatePictures {
++public:
++  // The pictures of a frame are about to be drawn. `allFit`: the screen has time for every one of them.
++  void frame_starts(bool allFit) noexcept {
++    m_share += ((m_oneWasLate ? 1.0 : 0.0) - m_share) / Frames;
++    m_oneWasLate = false;
++    m_patient = allFit && m_share <= Few;
++  }
++
++  // Whether to leave a picture out, this long after the one that follows it was due (before that, below zero).
++  bool leave_out(int64_t afterNextNanos) noexcept {
++    m_oneWasLate = m_oneWasLate || afterNextNanos >= 0;
++    return afterNextNanos >= (m_patient ? PatienceNanos : 0);
++  }
++
++  // Whether the late ones are drawn too, so that the screen's queue has to have room for one more.
++  bool patient() const noexcept { return m_patient; }
++
++private:
++  // A picture of a 120 Hz screen: the reserve never delays what is seen by more than that.
++  static constexpr int64_t PatienceNanos = 8'500'000;
++  // Half a second of a 30 FPS game, and one frame in three.
++  static constexpr double Frames = 16.0;
++  static constexpr double Few = 0.34;
++
++  double m_share = 0.0;
++  bool m_oneWasLate = false;
++  bool m_patient = false;
++};
++
++} // namespace aurora::gfx::presentation
+diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
+index 80b4ace..889ab32 100644
+--- a/lib/gfx/presentation.cpp
++++ b/lib/gfx/presentation.cpp
+@@ -1,6 +1,7 @@
+ #include "presentation.hpp"
+ 
+ #include "display_waits.hpp"
++#include "late_pictures.hpp"
+ #include "render_worker.hpp"
+ #include "resources.hpp"
+ #include "screen_pictures.hpp"
+@@ -72,6 +73,7 @@ constexpr double MinDisplayCredit = -1.0;
+ double g_displayCredit = MaxDisplayCredit;
+ uint64_t g_displayCreditAt = 0;
+ DisplayWaits g_displayWaits;
++LatePictures g_latePictures;
+ 
+ // Native present offset (see native_present_deadline). Render worker only.
+ // Three seconds at 60 Hz: the game does a few ms of extra scene work about once a second, so the
+@@ -119,6 +121,17 @@ void record_present(bool duplicated, bool interpolated, uint64_t waitNanos, uint
+   ++g_totalPresentCount;
+ }
+ 
++void frame_pictures_start(uint64_t intervalNanos, uint32_t pictures) noexcept {
++  // A screen says 119.88 for 120.
++  const uint64_t refreshes = window::refresh_period_nanos() * pictures;
++  g_latePictures.frame_starts(pictures > 1 && refreshes * 50 <= intervalNanos * 51);
++}
++
++bool too_late_to_show(uint64_t nextDueNanos) noexcept {
++  return nextDueNanos != 0 &&
++         g_latePictures.leave_out(static_cast<int64_t>(now_nanos()) - static_cast<int64_t>(nextDueNanos));
++}
++
+ void record_skipped_slot(LeftOut why) noexcept {
+   (why == LeftOut::Late ? g_leftOutLate : g_leftOutNoRoom).fetch_add(1, std::memory_order_relaxed);
+ }
+@@ -286,7 +299,7 @@ bool admit_display_present(uint64_t atNanos, bool always) noexcept {
+     g_displayCredit += static_cast<double>(atNanos - g_displayCreditAt) / static_cast<double>(period);
+   }
+   g_displayCreditAt = std::max(g_displayCreditAt, atNanos);
+-  g_displayCredit = std::min(g_displayCredit, MaxDisplayCredit);
++  g_displayCredit = std::min(g_displayCredit, MaxDisplayCredit + (g_latePictures.patient() ? 1.0 : 0.0));
+   if (g_displayCredit < AdmitDisplayCredit && !always) {
+     return false;
+   }
+diff --git a/lib/gfx/presentation.hpp b/lib/gfx/presentation.hpp
+index 8fc37fa..7cbb3af 100644
+--- a/lib/gfx/presentation.hpp
++++ b/lib/gfx/presentation.hpp
+@@ -11,6 +11,11 @@ namespace aurora::gfx::presentation {
+ // than the native frame, and `waitNanos` how long acquiring and presenting the surface blocked.
+ void record_present(bool duplicated, bool interpolated = false, uint64_t waitNanos = 0, uint64_t deadlineNanos = 0,
+                     uint64_t readyNanos = 0, uint64_t wakeNanos = 0, uint64_t presentCallNanos = 0) noexcept;
++// The pictures of a frame are about to be drawn, `pictures` of them spread over `intervalNanos` (see late_pictures.hpp).
++// Render worker only.
++void frame_pictures_start(uint64_t intervalNanos, uint32_t pictures) noexcept;
++// Whether to leave an inserted picture out because the one after it is due already, at `nextDueNanos`. Render worker only.
++bool too_late_to_show(uint64_t nextDueNanos) noexcept;
+ // Counts an interpolated slot that was dropped instead of presented.
+ enum class LeftOut { Late, NoRoom };
+ void record_skipped_slot(LeftOut why) noexcept;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -110,6 +110,11 @@
+ target_include_directories(display_waits_tests PRIVATE ../lib)
+ target_link_libraries(display_waits_tests PRIVATE gtest gtest_main)
+ gtest_discover_tests(display_waits_tests)
++
++add_executable(late_pictures_tests late_pictures_test.cpp)
++target_include_directories(late_pictures_tests PRIVATE ../lib)
++target_link_libraries(late_pictures_tests PRIVATE gtest gtest_main)
++gtest_discover_tests(late_pictures_tests)
+ 
+ add_executable(screen_pictures_tests screen_pictures_test.cpp)
+ target_include_directories(screen_pictures_tests PRIVATE ../lib)
+diff --git a/tests/late_pictures_test.cpp b/tests/late_pictures_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/late_pictures_test.cpp
+@@ -0,0 +1,90 @@
++#include "gfx/late_pictures.hpp"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <cstdint>
++#include <functional>
++
++using aurora::gfx::presentation::LatePictures;
++
++namespace {
++// A 30 FPS game with four pictures for each frame, at 120 Hz.
++constexpr int Pictures = 4;
++constexpr double FrameMs = 1000.0 / 30.0;
++constexpr double PictureMs = FrameMs / Pictures;
++
++// How many pictures are left out in `frames` frames, when drawing one takes `drawMs` and the pictures of frame `n`
++// can start `startMs(n)` after the first of them is due.
++int left_out(LatePictures& late, int frames, double drawMs, const std::function<double(int)>& startMs,
++             bool allFit = true) {
++  int count = 0;
++  double now = 0.0;
++  for (int frame = 0; frame < frames; ++frame) {
++    const double due = frame * FrameMs;
++    now = std::max(now, due + startMs(frame));
++    late.frame_starts(allFit);
++    for (int picture = 0; picture < Pictures - 1; ++picture) {
++      const double nextDue = due + (picture + 1) * PictureMs;
++      if (late.leave_out(static_cast<int64_t>((now - nextDue) * 1e6))) {
++        ++count;
++        continue;
++      }
++      now = std::max(now + drawMs, due + picture * PictureMs);
++    }
++    now = std::max(now + drawMs, due + (Pictures - 1) * PictureMs); // the game's own one is always shown
++  }
++  return count;
++}
++
++double slow_once_in_ten(int frame) { return frame % 10 == 0 ? 11.7 : 2.2; }
++} // namespace
++
++// The AYN Thor with Vulkan: three frames a second start 12 ms late, and each used to show one picture less.
++TEST(LatePictures, ASlowFrameNowAndThenShowsAllOfThem) {
++  LatePictures late;
++  EXPECT_EQ(left_out(late, 300, 3.5, slow_once_in_ten), 0);
++}
++
++// The reserve is one picture and no more: after a real hitch some are left out, as many as it takes.
++TEST(LatePictures, AHitchIsNotMadeUpForInFull) {
++  LatePictures late;
++  const auto hitch = [](int frame) { return frame == 50 ? 30.0 : 2.2; };
++  const int count = left_out(late, 100, 3.5, hitch);
++  EXPECT_GE(count, 1);
++  EXPECT_LE(count, 2);
++}
++
++// One that needs 10 ms for a picture has time for three of them: it is late in every frame, so the late ones go at
++// once, as they always did.
++TEST(LatePictures, OneThatCannotKeepUpGetsNoReserve) {
++  LatePictures late;
++  left_out(late, 60, 10.0, [](int) { return 2.2; });
++  EXPECT_FALSE(late.patient());
++  EXPECT_TRUE(late.leave_out(0));
++}
++
++// It is patient again some time after the lack of time is over.
++TEST(LatePictures, KeepsUpAgain) {
++  LatePictures late;
++  left_out(late, 60, 10.0, [](int) { return 2.2; });
++  left_out(late, 60, 3.5, [](int) { return 2.2; });
++  EXPECT_TRUE(late.patient());
++}
++
++// 180 pictures a second at 144 Hz: some have to go anyway.
++TEST(LatePictures, AScreenWithoutTimeForAllOfThemGetsNoReserve) {
++  LatePictures late;
++  EXPECT_GT(left_out(late, 300, 3.5, slow_once_in_ten, false), 25);
++  EXPECT_FALSE(late.patient());
++}
++
++// A picture that is on time is never left out.
++TEST(LatePictures, OneInTimeIsShown) {
++  LatePictures late;
++  late.frame_starts(true);
++  EXPECT_FALSE(late.leave_out(-1));
++  late.frame_starts(false);
++  EXPECT_FALSE(late.leave_out(-1));
++  EXPECT_TRUE(late.leave_out(0));
++}

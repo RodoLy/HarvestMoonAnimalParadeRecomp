@@ -735,6 +735,13 @@ explícita en lugar de tramos:
   entero de imágenes, se hacen esas y no más (`pictures_for_screen`, en
   `lib/gfx/screen_pictures.hpp`): 120 a 120 Hz, 90 a 90 Hz y 60 a 60 Hz. En una pantalla que no es
   múltiplo del juego (144 Hz) y sin VSync se hacen las elegidas, como antes.
+- `patches/wiicompiled/aurora-late-pictures.patch`: un cuadro que empieza tarde ya no pierde una imagen
+  si el aparato va sobrado (`LatePictures`, en `lib/gfx/late_pictures.hpp`). Una imagen insertada a la
+  que ya se le pasó el momento se dejaba fuera, y eso se ve como un saltito. Ahora se muestra igual y
+  las que siguen esperan su turno en la cola de la pantalla, que desde ahí tiene una de reserva: el
+  siguiente cuadro lento ni se nota. Cuesta a lo más 8 ms de retraso. A un aparato que no alcanza a
+  dibujar las elegidas se le hace tarde en todos los cuadros; ahí la reserva solo lo retrasaría más, y no
+  la hay.
 - `patches/wiicompiled/runtime-screen-rate.patch`: F10 dice por qué no se ven los FPS elegidos
   cuando es por la pantalla (`ScreenRate`, en `runtime/include/screen_rate.h`). Bajo *Frame
   interpolation* aparece a cuántos Hz está y, si puede ir más rápido, que eso se elige en los
@@ -1933,6 +1940,12 @@ instead of stretches:
   frame, those are made and no more (`pictures_for_screen`, in `lib/gfx/screen_pictures.hpp`):
   120 at 120 Hz, 90 at 90 Hz and 60 at 60 Hz. On a screen that is no multiple of the game
   (144 Hz), and without VSync, the chosen ones are made, as before.
+- `patches/wiicompiled/aurora-late-pictures.patch`: a frame that starts late no longer loses a picture if
+  the device has time to spare (`LatePictures`, in `lib/gfx/late_pictures.hpp`). An inserted picture whose
+  moment had passed was left out, and that shows as a small jump. Now it is shown all the same, and the
+  ones after it wait their turn in the screen's queue, which has one in reserve from then on: the next
+  slow frame is not seen at all. It costs 8 ms of delay at the most. A device that cannot draw as many as
+  were chosen is late in every frame; there the reserve would only make it later, and there is none.
 - `patches/wiicompiled/runtime-screen-rate.patch`: F10 tells why the chosen FPS are not seen when it
   is because of the screen (`ScreenRate`, in `runtime/include/screen_rate.h`). Under *Frame
   interpolation* it says how many Hz it is at and, if it can go faster, that this is chosen in the
