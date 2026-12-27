@@ -766,6 +766,12 @@ explícita en lugar de tramos:
   Hz de la pantalla y si hay VSync. En Android la app le pide a la pantalla que vaya así de rápido
   (`ScreenRate.java`, `runtime/src/platform/android_screen_rate.cpp`). En una AYN Thor, con 120
   elegidos a 2x, se ven 118, con la tarjeta ocupada el 85 % a 615 de sus 680 MHz.
+- `patches/wiicompiled/aurora-screen-refresh.patch` y `patches/wiicompiled/runtime-screen-refresh.patch`:
+  en Android se mide a qué velocidad va de verdad la pantalla. Lo que dice es un número redondo, y una
+  AYN Thor dice 120 Hz y va a 117.7. Android avisa de cada refresco (`AChoreographer`), y con cuatro
+  segundos de avisos cada tres minutos se sabe la real (`lib/screen_refresh.cpp` y `RefreshMeasure`, en
+  `lib/refresh_measure.hpp`). Con esa se hacen las imágenes, y contra esa compara F10 los FPS: «FPS: 117.7
+  of 117.7» en vez de «of 120», que parecía que faltaba algo.
 - `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
   (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
   lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
@@ -1986,6 +1992,12 @@ instead of stretches:
   the screen's Hz and whether VSync is on. On Android the app asks the screen to go that fast
   (`ScreenRate.java`, `runtime/src/platform/android_screen_rate.cpp`). An AYN Thor shows 118 with
   120 chosen at 2x, with its graphics card busy 85 % of the time at 615 of its 680 MHz.
+- `patches/wiicompiled/aurora-screen-refresh.patch` and `patches/wiicompiled/runtime-screen-refresh.patch`:
+  on Android the real speed of the screen is measured. What it says is a round number, and an AYN Thor says
+  120 Hz and goes at 117.7. Android tells of each refresh (`AChoreographer`), and four seconds of that every
+  three minutes give the real one (`lib/screen_refresh.cpp`, and `RefreshMeasure` in
+  `lib/refresh_measure.hpp`). The pictures are made for that one, and F10 compares the FPS with it: "FPS:
+  117.7 of 117.7" instead of "of 120", which looked as if something was missing.
 - `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
   (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
   what the card takes with each picture, how much each thread works in a frame, the

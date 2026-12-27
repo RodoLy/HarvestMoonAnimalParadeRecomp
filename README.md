@@ -319,7 +319,9 @@ whichever your screen is, or *The window's* to match the window.
 **I chose 120 or 180 FPS and I still see 60.** The screen is at 60 Hz, and nobody sees more
 pictures than it shows. *Frame interpolation*, in *F10 > Graphics*, says how fast it goes and whether
 it can go faster. That is chosen in the system's display settings or, on a phone or a handheld, in its
-own. On Android the game asks for the faster speed by itself, but the device has the last word.
+own. On Android the game asks for the faster speed by itself, but the device has the last word. Some
+screens go a little slower than they say: an AYN Thor says 120 Hz and goes at 117.7, so 117.7 FPS is all
+of it.
 
 **With frame interpolation the counter stays under the chosen FPS in some areas.** In heavy
 areas, when a frame of the game is late there is no frame to insert for it. The game's speed

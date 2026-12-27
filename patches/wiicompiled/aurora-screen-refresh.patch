@@ -1,0 +1,466 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+index ae4c07d..322e4b2 100644
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -19,6 +19,8 @@ add_library(aurora_core STATIC
+         lib/io.cpp
+         lib/io.hpp
+         lib/logging.cpp
++        lib/screen_refresh.cpp
++        lib/screen_refresh.hpp
+         lib/system_info.cpp
+         lib/system_info.hpp
+         lib/thread.cpp
+diff --git a/include/aurora/aurora.h b/include/aurora/aurora.h
+index 0fb65e6..05f3e02 100644
+--- a/include/aurora/aurora.h
++++ b/include/aurora/aurora.h
+@@ -191,8 +191,11 @@ void aurora_set_pause_on_focus_lost(bool value);
+ void aurora_set_background_input(bool value);
+ void aurora_set_display_mode(AuroraDisplayMode mode);
+ AuroraDisplayMode aurora_get_display_mode();
+-// Refresh rate of the display showing the window in Hz, or 0 when unknown.
++// Refresh rate of the display showing the window in Hz, or 0 when unknown. On Android it is measured, and may take some
++// seconds to be the real one.
+ double aurora_get_display_refresh_rate();
++// The rate that the display says it has. An AYN Thor says 120 Hz and goes at 117.7.
++double aurora_get_display_stated_refresh_rate();
+ // False when the display is too slow to show interpolated frames, which are then dropped.
+ bool aurora_display_shows_interpolation();
+ // Whether each picture waits for the display (VSync). Some devices always do, whatever was asked for.
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index d45ae86..fe69b13 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -977,10 +977,11 @@ void aurora_set_display_mode(AuroraDisplayMode mode) { aurora::window::set_displ
+ 
+ AuroraDisplayMode aurora_get_display_mode() { return aurora::window::get_display_mode(); }
+ 
+-double aurora_get_display_refresh_rate() {
+-  const uint64_t period = aurora::window::refresh_period_nanos();
+-  return period != 0 ? 1e9 / static_cast<double>(period) : 0.0;
+-}
++static double times_a_second(uint64_t period) { return period != 0 ? 1e9 / static_cast<double>(period) : 0.0; }
++
++double aurora_get_display_refresh_rate() { return times_a_second(aurora::window::refresh_period_nanos()); }
++
++double aurora_get_display_stated_refresh_rate() { return times_a_second(aurora::window::stated_refresh_period_nanos()); }
+ 
+ void aurora_set_metalfx_spatial(bool enabled) {
+ #ifdef AURORA_ENABLE_GX
+diff --git a/lib/refresh_measure.hpp b/lib/refresh_measure.hpp
+new file mode 100644
+index 0000000..da07ed6
+--- /dev/null
++++ b/lib/refresh_measure.hpp
+@@ -0,0 +1,61 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++
++namespace aurora::window {
++
++// How long a screen really takes to refresh, from the moments when it did.
++//
++// What a screen says is a round number, and some are quite far from it: an AYN Thor says 120 Hz and goes at 117.7. A game
++// that makes 120 pictures a second for it throws two of them away every second, and each one shows as a small jump. A few
++// seconds of those moments give the real speed to one part in many thousands.
++class RefreshMeasure {
++public:
++  // `saysNanos`: how long a refresh takes by what the screen says.
++  explicit RefreshMeasure(uint64_t saysNanos) noexcept : m_says(static_cast<double>(saysNanos)) {}
++
++  // The screen refreshed at this moment. The ones in between may have been missed.
++  void refreshed(int64_t nanos) noexcept {
++    if (m_seen++ == 0) {
++      m_first = m_last = nanos;
++      return;
++    }
++    if (nanos <= m_last) {
++      return;
++    }
++    const double refreshes = static_cast<double>(nanos - m_last) / m_says;
++    const double whole = std::max(std::round(refreshes), 1.0);
++    m_odd += std::abs(refreshes - whole) > OddFrom * whole;
++    m_refreshes += whole;
++    m_last = nanos;
++  }
++
++  // Whether they go over a time long enough.
++  bool enough() const noexcept { return m_last - m_first >= LongNanos; }
++
++  // How long a refresh really takes, or 0 when they do not tell: too few, or not at the speed that the screen says, which
++  // it was still changing, or which the system keeps for others.
++  uint64_t period() const noexcept {
++    if (!enough() || m_odd * 20 > m_seen) {
++      return 0;
++    }
++    const double period = static_cast<double>(m_last - m_first) / m_refreshes;
++    return std::abs(period - m_says) <= m_says * FarFrom ? static_cast<uint64_t>(std::llround(period)) : 0;
++  }
++
++private:
++  static constexpr int64_t LongNanos = 4'000'000'000;
++  static constexpr double FarFrom = 0.03;
++  static constexpr double OddFrom = 0.1;
++
++  double m_says;
++  double m_refreshes = 0.0;
++  int64_t m_first = 0;
++  int64_t m_last = 0;
++  uint32_t m_seen = 0;
++  uint32_t m_odd = 0;
++};
++
++} // namespace aurora::window
+diff --git a/lib/screen_refresh.cpp b/lib/screen_refresh.cpp
+new file mode 100644
+index 0000000..eea65bc
+--- /dev/null
++++ b/lib/screen_refresh.cpp
+@@ -0,0 +1,171 @@
++#include "screen_refresh.hpp"
++
++#if defined(__ANDROID__)
++
++#include "internal.hpp"
++#include "refresh_measure.hpp"
++
++#include <android/choreographer.h>
++#include <android/looper.h>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdlib>
++#include <mutex>
++#include <thread>
++
++namespace aurora::window::screen_refresh {
++namespace {
++Module Log("aurora::window::screen_refresh");
++
++using Clock = std::chrono::steady_clock;
++using namespace std::chrono_literals;
++
++// A screen's speed moves a little as it warms up.
++constexpr auto Again = 3min;
++// It takes a moment to change to another one.
++constexpr auto AfterAChange = 1s;
++// The moments stop coming while the screen is off.
++constexpr auto LongestMeasure = 8s;
++// Before it looks again whether anyone asks.
++constexpr std::chrono::milliseconds LongestWait{5000};
++
++// The system tells of the refreshes on a thread that waits for them.
++class Watcher {
++public:
++  void keep(uint64_t says) noexcept {
++    m_askedAt.store(Clock::now(), std::memory_order_relaxed);
++    if (m_says.exchange(says, std::memory_order_relaxed) != says) {
++      m_real.store(0, std::memory_order_relaxed);
++      wake();
++    }
++    if (says != 0 && !m_thread.joinable()) {
++      m_thread = std::thread([this] { run(); });
++    }
++  }
++
++  void stop() noexcept {
++    m_stop.store(true, std::memory_order_relaxed);
++    wake();
++    if (m_thread.joinable()) {
++      m_thread.join();
++    }
++  }
++
++  uint64_t real() const noexcept { return m_real.load(std::memory_order_relaxed); }
++
++private:
++  struct Measuring {
++    RefreshMeasure measure;
++    AChoreographer* choreographer;
++    bool on = true;
++    bool waiting = false;
++  };
++
++  static void refreshed(int64_t nanos, void* data) {
++    auto& measuring = *static_cast<Measuring*>(data);
++    measuring.waiting = false;
++    if (measuring.on) {
++      measuring.measure.refreshed(nanos);
++      wait_for_next(measuring);
++    }
++  }
++
++  static void wait_for_next(Measuring& measuring) {
++    measuring.waiting = true;
++    AChoreographer_postFrameCallback64(measuring.choreographer, refreshed, &measuring);
++  }
++
++  void wake() noexcept {
++    std::lock_guard lock{m_mutex};
++    if (m_looper != nullptr) {
++      ALooper_wake(m_looper);
++    }
++  }
++
++  void run() {
++    {
++      std::lock_guard lock{m_mutex};
++      m_looper = ALooper_prepare(0);
++    }
++    AChoreographer* const choreographer = AChoreographer_getInstance();
++    uint64_t says = 0;
++    auto due = Clock::now();
++    while (choreographer != nullptr && !m_stop.load(std::memory_order_relaxed)) {
++      const auto now = Clock::now();
++      if (const uint64_t saysNow = m_says.load(std::memory_order_relaxed); saysNow != says) {
++        says = saysNow;
++        due = now + AfterAChange;
++      }
++      // Nobody asks while the game is in the background.
++      const bool asked = now - m_askedAt.load(std::memory_order_relaxed) < 1s;
++      if (says == 0 || now < due || !asked) {
++        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(due - now) + 1ms;
++        const auto wait = asked && says != 0 ? std::min(left, LongestWait) : LongestWait;
++        ALooper_pollOnce(static_cast<int>(wait.count()), nullptr, nullptr, nullptr);
++        continue;
++      }
++      measure(choreographer, says);
++      due = Clock::now() + Again;
++    }
++    std::lock_guard lock{m_mutex};
++    m_looper = nullptr;
++  }
++
++  void measure(AChoreographer* choreographer, uint64_t says) {
++    const auto usable = [&] {
++      return !m_stop.load(std::memory_order_relaxed) && m_says.load(std::memory_order_relaxed) == says;
++    };
++    Measuring measuring{.measure = RefreshMeasure{says}, .choreographer = choreographer};
++    wait_for_next(measuring);
++    for (const auto until = Clock::now() + LongestMeasure;
++         usable() && !measuring.measure.enough() && Clock::now() < until;) {
++      ALooper_pollOnce(100, nullptr, nullptr, nullptr);
++    }
++    const uint64_t period = measuring.measure.period();
++    // The one that is still to come looks at `measuring`.
++    measuring.on = false;
++    while (measuring.waiting && !m_stop.load(std::memory_order_relaxed)) {
++      ALooper_pollOnce(static_cast<int>(LongestWait.count()), nullptr, nullptr, nullptr);
++    }
++    if (period == 0 || !usable()) {
++      return;
++    }
++    if (const uint64_t before = m_real.exchange(period, std::memory_order_relaxed); before == 0) {
++      Log.info("the screen says {:.2f} Hz and goes at {:.2f}", 1e9 / static_cast<double>(says),
++               1e9 / static_cast<double>(period));
++    }
++  }
++
++  std::thread m_thread;
++  std::mutex m_mutex;
++  ALooper* m_looper = nullptr;
++  std::atomic<Clock::time_point> m_askedAt{};
++  std::atomic_uint64_t m_says{0};
++  std::atomic_uint64_t m_real{0};
++  std::atomic_bool m_stop{false};
++};
++
++// Never destroyed: a program that ends in a hurry leaves its thread where it is.
++Watcher& watcher() noexcept {
++  static auto* const s_watcher = new Watcher;
++  return *s_watcher;
++}
++} // namespace
++
++void keep_measured(uint64_t saysNanos) noexcept { watcher().keep(saysNanos); }
++void stop() noexcept { watcher().stop(); }
++uint64_t real_period_nanos() noexcept { return watcher().real(); }
++
++} // namespace aurora::window::screen_refresh
++
++#else
++
++namespace aurora::window::screen_refresh {
++void keep_measured(uint64_t) noexcept {}
++void stop() noexcept {}
++uint64_t real_period_nanos() noexcept { return 0; }
++} // namespace aurora::window::screen_refresh
++
++#endif
+diff --git a/lib/screen_refresh.hpp b/lib/screen_refresh.hpp
+new file mode 100644
+index 0000000..82d4985
+--- /dev/null
++++ b/lib/screen_refresh.hpp
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <cstdint>
++
++// How long the screen really takes to refresh, where the system tells the moment of each refresh (Android). What it says
++// elsewhere is right to a few parts in ten thousand. See refresh_measure.hpp.
++namespace aurora::window::screen_refresh {
++
++// Measures it now and then, for a few seconds each time, while this is called. `saysNanos` is how long a refresh takes by
++// what the screen says; once that changes, it is measured again. Main thread.
++void keep_measured(uint64_t saysNanos) noexcept;
++void stop() noexcept;
++
++// 0 while it is not known. Any thread.
++uint64_t real_period_nanos() noexcept;
++
++} // namespace aurora::window::screen_refresh
+diff --git a/lib/window.cpp b/lib/window.cpp
+index c4beb81..ab3beae 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -10,6 +10,7 @@
+ #include "input/router.hpp"
+ #include "input/sdl_input.hpp"
+ #include "internal.hpp"
++#include "screen_refresh.hpp"
+ 
+ #include <aurora/aurora.h>
+ #include <aurora/event.h>
+@@ -568,6 +569,7 @@ const AuroraEvent* poll_events() {
+       break;
+     }
+   }
++  screen_refresh::keep_measured(stated_refresh_period_nanos());
+   input::reconcile();
+   input::sdl::update_cursor();
+   update_mouse_pointer();
+@@ -712,6 +714,7 @@ bool initialize_event_watch() {
+ }
+ 
+ void shutdown() {
++  screen_refresh::stop();
+   SDL_RemoveEventWatch(lifecycle_event_watch, nullptr);
+   destroy_window();
+   TRY_WARN(SDL_EnableScreenSaver(), "Error enabling screensaver: {}", SDL_GetError());
+@@ -909,7 +912,12 @@ void set_display_mode(AuroraDisplayMode mode) {
+ 
+ AuroraDisplayMode get_display_mode() { return g_displayMode.load(std::memory_order_acquire); }
+ 
+-uint64_t refresh_period_nanos() noexcept { return g_refreshPeriodNanos.load(std::memory_order_relaxed); }
++uint64_t stated_refresh_period_nanos() noexcept { return g_refreshPeriodNanos.load(std::memory_order_relaxed); }
++
++uint64_t refresh_period_nanos() noexcept {
++  const uint64_t real = screen_refresh::real_period_nanos();
++  return real != 0 ? real : stated_refresh_period_nanos();
++}
+ 
+ void set_window_size(uint32_t width, uint32_t height) {
+   TRY_WARN(SDL_RestoreWindow(g_window), "Failed to un-maximize window: {}", SDL_GetError());
+diff --git a/lib/window.hpp b/lib/window.hpp
+index 182ff7a..e23a2b2 100644
+--- a/lib/window.hpp
++++ b/lib/window.hpp
+@@ -46,8 +46,11 @@ void set_fullscreen(bool fullscreen);
+ bool get_fullscreen();
+ void set_display_mode(AuroraDisplayMode mode);
+ AuroraDisplayMode get_display_mode();
+-// Refresh period of the display showing the window, or 0 when unknown.
++// Refresh period of the display showing the window, or 0 when unknown: the real one where it can be measured (see
++// screen_refresh.hpp), and otherwise what the display says.
+ uint64_t refresh_period_nanos() noexcept;
++// What the display says, whatever it really takes.
++uint64_t stated_refresh_period_nanos() noexcept;
+ void set_window_size(uint32_t width, uint32_t height);
+ void set_window_position(uint32_t x, uint32_t y);
+ void center_window();
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -115,6 +115,11 @@
+ target_include_directories(late_pictures_tests PRIVATE ../lib)
+ target_link_libraries(late_pictures_tests PRIVATE gtest gtest_main)
+ gtest_discover_tests(late_pictures_tests)
++
++add_executable(refresh_measure_tests refresh_measure_test.cpp)
++target_include_directories(refresh_measure_tests PRIVATE ../lib)
++target_link_libraries(refresh_measure_tests PRIVATE gtest gtest_main)
++gtest_discover_tests(refresh_measure_tests)
+ 
+ add_executable(picture_pace_tests picture_pace_test.cpp)
+ target_include_directories(picture_pace_tests PRIVATE ../lib)
+diff --git a/tests/refresh_measure_test.cpp b/tests/refresh_measure_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/refresh_measure_test.cpp
+@@ -0,0 +1,70 @@
++#include "refresh_measure.hpp"
++
++#include <gtest/gtest.h>
++
++#include <random>
++
++using aurora::window::RefreshMeasure;
++
++namespace {
++constexpr uint64_t Says120 = 8'333'333;
++
++// The moments of a screen that refreshes every `period` ns, told with a jitter of 40 us, one in `missed` missing.
++void refresh(RefreshMeasure& measure, double period, double seconds, int missed = 0, double from = 1e12) {
++  std::mt19937 random(7);
++  std::uniform_real_distribution<double> jitter(-40'000.0, 40'000.0);
++  const int count = static_cast<int>(seconds * 1e9 / period);
++  for (int i = 0; i < count; ++i) {
++    if (missed == 0 || i % missed != 0) {
++      measure.refreshed(static_cast<int64_t>(from + i * period + jitter(random)));
++    }
++  }
++}
++} // namespace
++
++TEST(RefreshMeasure, FindsTheSpeedOfAnAynThor) {
++  RefreshMeasure measure(Says120);
++  refresh(measure, 8'493'120.0, 4.1);
++  ASSERT_TRUE(measure.enough());
++  EXPECT_NEAR(static_cast<double>(measure.period()), 8'493'120.0, 300.0);
++}
++
++TEST(RefreshMeasure, MissedOnesDoNotMatter) {
++  RefreshMeasure measure(Says120);
++  refresh(measure, 8'493'120.0, 4.1, 5);
++  EXPECT_NEAR(static_cast<double>(measure.period()), 8'493'120.0, 300.0);
++}
++
++TEST(RefreshMeasure, NothingUntilThereIsEnough) {
++  RefreshMeasure measure(Says120);
++  EXPECT_EQ(measure.period(), 0u);
++  refresh(measure, 8'333'333.0, 2.0);
++  EXPECT_FALSE(measure.enough());
++  EXPECT_EQ(measure.period(), 0u);
++}
++
++// The system shows this program at half the speed, or the screen says one speed and goes at quite another.
++TEST(RefreshMeasure, AnotherSpeedIsNotAMistakeOfTheScreen) {
++  RefreshMeasure other(Says120);
++  refresh(other, 11'111'111.0, 4.1);
++  EXPECT_TRUE(other.enough());
++  EXPECT_EQ(other.period(), 0u);
++  RefreshMeasure slower(Says120);
++  refresh(slower, 8'800'000.0, 4.1);
++  EXPECT_EQ(slower.period(), 0u);
++}
++
++// A phone may tell a program only of every second refresh, to save battery.
++TEST(RefreshMeasure, EverySecondRefreshTellsTheSpeedToo) {
++  RefreshMeasure measure(Says120);
++  refresh(measure, 2 * 8'493'120.0, 4.1);
++  EXPECT_NEAR(static_cast<double>(measure.period()), 8'493'120.0, 300.0);
++}
++
++TEST(RefreshMeasure, ASpeedThatChangedInTheMiddleIsNotTaken) {
++  RefreshMeasure measure(16'666'667);
++  refresh(measure, 16'666'667.0, 1.0);
++  refresh(measure, 8'333'333.0, 3.2, 0, 1e12 + 1e9);
++  EXPECT_TRUE(measure.enough());
++  EXPECT_EQ(measure.period(), 0u);
++}

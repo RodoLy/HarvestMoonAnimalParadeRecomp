@@ -324,7 +324,9 @@ original. Sube la *Resolución* en Opciones del launcher (o en *F10 > Graphics*)
 **Elegí 120 o 180 FPS y sigo viendo 60.** La pantalla está a 60 Hz, y nadie ve más imágenes de las
 que ella muestra. *Frame interpolation*, en *F10 > Graphics*, dice a cuántos Hz va y si puede ir más
 rápido. Eso se elige en los ajustes de pantalla del sistema o, en un teléfono o una consola portátil,
-en los suyos. En Android el juego pide esa velocidad por su cuenta, pero el aparato decide.
+en los suyos. En Android el juego pide esa velocidad por su cuenta, pero el aparato decide. Hay
+pantallas que van un poco más lento de lo que dicen: una AYN Thor dice 120 Hz y va a 117.7, así que
+117.7 FPS es todo lo que da.
 
 **Con la interpolación, en algunas zonas el contador no llega a los FPS elegidos.** En zonas
 pesadas, cuando un cuadro del juego llega tarde no hay cuadro que meter para él. La velocidad
