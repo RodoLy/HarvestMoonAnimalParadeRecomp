@@ -728,6 +728,14 @@ explícita en lugar de tramos:
   (`record_interpolation_draw`), y sus copias para las imágenes intermedias se hacen con el
   primer dibujo que se ve (`stage_interpolation_draw`). Sus texturas y sus pipelines se siguen
   preparando, para que no falten cuando entra en la imagen.
+- `patches/wiicompiled/aurora-joined-pieces.patch`: las piezas de un modelo van en un solo dibujo. El
+  juego dibuja cada modelo en muchas piezas, casi siempre con la misma textura, los mismos colores y en
+  el mismo lugar. Las que lo tienen todo igual que la anterior ahora se juntan con ella: cada esquina
+  lleva en su número dónde empiezan los datos de su pieza (`push_corners` y `join_last_draw`, en
+  `lib/gx/command_processor.cpp`). En la granja se juntan 225 de 750, y mirando hacia el otro lado, 431
+  de unas 900. Con OpenGL ES, una AYN Thor pasó de 90 a 96 FPS. Las tarjetas Mali y PowerVR apartan
+  lugar para todos los números entre el más bajo y el más alto, así que con ellas cada pieza sigue por
+  su cuenta. Comparadas píxel por píxel, las imágenes son las mismas.
 - `patches/wiicompiled/aurora-even-pictures.patch`: en una pantalla más lenta que los FPS
   elegidos, lo que se mueve avanza parejo. Con 180 elegidos a 120 Hz aurora hacía seis imágenes
   por cuadro del juego, la pantalla dejaba fuera dos y lo que se mueve avanzaba a veces un sexto
@@ -1933,6 +1941,13 @@ instead of stretches:
   (`record_interpolation_draw`), and its copies for the inserted pictures are made with the
   first draw that is seen (`stage_interpolation_draw`). Its textures and its pipelines are
   still got ready, so that they are there when it comes into the picture.
+- `patches/wiicompiled/aurora-joined-pieces.patch`: the pieces of a model go in one draw. The game draws
+  each model in many pieces, nearly always with the same texture, the same colours and in the same place.
+  Those that have everything as the one before now join it: each corner has in its number where the data
+  of its piece starts (`push_corners` and `join_last_draw`, in `lib/gx/command_processor.cpp`). On the farm
+  225 of 750 join, and looking the other way 431 of some 900. With OpenGL ES, an AYN Thor went from 90 to
+  96 FPS. Mali and PowerVR cards make room for every number between the lowest and the highest, so there
+  each piece still goes by itself. Compared pixel by pixel, the pictures are the same.
 - `patches/wiicompiled/aurora-even-pictures.patch`: on a screen slower than the chosen FPS, what
   moves goes on evenly. With 180 chosen at 120 Hz aurora made six pictures for each frame of the
   game, the screen left two of them out, and what moves went on now by a sixth of a frame and now
