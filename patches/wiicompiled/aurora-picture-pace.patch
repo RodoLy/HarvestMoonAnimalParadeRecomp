@@ -1,0 +1,851 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index ba4a12c..d45ae86 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -810,19 +810,21 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+       }
+     };
+ 
+-    // Interpolated slots replay the frame with blended transforms and present between frames:
+-    // slot k of N+1 goes out at base + k * interval / (N + 1), the native frame last.
++    // Interpolated slots replay the frame with blended transforms and present between frames, each when its moment is due;
++    // what the frame's own commands draw comes last.
+     // A display no faster than the native frame rate cannot show them, so present native frames right away.
+     const bool screenShowsMore = gfx::presentation::display_shows_interpolation(schedule.intervalNanos);
+-    const uint32_t slots = screenShowsMore ? replay.slots : 0;
+-    if (screenShowsMore && slots == 0 && schedule.intervalNanos != 0 && gx::frame_interpolation_fps() != 0) {
++    const auto pictures = screenShowsMore ? replay.pictures : gfx::presentation::FramePictures{};
++    if (screenShowsMore && pictures.alone() && schedule.intervalNanos != 0 && gx::frame_interpolation_fps() != 0) {
+       gfx::presentation::record_frame_alone();
+     }
+-    const uint32_t groupSize = slots + 1;
+-    const auto deadline = [&](uint32_t slot) -> uint64_t {
+-      return slots != 0 && schedule.baseNanos != 0 && schedule.intervalNanos != 0
+-                 ? schedule.baseNanos + schedule.intervalNanos * slot / groupSize
+-                 : 0;
++    const uint32_t slots = pictures.count - 1;
++    const auto deadline = [&](uint32_t picture) -> uint64_t {
++      if (pictures.alone() || schedule.baseNanos == 0 || schedule.intervalNanos == 0) {
++        return 0;
++      }
++      const double after = static_cast<double>(schedule.intervalNanos) * pictures.due(picture);
++      return static_cast<uint64_t>(static_cast<int64_t>(schedule.baseNanos) + static_cast<int64_t>(after));
+     };
+     const auto admit = [&](uint64_t presentAt, bool always) {
+       return !blockingPresent ||
+@@ -832,7 +834,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+       gfx::presentation::record_drawing_start(static_cast<int64_t>(gfx::presentation::now_nanos()) -
+                                               static_cast<int64_t>(due));
+     }
+-    gfx::presentation::frame_pictures_start(schedule.intervalNanos, groupSize);
++    gfx::presentation::frame_pictures_start(schedule.intervalNanos, pictures);
+     for (uint32_t slot = 0; slot < slots; ++slot) {
+       if (gfx::presentation::too_late_to_show(deadline(slot + 1))) {
+         gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::Late);
+@@ -851,12 +853,12 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+     }
+     // Without interpolation the native frame holds a steady phase on the retrace grid. A frame that
+     // lost its slots while interpolation is on keeps presenting as soon as it is ready.
+-    const bool steadyNative = slots == 0 && gx::frame_interpolation_fps() == 0 && schedule.intervalNanos != 0;
++    const bool steadyNative = pictures.alone() && gx::frame_interpolation_fps() == 0 && schedule.intervalNanos != 0;
+     const uint64_t nativeDeadline =
+-        slots != 0 ? deadline(slots) : (steadyNative ? gfx::presentation::native_present_deadline(schedule) : 0);
++        steadyNative ? gfx::presentation::native_present_deadline(schedule) : deadline(slots);
+     // Between inserted pictures the game's own one is always shown: the card has drawn it already, so leaving it
+     // out would save nothing.
+-    const bool showNative = admit(nativeDeadline, slots != 0);
++    const bool showNative = admit(nativeDeadline, !pictures.alone());
+     if (!showNative) {
+       gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::NoRoom);
+     }
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 8917147..bce325d 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -789,11 +789,9 @@ void end_frame(EndFrameCallback callback) {
+   ++g_frameIndex;
+   // Interpolated copies are written into the mapped staging buffer, so this precedes the unmap.
+   gx::finalize_frame_interpolation();
+-  const uint32_t interpolationSlots =
+-      gx::has_interpolated_frame() && gx::frame_interpolation_replay_safe() ? gx::interpolated_frame_count() : 0;
+ 
+   const size_t stagingSlot = frame.stagingBuffer;
+-  render_worker::enqueue_end_frame(frameId, [frameSlot, stagingSlot, interpolationSlots,
++  render_worker::enqueue_end_frame(frameId, [frameSlot, stagingSlot, pictures = gx::frame_pictures(),
+                                              callback = std::move(callback)]() mutable {
+     auto& packet = g_framePackets[frameSlot];
+     g_stagingBuffers[stagingSlot].Unmap();
+@@ -811,7 +809,7 @@ void end_frame(EndFrameCallback callback) {
+     // Slots may be skipped, so the first one actually encoded uploads the textures.
+     bool texturesUploaded = false;
+     const InterpolationReplay replay{
+-        .slots = interpolationSlots,
++        .pictures = pictures,
+         .encode =
+             [&packet, &texturesUploaded](wgpu::CommandEncoder& cmd, uint32_t slot) {
+               if (!texturesUploaded) {
+diff --git a/lib/gfx/picture_pace.hpp b/lib/gfx/picture_pace.hpp
+new file mode 100644
+index 0000000..7c3c8d8
+--- /dev/null
++++ b/lib/gfx/picture_pace.hpp
+@@ -0,0 +1,94 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++
++namespace aurora::gfx::presentation {
++
++// The most pictures for each frame of the game: 180 a second for one of 30 FPS, 360 for one of 60.
++constexpr uint32_t MaxPicturesPerFrame = 6;
++
++// The moments of a frame of the game that are shown. 0 is the frame before it and 1 the frame itself.
++struct FramePictures {
++  std::array<float, MaxPicturesPerFrame> at{1.f};
++  uint32_t count = 1;
++  // How far apart they are, in the same measure.
++  float step = 1.f;
++  // At the pace of the screen: the last one may be a little before the frame itself.
++  bool paced = false;
++
++  // Whether the last one is not the frame itself.
++  bool ends_before_it() const noexcept { return at[count - 1] < 1.f; }
++  // Whether they are just the frame itself, as a game without inserted pictures shows it.
++  bool alone() const noexcept { return count == 1 && !paced; }
++
++  // When the one at `index` is due: how much of a frame after the first one can go out. At the pace of the screen that
++  // is half a picture later, because there the first one may be of any moment up to a whole picture into the frame.
++  float due(uint32_t index) const noexcept { return at[index] - step * (paced ? 0.5f : 1.f); }
++};
++
++// Chooses the pictures of each frame, all of them equally far apart: as many as the player chose or, when the screen
++// has no time for so many, as many as it has time for.
++//
++// That may not be a whole number for each frame. A screen of 90 or 120 Hz has time for three or four in each frame of a
++// 30 FPS game, but one of 144 Hz has it for 4.8, one of 75 Hz for 2.5, and an AYN Thor, which says 120 Hz and goes at
++// 117.7, for 3.93. With as many as go evenly, and those that do not fit left out, what moves jumps: twice a second on
++// the Thor and 36 times at 144 Hz. So there each picture is of the moment that the screen shows it at. Some frames have
++// one more than others, and everything moves by the same amount from each picture to the next.
++class PicturePace {
++public:
++  // `chosen`: how many the player chose for each frame. `room`: how many the screen has time for, or 0 if not known.
++  FramePictures next(uint32_t chosen, double room) noexcept {
++    chosen = std::clamp(chosen, 1u, MaxPicturesPerFrame);
++    if (const uint32_t whole = whole_number(chosen, room); whole != 0) {
++      m_next = 0.0;
++      return evenly(whole);
++    }
++    const double step = 1.0 / room;
++    FramePictures pictures{.count = 0, .step = static_cast<float>(step), .paced = true};
++    if (m_next <= 0.0 || m_next > step) {
++      m_next = step;
++    }
++    constexpr double Same = 1e-4; // of a frame: a few thousandths of a millisecond
++    for (; m_next <= 1.0 + Same && pictures.count < MaxPicturesPerFrame; m_next += step) {
++      pictures.at[pictures.count++] = m_next > 1.0 - Same ? 1.f : static_cast<float>(m_next);
++    }
++    m_next -= 1.0;
++    return pictures;
++  }
++
++  // The most that a frame gets.
++  static uint32_t most(uint32_t chosen, double room) noexcept {
++    chosen = std::clamp(chosen, 1u, MaxPicturesPerFrame);
++    const uint32_t whole = whole_number(chosen, room);
++    return whole != 0 ? whole : static_cast<uint32_t>(std::ceil(room));
++  }
++
++private:
++  static FramePictures evenly(uint32_t count) noexcept {
++    FramePictures pictures{.count = count, .step = 1.f / static_cast<float>(count)};
++    for (uint32_t i = 0; i < count; ++i) {
++      pictures.at[i] = i + 1 == count ? 1.f : static_cast<float>(i + 1) / static_cast<float>(count);
++    }
++    return pictures;
++  }
++
++  // How many each frame gets when all get the same, or 0 when the screen needs them at its own pace.
++  static uint32_t whole_number(uint32_t chosen, double room) noexcept {
++    // A game of 29.97 FPS on a screen of 60 or 120 Hz. This far off, one picture in a thousand is seen twice.
++    constexpr double Near = 0.0015;
++    // A screen that goes a little faster than what was chosen (61 Hz for 60 a second) gets one each time it refreshes.
++    constexpr double ALittleMore = 1.05;
++    if (room <= 0.0 || room >= chosen * ALittleMore || std::ceil(room) > MaxPicturesPerFrame) {
++      return chosen;
++    }
++    const double whole = std::max(std::round(room), 1.0);
++    return room < 1.0 || std::abs(room - whole) <= whole * Near ? static_cast<uint32_t>(whole) : 0;
++  }
++
++  double m_next = 0.0; // how far into the next frame its first picture is
++};
++
++} // namespace aurora::gfx::presentation
+diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
+index 889ab32..f1d4436 100644
+--- a/lib/gfx/presentation.cpp
++++ b/lib/gfx/presentation.cpp
+@@ -2,9 +2,9 @@
+ 
+ #include "display_waits.hpp"
+ #include "late_pictures.hpp"
++#include "picture_pace.hpp"
+ #include "render_worker.hpp"
+ #include "resources.hpp"
+-#include "screen_pictures.hpp"
+ #include "../gx/frame_interpolation.hpp"
+ #include "../internal.hpp"
+ #include "../webgpu/gpu_prof.hpp"
+@@ -74,6 +74,7 @@ double g_displayCredit = MaxDisplayCredit;
+ uint64_t g_displayCreditAt = 0;
+ DisplayWaits g_displayWaits;
+ LatePictures g_latePictures;
++PicturePace g_picturePace; // producer only
+ 
+ // Native present offset (see native_present_deadline). Render worker only.
+ // Three seconds at 60 Hz: the game does a few ms of extra scene work about once a second, so the
+@@ -121,10 +122,10 @@ void record_present(bool duplicated, bool interpolated, uint64_t waitNanos, uint
+   ++g_totalPresentCount;
+ }
+ 
+-void frame_pictures_start(uint64_t intervalNanos, uint32_t pictures) noexcept {
+-  // A screen says 119.88 for 120.
+-  const uint64_t refreshes = window::refresh_period_nanos() * pictures;
+-  g_latePictures.frame_starts(pictures > 1 && refreshes * 50 <= intervalNanos * 51);
++void frame_pictures_start(uint64_t intervalNanos, const FramePictures& pictures) noexcept {
++  // At its own pace the screen has time for all of them.
++  const uint64_t refreshes = window::refresh_period_nanos() * pictures.count;
++  g_latePictures.frame_starts(pictures.paced || (pictures.count > 1 && refreshes * 500 <= intervalNanos * 501));
+ }
+ 
+ bool too_late_to_show(uint64_t nextDueNanos) noexcept {
+@@ -320,14 +321,20 @@ bool display_shows_interpolation(uint64_t intervalNanos) noexcept {
+   return period == 0 || intervalNanos == 0 || period * 20 < intervalNanos * 19;
+ }
+ 
+-uint32_t pictures_per_frame(uint32_t wanted) noexcept {
+-  if (!g_presentsWait.load(std::memory_order_relaxed)) {
+-    return wanted;
++// How many pictures the screen has time for in a frame of the game; 0 when that is not known, or no picture waits for it.
++static double room_in_a_frame() noexcept {
++  const uint64_t frame = g_nativeIntervalNanos.load(std::memory_order_relaxed);
++  const uint64_t refresh = window::refresh_period_nanos();
++  if (frame == 0 || refresh == 0 || !g_presentsWait.load(std::memory_order_relaxed)) {
++    return 0.0;
+   }
+-  return pictures_for_screen(wanted, g_nativeIntervalNanos.load(std::memory_order_relaxed),
+-                             window::refresh_period_nanos());
++  return static_cast<double>(frame) / static_cast<double>(refresh);
+ }
+ 
++FramePictures next_frame_pictures(uint32_t chosen) noexcept { return g_picturePace.next(chosen, room_in_a_frame()); }
++
++uint32_t most_pictures_per_frame(uint32_t chosen) noexcept { return PicturePace::most(chosen, room_in_a_frame()); }
++
+ void set_presents_wait(bool wait) noexcept { g_presentsWait.store(wait, std::memory_order_relaxed); }
+ 
+ bool producer_paced() noexcept { return g_producerPaced.load(std::memory_order_acquire); }
+diff --git a/lib/gfx/presentation.hpp b/lib/gfx/presentation.hpp
+index 7cbb3af..647de31 100644
+--- a/lib/gfx/presentation.hpp
++++ b/lib/gfx/presentation.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include "picture_pace.hpp"
++
+ #include <aurora/gfx.h>
+ 
+ #include <cstddef>
+@@ -11,9 +13,8 @@ namespace aurora::gfx::presentation {
+ // than the native frame, and `waitNanos` how long acquiring and presenting the surface blocked.
+ void record_present(bool duplicated, bool interpolated = false, uint64_t waitNanos = 0, uint64_t deadlineNanos = 0,
+                     uint64_t readyNanos = 0, uint64_t wakeNanos = 0, uint64_t presentCallNanos = 0) noexcept;
+-// The pictures of a frame are about to be drawn, `pictures` of them spread over `intervalNanos` (see late_pictures.hpp).
+-// Render worker only.
+-void frame_pictures_start(uint64_t intervalNanos, uint32_t pictures) noexcept;
++// The pictures of a frame that lasts `intervalNanos` are about to be drawn (see late_pictures.hpp). Render worker only.
++void frame_pictures_start(uint64_t intervalNanos, const FramePictures& pictures) noexcept;
+ // Whether to leave an inserted picture out because the one after it is due already, at `nextDueNanos`. Render worker only.
+ bool too_late_to_show(uint64_t nextDueNanos) noexcept;
+ // Counts an interpolated slot that was dropped instead of presented.
+@@ -50,8 +51,10 @@ bool admit_display_present(uint64_t atNanos, bool always = false) noexcept;
+ void report_display_present_wait(uint64_t waitNanos) noexcept;
+ // Whether the display refreshes fast enough to show frames between native frames `intervalNanos` apart.
+ bool display_shows_interpolation(uint64_t intervalNanos) noexcept;
+-// How many pictures to make for each frame of the game out of the `wanted` ones (see screen_pictures.hpp).
+-uint32_t pictures_per_frame(uint32_t wanted) noexcept;
++// The pictures to show of the next frame, when the player chose `chosen` of them (see picture_pace.hpp). Producer only.
++FramePictures next_frame_pictures(uint32_t chosen) noexcept;
++// The most of them that a frame gets.
++uint32_t most_pictures_per_frame(uint32_t chosen) noexcept;
+ // Whether a present waits for the screen (VSync). Without it every picture is handed over, however many there are.
+ void set_presents_wait(bool wait) noexcept;
+ 
+diff --git a/lib/gfx/screen_pictures.hpp b/lib/gfx/screen_pictures.hpp
+deleted file mode 100644
+index cf76c11..0000000
+--- a/lib/gfx/screen_pictures.hpp
++++ /dev/null
+@@ -1,31 +0,0 @@
+-#pragma once
+-
+-#include <cmath>
+-#include <cstdint>
+-
+-namespace aurora::gfx::presentation {
+-
+-// How many pictures to show for each frame of the game, when the player chose `wanted` of them.
+-//
+-// A screen that cannot show them all leaves some out, and what moves no longer moves evenly. With six for each
+-// frame of a 30 FPS game (180 a second) at 120 Hz, one picture goes on by a sixth of a frame and the next by two;
+-// at 60 Hz, by anything from one to five. So when the screen has time for a whole number of pictures in each
+-// frame, that many are made, and each goes on by as much as the others.
+-//
+-// On a screen that is no multiple of the game (144 Hz) the chosen ones stay: it leaves few of them out, and fewer
+-// would not fit it any better.
+-inline uint32_t pictures_for_screen(uint32_t wanted, uint64_t frameNanos, uint64_t refreshNanos) noexcept {
+-  if (frameNanos == 0 || refreshNanos == 0) {
+-    return wanted; // not known
+-  }
+-  // A screen says 59.94 or 119.88 for 60 and 120.
+-  constexpr double Near = 0.02;
+-  const double room = static_cast<double>(frameNanos) / static_cast<double>(refreshNanos);
+-  const double whole = std::round(room);
+-  if (whole < 1.0 || whole >= static_cast<double>(wanted) || std::abs(room - whole) > whole * Near) {
+-    return wanted;
+-  }
+-  return static_cast<uint32_t>(whole);
+-}
+-
+-} // namespace aurora::gfx::presentation
+diff --git a/lib/gfx/types.hpp b/lib/gfx/types.hpp
+index 2dc045d..6fb1c64 100644
+--- a/lib/gfx/types.hpp
++++ b/lib/gfx/types.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "hash.hpp"
++#include "picture_pace.hpp"
+ #include "../internal.hpp"
+ #include "../webgpu/gpu.hpp"
+ 
+@@ -37,9 +38,10 @@ using webgpu::Viewport;
+ struct TextureRef;
+ using TextureHandle = std::shared_ptr<TextureRef>;
+ using AfterSubmitCallback = std::function<void()>;
+-// Re-encodes the frame for interpolated presentation slot `slot` into `cmd`.
++// The pictures to show of a frame. Its own commands draw the last one; `encode` puts the commands for one of those before
++// it, the inserted ones, into `cmd`.
+ struct InterpolationReplay {
+-  uint32_t slots = 0;
++  presentation::FramePictures pictures;
+   std::function<void(wgpu::CommandEncoder& cmd, uint32_t slot)> encode;
+ };
+ using EndFrameCallback =
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 546303b..f22f910 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1406,7 +1406,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
+     }
+     if (cache.interpRecorded) {
+       cache.interpLayout.sourceUniformData = sLastUniform.data();
+-      const auto ranges = stage_interpolation_draw(cache.interpTransform, cache.interpLayout);
++      const auto ranges = stage_interpolation_draw(cache.interpTransform, cache.interpLayout, cache.uniformRange);
+       if (ranges[0].size != 0) {
+         cache.interpUniformBase = ranges[0].offset;
+       }
+diff --git a/lib/gx/frame_interpolation.cpp b/lib/gx/frame_interpolation.cpp
+index 42e8734..4222df9 100644
+--- a/lib/gx/frame_interpolation.cpp
++++ b/lib/gx/frame_interpolation.cpp
+@@ -200,7 +200,8 @@ struct Quaternion {
+ 
+ struct PendingUniformInterpolation {
+   size_t currentTransformIndex = 0;
+-  // A copy of the draw's uniform block, staged when the draw was recorded.
++  // A copy of the draw's uniform block, staged when the draw was recorded, or the block itself (see
++  // stage_interpolation_draw).
+   uint8_t* uniformData = nullptr;
+   size_t projectionOffset = 0;
+   size_t positionOffset = 0;
+@@ -208,8 +209,7 @@ struct PendingUniformInterpolation {
+   size_t currentMatrix = 0;
+   size_t currentPlace = 0;
+   std::array<uint8_t, MaxPnMtx + MaxTexMtx> places{};
+-  uint32_t numerator = 0;
+-  uint32_t denominator = 1;
++  float weight = 1.f; // the moment of its picture, from the frame before (0) to this one (1)
+   bool indexedMatrices = false;
+ };
+ 
+@@ -293,10 +293,11 @@ std::atomic_bool s_hasInterpolatedFrame{false};
+ std::atomic_bool s_frameInterpolationReplaySafe{true};
+ uint32_t s_previousInterpolationFps = 0;
+ 
+-// Adaptive slot count: the target moves at most one step per pacing window, while
+-// s_activeInterpolationSamples is latched per frame and must not move mid-frame.
++// Adaptive slot count: the target moves at most one step per pacing window, while the pictures of a frame are latched
++// when it starts and must not change before its seal.
+ std::atomic_uint32_t s_interpolationSampleTarget{0};
+-std::atomic_uint32_t s_activeInterpolationSamples{0};
++gfx::presentation::FramePictures s_framePictures;
++std::atomic_uint32_t s_activeInterpolationSamples{0}; // how many of them are inserted, for the diagnostics
+ 
+ // Set when the producer already overran its retrace budget; the next seal then skips
+ // inserted slots for that one frame, which helps the late frame catch back up.
+@@ -310,17 +311,15 @@ constexpr uint32_t kPacingWindowFrames = 60; // ~1 second of guest frames
+ constexpr uint32_t kPacingReducePercent = 75;
+ constexpr uint32_t kPacingRestorePercent = 25;
+ 
+-// Slots inserted between two guest frames. One guest frame lasts one or two 60 Hz retraces, so the
+-// target frame rate shows targetFps * retraces / 60 frames in that time, one of them the guest's own,
+-// or as many as go evenly on a screen slower than that.
++// The pictures the player chose for each guest frame, its own included: one lasts one or two 60 Hz retraces.
++uint32_t chosen_pictures() noexcept {
++  return frame_interpolation_fps() * detail::g_guestRetracesPerFrame.load(std::memory_order_acquire) / 60;
++}
++
++// Slots inserted between two guest frames: as many as were chosen, or as many as the screen has time for.
+ uint32_t maximum_interpolation_samples() noexcept {
+-  const uint32_t targetFps = frame_interpolation_fps();
+-  if (targetFps == 0) {
+-    return 0;
+-  }
+-  const uint32_t retraces = detail::g_guestRetracesPerFrame.load(std::memory_order_acquire);
+-  const uint32_t framesShown = gfx::presentation::pictures_per_frame(targetFps * retraces / 60);
+-  return framesShown > 1 ? std::min(framesShown - 1, MaxInterpolatedFrames) : 0;
++  const uint32_t chosen = chosen_pictures();
++  return chosen > 1 ? std::min(gfx::presentation::most_pictures_per_frame(chosen) - 1, MaxInterpolatedFrames) : 0;
+ }
+ 
+ // The most slots at the last frame. Producer thread only.
+@@ -1125,13 +1124,14 @@ void begin_frame_interpolation() noexcept {
+     s_previousMaximumSamples = most;
+     restart_slot_count();
+   }
+-  // Latch the slot count for the frame starting here; see s_activeInterpolationSamples
+-  // for why it cannot move again until the seal.
+-  s_activeInterpolationSamples.store(
+-      recording ? std::min(s_interpolationSampleTarget.load(std::memory_order_acquire),
+-                           maximum_interpolation_samples())
+-                : 0,
+-      std::memory_order_release);
++  // Latch the pictures of the frame starting here: record_interpolation_draw stages exactly these for every draw.
++  s_framePictures = {};
++  if (const uint32_t slots = std::min(s_interpolationSampleTarget.load(std::memory_order_acquire),
++                                      maximum_interpolation_samples());
++      recording && slots != 0) {
++    s_framePictures = gfx::presentation::next_frame_pictures(std::min(slots + 1, chosen_pictures()));
++  }
++  s_activeInterpolationSamples.store(s_framePictures.count - 1, std::memory_order_release);
+   // Normally empty (finalize swapped and recycled); an aborted frame can leave
+   // entries behind, whose matrix blocks go back to the pool here.
+   recycle_transform_entries(s_currentFrameTransforms);
+@@ -1787,8 +1787,7 @@ void finalize_frame_interpolation() noexcept {
+         return;
+       }
+       const auto& previous = s_previousFrameTransforms[previousTransformIndex].transform;
+-      const float weight =
+-          static_cast<float>(task.numerator) / static_cast<float>(task.denominator);
++      const float weight = task.weight;
+       const auto interpolatedProjection = interpolate_projection(
+           prepared.ownPreviousProjection ? prepared.previousProjection : previous.projection, current.projection,
+           weight);
+@@ -1885,17 +1884,9 @@ void get_frame_interpolation_diagnostics(AuroraFrameInterpolationDiagnostics& di
+   diagnostics.lateSealDrops = s_diagLateSealDrops.load(std::memory_order_relaxed);
+ }
+ 
+-bool has_interpolated_frame() noexcept {
+-  return s_hasInterpolatedFrame.load(std::memory_order_acquire);
+-}
+-
+-uint32_t interpolated_frame_count() noexcept {
+-  if (!has_interpolated_frame()) {
+-    return 0;
+-  }
+-  // The count latched when this frame began recording, not the configured maximum:
+-  // record_interpolation_draw staged exactly this many ranges for every draw.
+-  return s_activeInterpolationSamples.load(std::memory_order_acquire);
++gfx::presentation::FramePictures frame_pictures() noexcept {
++  const bool interpolated = s_hasInterpolatedFrame.load(std::memory_order_acquire) && frame_interpolation_replay_safe();
++  return interpolated ? s_framePictures : gfx::presentation::FramePictures{};
+ }
+ 
+ void drop_pending_frame_interpolation_uniforms() noexcept {
+@@ -2044,8 +2035,9 @@ size_t record_interpolation_draw(const FrameInterpolationDrawIdentity& drawIdent
+   return currentTransformIndex;
+ }
+ 
+-std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
+-    size_t transform, const InterpolatedUniformLayout& uniformLayout) noexcept {
++std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(size_t transform,
++                                                                       const InterpolatedUniformLayout& uniformLayout,
++                                                                       const gfx::Range& own) noexcept {
+   std::array<gfx::Range, MaxInterpolatedFrames> interpolatedRanges{};
+   if (transform >= s_currentFrameTransforms.size()) {
+     return interpolatedRanges;
+@@ -2060,28 +2052,36 @@ std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
+   // replaying, so staging copies for the resumed suffix would only waste space.
+   // Interpolated copies multiply uniform usage; past the staging budget the draw just presents uninterpolated.
+   constexpr size_t UniformReserve = 2u << 20;
+-  const uint32_t sampleCount = s_activeInterpolationSamples.load(std::memory_order_acquire);
+-  if (frame_interpolation_replay_safe() && stageInterpolation &&
+-      gfx::uniform_space_available(uniformLayout.uniformSize, sampleCount, UniformReserve)) {
+-    for (uint32_t sample = 0; sample < sampleCount; ++sample) {
+-      auto [interpolatedBuffer, interpolatedRange] = gfx::map_uniform(uniformLayout.uniformSize);
+-      // Seeded now, from memory that is cheap to read; the seal only rewrites the transforms.
+-      std::memcpy(interpolatedBuffer.data(), uniformLayout.sourceUniformData, uniformLayout.uniformSize);
+-      s_pendingUniformInterpolations.push_back({
+-          .currentTransformIndex = transform,
+-          .uniformData = interpolatedBuffer.data(),
+-          .projectionOffset = uniformLayout.projectionOffset,
+-          .positionOffset = uniformLayout.positionOffset,
+-          .normalOffset = uniformLayout.normalOffset,
+-          .currentMatrix = uniformLayout.currentMatrix,
+-          .currentPlace = uniformLayout.currentPlace,
+-          .places = uniformLayout.places,
+-          .numerator = sample + 1,
+-          .denominator = sampleCount + 1,
+-          .indexedMatrices = uniformLayout.indexedMatrices,
+-      });
+-      interpolatedRanges[sample] = interpolatedRange;
+-    }
++  const auto& pictures = s_framePictures;
++  const uint32_t inserted = pictures.count - 1;
++  if (!frame_interpolation_replay_safe() || !stageInterpolation ||
++      !gfx::uniform_space_available(uniformLayout.uniformSize, inserted, UniformReserve)) {
++    return interpolatedRanges;
++  }
++  const auto interpolate_at_seal = [&](uint8_t* block, float weight) {
++    s_pendingUniformInterpolations.push_back({
++        .currentTransformIndex = transform,
++        .uniformData = block,
++        .projectionOffset = uniformLayout.projectionOffset,
++        .positionOffset = uniformLayout.positionOffset,
++        .normalOffset = uniformLayout.normalOffset,
++        .currentMatrix = uniformLayout.currentMatrix,
++        .currentPlace = uniformLayout.currentPlace,
++        .places = uniformLayout.places,
++        .weight = weight,
++        .indexedMatrices = uniformLayout.indexedMatrices,
++    });
++  };
++  for (uint32_t slot = 0; slot < inserted; ++slot) {
++    auto [interpolatedBuffer, interpolatedRange] = gfx::map_uniform(uniformLayout.uniformSize);
++    // Seeded now, from memory that is cheap to read; the seal only rewrites the transforms.
++    std::memcpy(interpolatedBuffer.data(), uniformLayout.sourceUniformData, uniformLayout.uniformSize);
++    interpolate_at_seal(interpolatedBuffer.data(), pictures.at[slot]);
++    interpolatedRanges[slot] = interpolatedRange;
++  }
++  // The frame's own block keeps the frame's transforms if it turns out that it cannot be interpolated.
++  if (pictures.ends_before_it()) {
++    interpolate_at_seal(gfx::mutable_uniform_data(own), pictures.at[inserted]);
+   }
+   return interpolatedRanges;
+ }
+diff --git a/lib/gx/frame_interpolation.hpp b/lib/gx/frame_interpolation.hpp
+index 48a5030..1d4f68e 100644
+--- a/lib/gx/frame_interpolation.hpp
++++ b/lib/gx/frame_interpolation.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include "gx.hpp"
+ 
++#include "../gfx/picture_pace.hpp"
+ #include "aurora/gfx.h"
+ 
+ #include <atomic>
+@@ -10,7 +11,7 @@
+ // guest frames by re-staging each perspective draw's uniform block with interpolated transforms.
+ namespace aurora::gx {
+ // 5 slots: a 60 Hz guest up to 360 FPS, a 30 Hz guest up to 180 FPS (30 * (5 + 1)).
+-constexpr uint32_t MaxInterpolatedFrames = 5;
++constexpr uint32_t MaxInterpolatedFrames = gfx::presentation::MaxPicturesPerFrame - 1;
+ 
+ // Identifies a draw across frames. `combined` includes the geometry signature and is exact, while
+ // `pipeline`/`texture` is the material-only fallback for meshes whose vertex data changes.
+@@ -81,8 +82,8 @@ void begin_frame_interpolation() noexcept;
+ void finalize_frame_interpolation() noexcept;
+ // Fills the observability snapshot behind aurora_get_frame_interpolation_diagnostics.
+ void get_frame_interpolation_diagnostics(AuroraFrameInterpolationDiagnostics& diagnostics) noexcept;
+-bool has_interpolated_frame() noexcept;
+-uint32_t interpolated_frame_count() noexcept;
++// The pictures to show of the frame that was just finalized: only itself when it could not be interpolated.
++gfx::presentation::FramePictures frame_pictures() noexcept;
+ void mark_frame_interpolation_replay_unsafe() noexcept;
+ // Drops the interpolation tasks staged into the currently mapped uniform range. Required of
+ // anything that unmaps or rotates that range before the frame is finalized.
+@@ -95,9 +96,11 @@ size_t record_interpolation_draw(const FrameInterpolationDrawIdentity& identity,
+                                  uint16_t usedPnMtxMask, const InterpolatedUniformLayout& uniformLayout) noexcept;
+ 
+ // Maps the intermediate copies of the uniform block of a draw that is seen, returning the mapped range per slot
+-// (empty when the draw has no counterpart).
+-std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
+-    size_t transform, const InterpolatedUniformLayout& uniformLayout) noexcept;
++// (empty when the draw has no counterpart). `own` is the block itself: the frame's own picture may be of a moment a little
++// before it (see picture_pace.hpp).
++std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(size_t transform,
++                                                                       const InterpolatedUniformLayout& uniformLayout,
++                                                                       const gfx::Range& own) noexcept;
+ 
+ // Folds a merged draw back into the snapshot of the draw it joined. aurora renders merged
+ // primitives through the first one's uniform block, so without this the merged-in bones tear.
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -116,10 +116,10 @@
+ target_link_libraries(late_pictures_tests PRIVATE gtest gtest_main)
+ gtest_discover_tests(late_pictures_tests)
+ 
+-add_executable(screen_pictures_tests screen_pictures_test.cpp)
+-target_include_directories(screen_pictures_tests PRIVATE ../lib)
+-target_link_libraries(screen_pictures_tests PRIVATE gtest gtest_main)
+-gtest_discover_tests(screen_pictures_tests)
++add_executable(picture_pace_tests picture_pace_test.cpp)
++target_include_directories(picture_pace_tests PRIVATE ../lib)
++target_link_libraries(picture_pace_tests PRIVATE gtest gtest_main)
++gtest_discover_tests(picture_pace_tests)
+ 
+ add_executable(gl_calls_tests
+   gl_calls_test.cpp
+diff --git a/tests/screen_pictures_test.cpp b/tests/screen_pictures_test.cpp
+deleted file mode 100644
+--- a/tests/screen_pictures_test.cpp
++++ /dev/null
+@@ -1,75 +0,0 @@
+-#include "gfx/screen_pictures.hpp"
+-
+-#include <gtest/gtest.h>
+-
+-#include <cmath>
+-#include <cstdint>
+-
+-using aurora::gfx::presentation::pictures_for_screen;
+-
+-namespace {
+-constexpr uint64_t Frame30 = 33'333'333; // of a game of 30 a second
+-constexpr uint64_t Frame25 = 40'000'000; // and of 25, at the 50 Hz of a European console
+-
+-uint64_t period(double hertz) { return static_cast<uint64_t>(std::llround(1e9 / hertz)); }
+-
+-// With this many pictures a second chosen, how many a screen of that speed is given.
+-uint32_t shown(uint32_t chosen, double hertz) { return pictures_for_screen(chosen / 30, Frame30, period(hertz)) * 30; }
+-} // namespace
+-
+-// The motion goes evenly on a screen slower than what was chosen.
+-TEST(ScreenPictures, ASlowerScreenGetsAsManyAsItShows) {
+-  EXPECT_EQ(shown(120, 60), 60u);
+-  EXPECT_EQ(shown(180, 60), 60u);
+-  EXPECT_EQ(shown(180, 120), 120u);
+-  EXPECT_EQ(shown(120, 90), 90u);
+-  EXPECT_EQ(shown(180, 90), 90u);
+-  EXPECT_EQ(shown(180, 150), 150u);
+-}
+-
+-TEST(ScreenPictures, AFastEnoughScreenGetsWhatWasChosen) {
+-  for (const double hertz : {60., 75., 120., 144., 240.}) {
+-    EXPECT_EQ(shown(60, hertz), 60u) << hertz;
+-  }
+-  EXPECT_EQ(shown(120, 120), 120u);
+-  EXPECT_EQ(shown(120, 144), 120u);
+-  EXPECT_EQ(shown(180, 180), 180u);
+-  EXPECT_EQ(shown(180, 240), 180u);
+-}
+-
+-// 59.94, 119.88 and the like, as many screens say.
+-TEST(ScreenPictures, NearlyTheSameSpeedIsTheSame) {
+-  EXPECT_EQ(shown(180, 59.94), 60u);
+-  EXPECT_EQ(shown(180, 119.88), 120u);
+-  EXPECT_EQ(shown(180, 119.79), 120u);
+-  EXPECT_EQ(shown(120, 60.000004), 60u);
+-}
+-
+-// Between two multiples of the game's speed the chosen ones stay.
+-TEST(ScreenPictures, AScreenThatIsNoMultipleKeepsThem) {
+-  EXPECT_EQ(shown(180, 144), 180u);
+-  EXPECT_EQ(shown(180, 165), 180u);
+-  EXPECT_EQ(shown(120, 75), 120u);
+-  EXPECT_EQ(shown(120, 100), 120u);
+-}
+-
+-TEST(ScreenPictures, AtTheSpeedOfAEuropeanConsole) {
+-  const auto pictures = [](uint32_t wanted, double hertz) { return pictures_for_screen(wanted, Frame25, period(hertz)); };
+-  EXPECT_EQ(pictures(6, 50), 2u);
+-  EXPECT_EQ(pictures(6, 100), 4u);
+-  EXPECT_EQ(pictures(4, 60), 4u); // 2.4 of them fit
+-}
+-
+-// Parts of the game that go at 60 a second, and a screen no faster than the game.
+-TEST(ScreenPictures, NeverLessThanTheGamesOwn) {
+-  EXPECT_EQ(pictures_for_screen(2, period(60), period(60)), 1u);
+-  EXPECT_EQ(pictures_for_screen(3, period(60), period(120)), 2u);
+-  EXPECT_EQ(pictures_for_screen(4, Frame30, period(30)), 1u);
+-  EXPECT_EQ(pictures_for_screen(4, Frame30, period(24)), 4u);
+-}
+-
+-TEST(ScreenPictures, WithNothingKnownItLeavesThemAsTheyAre) {
+-  EXPECT_EQ(pictures_for_screen(6, Frame30, 0), 6u);
+-  EXPECT_EQ(pictures_for_screen(6, 0, period(60)), 6u);
+-  EXPECT_EQ(pictures_for_screen(0, Frame30, period(60)), 0u);
+-}
+diff --git a/tests/picture_pace_test.cpp b/tests/picture_pace_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/picture_pace_test.cpp
+@@ -0,0 +1,138 @@
++#include "gfx/picture_pace.hpp"
++
++#include <gtest/gtest.h>
++
++#include <cmath>
++#include <vector>
++
++using aurora::gfx::presentation::FramePictures;
++using aurora::gfx::presentation::PicturePace;
++
++namespace {
++constexpr double FrameMs = 1001.0 / 30.0; // of a 30 FPS game
++
++double room(double hertz) { return FrameMs * hertz / 1000.0; }
++
++// The moments that are shown in `frames` frames, in frames since the first one.
++std::vector<double> shown(PicturePace& pace, uint32_t chosen, double hertz, int frames) {
++  std::vector<double> moments;
++  for (int frame = 0; frame < frames; ++frame) {
++    const FramePictures pictures = pace.next(chosen, room(hertz));
++    for (uint32_t i = 0; i < pictures.count; ++i) {
++      moments.push_back(frame + pictures.at[i]);
++    }
++  }
++  return moments;
++}
++
++void expect_even(const std::vector<double>& moments, double step) {
++  for (size_t i = 1; i < moments.size(); ++i) {
++    ASSERT_NEAR(moments[i] - moments[i - 1], step, 2e-4) << i;
++  }
++}
++} // namespace
++
++TEST(PicturePace, AsManyAsWereChosenWhenThereIsTime) {
++  PicturePace pace;
++  for (const double hertz : {120.0, 119.88, 143.98, 165.0, 240.0, 0.0}) { // 0: not known
++    const auto pictures = pace.next(4, room(hertz));
++    ASSERT_EQ(pictures.count, 4u) << hertz;
++    EXPECT_FALSE(pictures.paced);
++    EXPECT_FALSE(pictures.ends_before_it());
++    EXPECT_FLOAT_EQ(pictures.at[0], 0.25f);
++    EXPECT_FLOAT_EQ(pictures.at[1], 0.5f);
++    EXPECT_FLOAT_EQ(pictures.at[2], 0.75f);
++    EXPECT_FLOAT_EQ(pictures.at[3], 1.f);
++  }
++}
++
++TEST(PicturePace, AsManyAsTheScreenHasTimeForWhenTheyGoEvenly) {
++  PicturePace pace;
++  EXPECT_EQ(pace.next(6, room(120.0)).count, 4u);
++  EXPECT_EQ(pace.next(6, room(119.88)).count, 4u);
++  EXPECT_EQ(pace.next(4, room(90.0)).count, 3u);
++  EXPECT_EQ(pace.next(4, room(60.0)).count, 2u);
++  EXPECT_EQ(pace.next(2, room(59.94)).count, 2u);
++  EXPECT_EQ(pace.next(4, room(30.0)).count, 1u);
++  EXPECT_EQ(pace.next(1, room(120.0)).count, 1u);
++}
++
++// An AYN Thor: every picture is as far from the one before as the screen's are, and there are as many.
++TEST(PicturePace, FollowsAScreenThatIsNotAsFastAsItSays) {
++  PicturePace pace;
++  const auto moments = shown(pace, 4, 117.74, 300);
++  expect_even(moments, 1.0 / room(117.74));
++  EXPECT_NEAR(static_cast<double>(moments.size()) / (300 * FrameMs / 1000.0), 117.74, 0.2);
++}
++
++TEST(PicturePace, FollowsAScreenThatIsNoMultipleOfTheGame) {
++  for (const auto& [chosen, hertz] : std::vector<std::pair<uint32_t, double>>{
++           {2, 59.3}, {4, 75.0}, {4, 100.0}, {6, 144.0}, {6, 165.0}, {6, 175.0}, {2, 48.0}, {2, 61.0}, {4, 121.5}}) {
++    PicturePace pace;
++    const auto moments = shown(pace, chosen, hertz, 500);
++    expect_even(moments, 1.0 / room(hertz));
++    EXPECT_NEAR(static_cast<double>(moments.size()) / (500 * FrameMs / 1000.0), hertz, 0.2) << hertz;
++  }
++}
++
++TEST(PicturePace, TheMostAFrameGets) {
++  EXPECT_EQ(PicturePace::most(4, room(117.74)), 4u);
++  EXPECT_EQ(PicturePace::most(6, room(144.0)), 5u);
++  EXPECT_EQ(PicturePace::most(6, room(165.0)), 6u);
++  EXPECT_EQ(PicturePace::most(4, room(90.0)), 3u);
++  EXPECT_EQ(PicturePace::most(4, room(121.5)), 5u);
++  EXPECT_EQ(PicturePace::most(6, room(181.0)), 6u);
++  EXPECT_EQ(PicturePace::most(4, room(240.0)), 4u);
++  EXPECT_EQ(PicturePace::most(4, 0.0), 4u);
++  for (const double hertz : {59.3, 75.0, 100.0, 117.74, 144.0, 165.0, 175.0, 181.0}) {
++    PicturePace pace;
++    for (int i = 0; i < 500; ++i) {
++      ASSERT_LE(pace.next(6, room(hertz)).count, PicturePace::most(6, room(hertz))) << hertz;
++    }
++  }
++}
++
++// The screen changed its speed, or its real one was found out: it goes on evenly from there.
++TEST(PicturePace, GoesOnWhenTheScreenChanges) {
++  PicturePace pace;
++  shown(pace, 4, 120.0, 10);
++  expect_even(shown(pace, 4, 117.74, 50), 1.0 / room(117.74));
++  EXPECT_EQ(pace.next(4, room(120.0)).count, 4u);
++  expect_even(shown(pace, 4, 100.0, 50), 1.0 / room(100.0));
++}
++
++TEST(PicturePace, OnlyTheLastOneMayBeTheFrameItself) {
++  PicturePace pace;
++  for (int frame = 0; frame < 1000; ++frame) {
++    const auto pictures = pace.next(4, room(117.74));
++    ASSERT_GE(pictures.count, 3u);
++    for (uint32_t i = 0; i < pictures.count; ++i) {
++      ASSERT_GT(pictures.at[i], 0.f);
++      ASSERT_LE(pictures.at[i], 1.f);
++      if (i + 1 < pictures.count) {
++        ASSERT_LT(pictures.at[i], 1.f);
++      }
++    }
++  }
++}
++
++// Each is due as long after the one before it as the screen takes, and the first ones no more than half a picture before
++// they could go out at the soonest.
++TEST(PicturePace, WhenTheyAreDue) {
++  PicturePace pace;
++  const auto four = pace.next(4, room(120.0));
++  for (uint32_t i = 0; i < four.count; ++i) {
++    EXPECT_NEAR(four.due(i), 0.25 * i, 1e-6);
++  }
++  double last = -1.0;
++  for (int frame = 0; frame < 500; ++frame) {
++    const auto pictures = pace.next(4, room(117.74));
++    for (uint32_t i = 0; i < pictures.count; ++i) {
++      ASSERT_GT(pictures.due(i), -0.5 * pictures.step);
++      if (last >= 0.0) {
++        ASSERT_NEAR(frame + pictures.due(i) - last, pictures.step, 2e-4);
++      }
++      last = frame + pictures.due(i);
++    }
++  }
++}
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -155,7 +155,7 @@
+ size_t record_interpolation_draw(const FrameInterpolationDrawIdentity&, const Mat4x4<float>&, uint16_t,
+                                  const InterpolatedUniformLayout&) noexcept { return testing::transforms++; }
+ std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
+-    size_t transform, const InterpolatedUniformLayout&) noexcept {
++    size_t transform, const InterpolatedUniformLayout&, const gfx::Range&) noexcept {
+   testing::staged.push_back(transform);
+   return {};
+ }

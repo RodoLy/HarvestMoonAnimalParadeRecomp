@@ -750,6 +750,15 @@ explícita en lugar de tramos:
   siguiente cuadro lento ni se nota. Cuesta a lo más 8 ms de retraso. A un aparato que no alcanza a
   dibujar las elegidas se le hace tarde en todos los cuadros; ahí la reserva solo lo retrasaría más, y no
   la hay.
+- `patches/wiicompiled/aurora-picture-pace.patch`: cada imagen es del momento en que la pantalla la va a
+  mostrar (`PicturePace`, en `lib/gfx/picture_pace.hpp`, que reemplaza a `screen_pictures.hpp`). En un
+  cuadro del juego puede no caber un número entero de imágenes: caben 4.8 a 144 Hz, 2.5 a 75 Hz y 3.93
+  en una AYN Thor, que dice 120 Hz y va a 117.7. Ahí se hacían las elegidas y se tiraban las que no
+  cabían, dos por segundo en la Thor y 36 a 144 Hz, y cada una era un salto. Ahora unos cuadros llevan
+  una imagen más que otros y todo avanza lo mismo de una a la siguiente. La última la dibujan los
+  comandos del propio cuadro, a veces un poco antes de su momento: sus posiciones se cambian al
+  cerrarlo, así que no cuesta otro dibujo. Comparada píxel por píxel con una insertada del mismo
+  momento, es la misma. En una pantalla de 60, 90, 120 o 240 Hz todo sigue como estaba.
 - `patches/wiicompiled/runtime-screen-rate.patch`: F10 dice por qué no se ven los FPS elegidos
   cuando es por la pantalla (`ScreenRate`, en `runtime/include/screen_rate.h`). Bajo *Frame
   interpolation* aparece a cuántos Hz está y, si puede ir más rápido, que eso se elige en los
@@ -1961,6 +1970,15 @@ instead of stretches:
   ones after it wait their turn in the screen's queue, which has one in reserve from then on: the next
   slow frame is not seen at all. It costs 8 ms of delay at the most. A device that cannot draw as many as
   were chosen is late in every frame; there the reserve would only make it later, and there is none.
+- `patches/wiicompiled/aurora-picture-pace.patch`: each picture is of the moment that the screen will show
+  it at (`PicturePace`, in `lib/gfx/picture_pace.hpp`, which takes the place of `screen_pictures.hpp`). A
+  frame of the game may not have room for a whole number of pictures: there is room for 4.8 at 144 Hz, for
+  2.5 at 75 Hz, and for 3.93 on an AYN Thor, which says 120 Hz and goes at 117.7. There the chosen ones
+  were made and those that did not fit were thrown away, two a second on the Thor and 36 at 144 Hz, each
+  of them a jump. Now some frames have one picture more than others, and everything moves by as much from
+  each one to the next. The frame's own commands draw the last one, sometimes a little before its moment:
+  its positions are changed when the frame is closed, so it takes no other draw. Compared pixel by pixel
+  with an inserted one of the same moment, it is the same. At 60, 90, 120 or 240 Hz nothing changes.
 - `patches/wiicompiled/runtime-screen-rate.patch`: F10 tells why the chosen FPS are not seen when it
   is because of the screen (`ScreenRate`, in `runtime/include/screen_rate.h`). Under *Frame
   interpolation* it says how many Hz it is at and, if it can go faster, that this is chosen in the
