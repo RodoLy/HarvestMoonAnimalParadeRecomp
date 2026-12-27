@@ -1,0 +1,1967 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+index 59ac3ed..ae4c07d 100644
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -134,7 +134,12 @@ if (AURORA_ENABLE_GX)
+         endif ()
+         if (DAWN_ENABLE_OPENGLES)
+             target_compile_definitions(aurora_core PRIVATE DAWN_ENABLE_BACKEND_OPENGLES)
+-            target_sources(aurora_core PRIVATE lib/webgpu/gl_calls.cpp)
++            target_sources(aurora_core PRIVATE
++                    lib/webgpu/gl_calls.cpp
++                    lib/webgpu/gl_context.cpp
++                    lib/webgpu/gl_framebuffers.cpp
++                    lib/webgpu/gl_vertex_arrays.cpp
++            )
+         endif ()
+     endif ()
+     if (DAWN_ENABLE_NULL)
+diff --git a/lib/webgpu/gl_calls.cpp b/lib/webgpu/gl_calls.cpp
+index 6bbfc21..507e500 100644
+--- a/lib/webgpu/gl_calls.cpp
++++ b/lib/webgpu/gl_calls.cpp
+@@ -2,114 +2,38 @@
+ //
+ // Dawn's OpenGL renderer sets everything again for each pipeline and each texture, whether it changed or not. On the
+ // farm that is some 7900 calls a picture for 560 draws, and a third of them give a texture the same six settings it
+-// has had since it was made. A phone's driver goes over all of that on the processor: with 120 FPS chosen, an AYN
+-// Thor spent 32 of every 33 ms in it with the graphics card half idle.
++// has had since it was made. A phone's driver goes over each one on the processor, which is what OpenGL ES is short of:
++// with 120 FPS chosen, an AYN Thor spent 32 of every 33 ms in its driver with the graphics card half idle.
+ //
+ // So these functions stand in front of the driver's. Each remembers what it was last told and passes on only what is
+ // different. What is not known (a new context, something set in a way that is not followed here) is passed on, so the
+ // driver always ends up as if it had been told everything.
++//
++// What Dawn has for a moment and lets go of is kept too: the framebuffer of each pass (gl_framebuffers.hpp) and the
++// context itself, which costs a phone more than all the calls that change nothing (gl_context.cpp).
+ 
+ #include "gl_calls.hpp"
+ 
+ #ifdef DAWN_ENABLE_BACKEND_OPENGLES
+ 
++#include "gl_context.hpp"
++
+ #include <SDL3/SDL_loadso.h>
+ 
+ #include <algorithm>
+ #include <array>
+-#include <atomic>
+-#include <cstddef>
+ #include <cstdint>
+ #include <cstring>
+-#include <memory>
+-#include <mutex>
+ #include <string_view>
+ #include <type_traits>
+-#include <unordered_map>
+-#include <unordered_set>
+ 
+ namespace aurora::webgpu::gl_calls {
+-namespace {
+-
+-// OpenGL's types and numbers, to not need its headers.
+-using Enum = unsigned int;
+-using Name = unsigned int;
+-using Mask = unsigned int;
+-using Bool = unsigned char;
+-using Size = int;
+-using Offset = std::ptrdiff_t;
+-
+-constexpr Enum GL_FRONT = 0x0404, GL_BACK = 0x0405, GL_FRONT_AND_BACK = 0x0408;
+-constexpr Enum GL_BLEND = 0x0BE2;
+-constexpr Enum GL_TEXTURE0 = 0x84C0;
+-constexpr Enum GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_CUBE_MAP = 0x8513, GL_TEXTURE_2D_ARRAY = 0x8C1A,
+-               GL_TEXTURE_CUBE_MAP_ARRAY = 0x9009, GL_TEXTURE_2D_MULTISAMPLE = 0x9100;
+-constexpr Enum GL_TEXTURE_BASE_LEVEL = 0x813C, GL_TEXTURE_MAX_LEVEL = 0x813D, GL_TEXTURE_SWIZZLE_R = 0x8E42,
+-               GL_TEXTURE_SWIZZLE_A = 0x8E45, GL_DEPTH_STENCIL_TEXTURE_MODE = 0x90EA;
+-constexpr Enum GL_UNIFORM_BUFFER = 0x8A11, GL_SHADER_STORAGE_BUFFER = 0x90D2, GL_ELEMENT_ARRAY_BUFFER = 0x8893;
+-
+-// Something that OpenGL was told, if it is known.
+-template <typename T>
+-class Known {
+-public:
+-  // Takes note of what it is told now. Whether that is news.
+-  bool changes(const T& value) noexcept {
+-    if (m_known && m_value == value) {
+-      return false;
+-    }
+-    m_value = value;
+-    m_known = true;
+-    return true;
+-  }
+-  bool is(const T& value) const noexcept { return m_known && m_value == value; }
+-  const T* value() const noexcept { return m_known ? &m_value : nullptr; }
+-  void forget() noexcept { m_known = false; }
+ 
+-private:
+-  T m_value{};
+-  bool m_known = false;
+-};
+-
+-constexpr size_t MaxUnits = 96;
+-constexpr size_t MaxColors = 8;
+-constexpr size_t MaxBindings = 64;
+-constexpr size_t MaxWords = 32;
+-constexpr std::array TextureTargets{GL_TEXTURE_2D,       GL_TEXTURE_2D_ARRAY,       GL_TEXTURE_3D,
+-                                    GL_TEXTURE_CUBE_MAP, GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_2D_MULTISAMPLE};
+-
+-struct Unit {
+-  std::array<Known<Name>, TextureTargets.size()> textures;
+-  Known<Name> sampler;
+-};
+-
+-struct Switch {
+-  Enum what = 0;
+-  Known<bool> on;
+-};
+-
+-struct Piece { // of a buffer
+-  Name buffer = 0;
+-  Offset offset = 0;
+-  Offset size = 0;
+-  bool operator==(const Piece&) const = default;
+-};
++Driver driver{};
+ 
+-struct Side { // of a triangle, for the stencil
+-  Known<std::array<Enum, 3>> operations;
+-  Known<std::array<unsigned, 3>> function;
+-  Known<Mask> mask;
+-};
+-
+-struct Color { // that is drawn to
+-  Known<bool> blends;
+-  Known<std::array<Enum, 4>> factors;
+-  Known<std::array<Enum, 2>> equations;
+-  Known<unsigned> mask;
+-};
+-
+-// The settings of a texture that Dawn gives with each use of it, in the order of setting_of.
+-using TextureSettings = std::array<Known<int>, 7>;
++namespace {
+ 
++// Where in TextureSettings each one is.
+ size_t setting_of(Enum what) noexcept {
+   switch (what) {
+   case GL_TEXTURE_BASE_LEVEL:
+@@ -123,119 +47,6 @@ size_t setting_of(Enum what) noexcept {
+   }
+ }
+ 
+-// What is known of the state of a context.
+-struct State {
+-  Known<Enum> unit;
+-  std::array<Unit, MaxUnits> units;
+-  std::array<Switch, 24> switches;
+-  std::array<Color, MaxColors> colors;
+-  std::array<Side, 2> sides; // front and back
+-  std::array<std::array<Known<Piece>, MaxBindings>, 2> pieces; // of uniform and of storage buffers
+-  Known<Name> program;
+-  Known<Name> vertexArray;
+-  Known<Name> plainElements; // the index buffer of Context::plainArray
+-  Known<Bool> depthMask;
+-  Known<Enum> depthFunction;
+-  Known<Enum> frontFace;
+-  Known<Enum> culledFace;
+-  Known<Mask> sampleMask;
+-  Known<std::array<int, 4>> viewport;
+-  Known<std::array<int, 4>> scissor;
+-  Known<std::array<uint32_t, 2>> depthRange; // the bits of its numbers, like the next one
+-  Known<std::array<uint32_t, 4>> blendColor;
+-
+-  std::unordered_map<Name, TextureSettings> textures;
+-  std::unordered_map<Name, std::array<Known<uint32_t>, MaxWords>> words; // the uniforms of a program
+-};
+-
+-struct Context : State {
+-  // The pipelines that read their vertices in the shader need no vertex array of their own, just one without
+-  // attributes: this one is for all of them.
+-  Name plainArray = 0;
+-  std::unordered_set<Name> arraysWithAttributes;
+-  Name askedArray = 0; // the one that Dawn has asked for: plainArray may be in its place
+-  uint64_t lastTurn = 0;
+-};
+-
+-std::mutex s_contextsMutex;
+-std::unordered_map<void*, std::unique_ptr<Context>> s_contexts;
+-// The one of this thread.
+-thread_local Context* t_context = nullptr;
+-// How many times a context was taken or let go.
+-std::atomic_uint64_t s_turns{0};
+-
+-// Contexts share their textures, buffers and programs, and what another one does to them is seen only after they are
+-// bound again. So what is known holds for as long as no other context has had a turn.
+-void turn_of(Context& context) noexcept {
+-  const uint64_t turn = s_turns.fetch_add(1, std::memory_order_relaxed) + 1;
+-  if (context.lastTurn + 1 != turn) {
+-    static_cast<State&>(context) = {};
+-  }
+-  context.lastTurn = turn;
+-}
+-
+-// The driver's functions.
+-struct {
+-  unsigned (*makeCurrent)(void*, void*, void*, void*);
+-  unsigned (*destroyContext)(void*, void*);
+-  void (*activeTexture)(Enum);
+-  void (*bindTexture)(Enum, Name);
+-  void (*bindSampler)(Name, Name);
+-  void (*texParameteri)(Enum, Enum, int);
+-  void (*texParameterf)(Enum, Enum, float);
+-  void (*texParameteriv)(Enum, Enum, const int*);
+-  void (*texParameterfv)(Enum, Enum, const float*);
+-  void (*texParameterIiv)(Enum, Enum, const int*);
+-  void (*texParameterIuiv)(Enum, Enum, const unsigned*);
+-  void (*deleteTextures)(Size, const Name*);
+-  void (*deleteSamplers)(Size, const Name*);
+-  void (*enable)(Enum);
+-  void (*disable)(Enum);
+-  void (*enablei)(Enum, unsigned);
+-  void (*disablei)(Enum, unsigned);
+-  void (*depthMask)(Bool);
+-  void (*depthFunc)(Enum);
+-  void (*depthRangef)(float, float);
+-  void (*frontFace)(Enum);
+-  void (*cullFace)(Enum);
+-  void (*sampleMaski)(unsigned, Mask);
+-  void (*viewport)(int, int, Size, Size);
+-  void (*scissor)(int, int, Size, Size);
+-  void (*colorMask)(Bool, Bool, Bool, Bool);
+-  void (*colorMaski)(unsigned, Bool, Bool, Bool, Bool);
+-  void (*blendColor)(float, float, float, float);
+-  void (*blendFunc)(Enum, Enum);
+-  void (*blendFuncSeparate)(Enum, Enum, Enum, Enum);
+-  void (*blendFunci)(unsigned, Enum, Enum);
+-  void (*blendFuncSeparatei)(unsigned, Enum, Enum, Enum, Enum);
+-  void (*blendEquation)(Enum);
+-  void (*blendEquationSeparate)(Enum, Enum);
+-  void (*blendEquationi)(unsigned, Enum);
+-  void (*blendEquationSeparatei)(unsigned, Enum, Enum);
+-  void (*stencilMask)(Mask);
+-  void (*stencilMaskSeparate)(Enum, Mask);
+-  void (*stencilFunc)(Enum, int, Mask);
+-  void (*stencilFuncSeparate)(Enum, Enum, int, Mask);
+-  void (*stencilOp)(Enum, Enum, Enum);
+-  void (*stencilOpSeparate)(Enum, Enum, Enum, Enum);
+-  void (*useProgram)(Name);
+-  void (*linkProgram)(Name);
+-  void (*programBinary)(Name, Enum, const void*, Size);
+-  void (*deleteProgram)(Name);
+-  void (*uniform1ui)(int, unsigned);
+-  void (*uniform1uiv)(int, Size, const unsigned*);
+-  void (*programUniform1ui)(Name, int, unsigned);
+-  void (*programUniform1uiv)(Name, int, Size, const unsigned*);
+-  void (*genVertexArrays)(Size, Name*);
+-  void (*bindVertexArray)(Name);
+-  void (*enableVertexAttribArray)(unsigned);
+-  void (*deleteVertexArrays)(Size, const Name*);
+-  void (*bindBuffer)(Enum, Name);
+-  void (*bindBufferBase)(Enum, unsigned, Name);
+-  void (*bindBufferRange)(Enum, unsigned, Name, Offset, Offset);
+-  void (*deleteBuffers)(Size, const Name*);
+-} driver{};
+-
+ template <typename... Floats>
+ auto bits(Floats... values) noexcept {
+   std::array<uint32_t, sizeof...(values)> result;
+@@ -248,45 +59,6 @@ size_t target_index(Enum target) noexcept {
+   return static_cast<size_t>(std::find(TextureTargets.begin(), TextureTargets.end(), target) - TextureTargets.begin());
+ }
+ 
+-// The contexts
+-
+-unsigned make_current(void* display, void* draw, void* read, void* handle) {
+-  const unsigned made = driver.makeCurrent(display, draw, read, handle);
+-  if (made == 0) {
+-    return made;
+-  }
+-  Context* context = nullptr;
+-  if (handle != nullptr) {
+-    std::lock_guard lock{s_contextsMutex};
+-    auto& each = s_contexts[handle];
+-    if (each == nullptr) {
+-      each = std::make_unique<Context>();
+-    }
+-    context = each.get();
+-  }
+-  if (Context* const before = t_context; before != nullptr && before != context) {
+-    turn_of(*before);
+-  }
+-  if (context != nullptr) {
+-    turn_of(*context);
+-  }
+-  t_context = context;
+-  return made;
+-}
+-
+-unsigned destroy_context(void* display, void* handle) {
+-  {
+-    std::lock_guard lock{s_contextsMutex};
+-    if (const auto it = s_contexts.find(handle); it != s_contexts.end()) {
+-      if (t_context == it->second.get()) {
+-        t_context = nullptr;
+-      }
+-      s_contexts.erase(it);
+-    }
+-  }
+-  return driver.destroyContext(display, handle);
+-}
+-
+ // Textures
+ 
+ void active_texture(Enum unit) {
+@@ -348,21 +120,28 @@ void tex_parameters(Enum target, Enum what, Value value) {
+ }
+ 
+ void delete_textures(Size count, const Name* names) {
+-  if (t_context != nullptr) {
+-    for (Size i = 0; i < count; ++i) {
+-      for (auto& unit : t_context->units) {
++  std::for_each_n(names, count, [](Name texture) {
++    texture_gone(texture);
++    if (Context* const context = t_context) {
++      for (auto& unit : context->units) {
+         for (auto& each : unit.textures) {
+-          if (each.is(names[i])) {
++          if (each.is(texture)) {
+             each.changes(0); // OpenGL takes it out of where it was
+           }
+         }
+       }
+-      t_context->textures.erase(names[i]);
++      context->textures.erase(texture);
++      context->framebuffers.texture_gone(texture);
+     }
+-  }
++  });
+   driver.deleteTextures(count, names);
+ }
+ 
++unsigned swap_buffers(void* display, void* surface) {
++  this_thread_draws();
++  return driver.swapBuffers(display, surface);
++}
++
+ void delete_samplers(Size count, const Name* names) {
+   if (t_context != nullptr) {
+     for (Size i = 0; i < count; ++i) {
+@@ -670,55 +449,36 @@ void program_uniforms(Name program, int location, Size count, const unsigned* va
+   program_unknown(program);
+ }
+ 
+-// Vertex arrays
++// Vertex arrays (gl_vertex_arrays.hpp)
+ 
+-void use_vertex_array(Context& context, Name array) {
+-  if (context.vertexArray.changes(array)) {
+-    driver.bindVertexArray(array);
++void bind_vertex_array(Name array) {
++  if (t_context != nullptr) {
++    t_context->vertexArrays.bind(array);
+   }
+ }
+ 
+-void bind_vertex_array(Name array) {
+-  Context* const context = t_context;
+-  if (context == nullptr) {
+-    driver.bindVertexArray(array);
+-    return;
+-  }
+-  context->askedArray = array;
+-  if (array != 0 && !context->arraysWithAttributes.contains(array)) {
+-    if (context->plainArray == 0) {
+-      driver.genVertexArrays(1, &context->plainArray);
+-    }
+-    array = context->plainArray;
++void enable_vertex_attribute(unsigned index) {
++  if (t_context != nullptr) {
++    t_context->vertexArrays.enable_attribute(index);
+   }
+-  use_vertex_array(*context, array);
+ }
+ 
+-void enable_vertex_attribute(unsigned index) {
+-  if (Context* const context = t_context; context != nullptr && context->askedArray != 0) {
+-    context->arraysWithAttributes.insert(context->askedArray);
+-    use_vertex_array(*context, context->askedArray);
++void divide_vertex_attribute(unsigned index, unsigned divisor) {
++  if (t_context != nullptr) {
++    t_context->vertexArrays.divide_attribute(index, divisor);
+   }
+-  driver.enableVertexAttribArray(index);
+ }
+ 
+ void delete_vertex_arrays(Size count, const Name* names) {
+-  if (Context* const context = t_context) {
+-    for (Size i = 0; i < count; ++i) {
+-      context->arraysWithAttributes.erase(names[i]);
+-      if (context->vertexArray.is(names[i])) {
+-        context->vertexArray.changes(0);
+-      }
+-    }
++  if (t_context != nullptr) {
++    t_context->vertexArrays.remove(count, names);
+   }
+-  driver.deleteVertexArrays(count, names);
+ }
+ 
+-// The index buffer is a part of the vertex array.
+ void bind_buffer(Enum target, Name buffer) {
+-  Context* const context = t_context;
+-  if (target != GL_ELEMENT_ARRAY_BUFFER || context == nullptr || context->plainArray == 0 ||
+-      !context->vertexArray.is(context->plainArray) || context->plainElements.changes(buffer)) {
++  if (target == GL_ELEMENT_ARRAY_BUFFER && t_context != nullptr) {
++    t_context->vertexArrays.bind_index_buffer(buffer);
++  } else {
+     driver.bindBuffer(target, buffer);
+   }
+ }
+@@ -754,13 +514,120 @@ void delete_buffers(Size count, const Name* names) {
+         }
+       }
+     }
+-    if (const Name* elements = context->plainElements.value(); elements != nullptr && deleted(*elements)) {
+-      context->plainElements.forget();
+-    }
++    std::for_each_n(names, count, [&](Name buffer) { context->vertexArrays.buffer_gone(buffer); });
+   }
+   driver.deleteBuffers(count, names);
+ }
+ 
++// Framebuffers (gl_framebuffers.hpp)
++
++using Attachment = Framebuffers::Attachment;
++
++void generate_framebuffers(Size count, Name* names) {
++  if (t_context != nullptr) {
++    t_context->framebuffers.generate(count, names);
++  }
++}
++
++void bind_framebuffer(Enum target, Name framebuffer) {
++  if (t_context != nullptr) {
++    t_context->framebuffers.bind(target, framebuffer);
++  }
++}
++
++void delete_framebuffers(Size count, const Name* names) {
++  if (t_context != nullptr) {
++    t_context->framebuffers.remove(count, names);
++  }
++}
++
++void attach(Enum target, Enum point, const Attachment& what) {
++  if (t_context != nullptr) {
++    t_context->framebuffers.attach(target, point, what);
++  }
++}
++
++void framebuffer_texture(Enum target, Enum point, Enum textureTarget, Name texture, int level) {
++  attach(target, point,
++         {.kind = Attachment::Kind::Texture, .name = texture, .target = textureTarget, .level = level});
++}
++
++void framebuffer_layer(Enum target, Enum point, Name texture, int level, int layer) {
++  attach(target, point, {.kind = Attachment::Kind::Layer, .name = texture, .level = level, .layer = layer});
++}
++
++void framebuffer_multisample(Enum target, Enum point, Enum textureTarget, Name texture, int level, Size samples) {
++  attach(target, point,
++         {.kind = Attachment::Kind::Multisample,
++          .name = texture,
++          .target = textureTarget,
++          .level = level,
++          .samples = samples});
++}
++
++void framebuffer_renderbuffer(Enum target, Enum point, Enum /*GL_RENDERBUFFER*/, Name renderbuffer) {
++  attach(target, point, {.kind = Attachment::Kind::Renderbuffer, .name = renderbuffer});
++}
++
++void delete_renderbuffers(Size count, const Name* names) {
++  std::for_each_n(names, count, [](Name renderbuffer) {
++    renderbuffer_gone(renderbuffer);
++    if (t_context != nullptr) {
++      t_context->framebuffers.renderbuffer_gone(renderbuffer);
++    }
++  });
++  driver.deleteRenderbuffers(count, names);
++}
++
++void draw_buffers(Size count, const Enum* buffers) {
++  if (t_context != nullptr) {
++    t_context->framebuffers.draw_buffers(count, buffers);
++  }
++}
++
++// Dawn asks this of each one that it is going to draw to.
++Enum framebuffer_status(Enum target) {
++  return t_context != nullptr ? t_context->framebuffers.status(target) : driver.checkFramebufferStatus(target);
++}
++
++void get_integer(Enum what, int* value) {
++  if (t_context != nullptr && (what == GL_DRAW_FRAMEBUFFER_BINDING || what == GL_READ_FRAMEBUFFER_BINDING)) {
++    *value = static_cast<int>(
++        t_context->framebuffers.bound(what == GL_READ_FRAMEBUFFER_BINDING ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER));
++  } else {
++    driver.getIntegerv(what, value);
++  }
++}
++
++void use_framebuffer(Enum target) {
++  if (t_context != nullptr) {
++    t_context->framebuffers.use(target);
++  }
++}
++
++template <auto Real, typename... Values>
++void clear_buffer(Enum what, int index, Values... values) {
++  use_framebuffer(GL_DRAW_FRAMEBUFFER);
++  (driver.*Real)(what, index, values...);
++}
++
++void blit_framebuffer(int fromLeft, int fromTop, int fromRight, int fromBottom, int left, int top, int right,
++                      int bottom, Mask what, Enum filter) {
++  use_framebuffer(GL_READ_FRAMEBUFFER);
++  use_framebuffer(GL_DRAW_FRAMEBUFFER);
++  driver.blitFramebuffer(fromLeft, fromTop, fromRight, fromBottom, left, top, right, bottom, what, filter);
++}
++
++void invalidate_framebuffer(Enum target, Size count, const Enum* attachments) {
++  use_framebuffer(target);
++  driver.invalidateFramebuffer(target, count, attachments);
++}
++
++void read_pixels(int x, int y, Size width, Size height, Enum format, Enum type, void* pixels) {
++  use_framebuffer(GL_READ_FRAMEBUFFER);
++  driver.readPixels(x, y, width, height, format, type, pixels);
++}
++
+ // Every function that goes through here
+ struct Entry {
+   std::string_view name;
+@@ -769,16 +636,19 @@ struct Entry {
+ };
+ 
+ template <typename F>
+-Entry entry(std::string_view name, F*& real, std::type_identity_t<F>* instead) noexcept {
++Entry entry(std::string_view name, F*& real, std::type_identity_t<F>* instead = nullptr) noexcept {
+   return {name, reinterpret_cast<Function*>(&real), reinterpret_cast<Function>(instead)};
+ }
+ 
+-using Driver = decltype(driver);
+-
+ const auto& entries() noexcept {
+   static const std::array all{
+-      entry("eglMakeCurrent", driver.makeCurrent, make_current),
++      entry("eglCreateContext", driver.createContext, create_context),
+       entry("eglDestroyContext", driver.destroyContext, destroy_context),
++      entry("eglMakeCurrent", driver.makeCurrent, make_current),
++      entry("eglGetCurrentContext", driver.getCurrentContext, current_context),
++      entry("eglGetCurrentSurface", driver.getCurrentSurface, current_surface),
++      entry("eglQueryString", driver.queryString),
++      entry("eglSwapBuffers", driver.swapBuffers, swap_buffers),
+       entry("glActiveTexture", driver.activeTexture, active_texture),
+       entry("glBindTexture", driver.bindTexture, bind_texture),
+       entry("glBindSampler", driver.bindSampler, bind_sampler),
+@@ -827,14 +697,37 @@ const auto& entries() noexcept {
+       entry("glUniform1uiv", driver.uniform1uiv, uniforms),
+       entry("glProgramUniform1ui", driver.programUniform1ui, program_uniform),
+       entry("glProgramUniform1uiv", driver.programUniform1uiv, program_uniforms),
+-      entry("glGenVertexArrays", driver.genVertexArrays, nullptr),
++      entry("glGenVertexArrays", driver.genVertexArrays, VertexArrays::generate),
+       entry("glBindVertexArray", driver.bindVertexArray, bind_vertex_array),
+       entry("glEnableVertexAttribArray", driver.enableVertexAttribArray, enable_vertex_attribute),
++      entry("glVertexAttribDivisor", driver.vertexAttribDivisor, divide_vertex_attribute),
+       entry("glDeleteVertexArrays", driver.deleteVertexArrays, delete_vertex_arrays),
+       entry("glBindBuffer", driver.bindBuffer, bind_buffer),
+       entry("glBindBufferBase", driver.bindBufferBase, bind_buffer_base),
+       entry("glBindBufferRange", driver.bindBufferRange, bind_buffer_range),
+       entry("glDeleteBuffers", driver.deleteBuffers, delete_buffers),
++      entry("glGenFramebuffers", driver.genFramebuffers, generate_framebuffers),
++      entry("glBindFramebuffer", driver.bindFramebuffer, bind_framebuffer),
++      entry("glDeleteFramebuffers", driver.deleteFramebuffers, delete_framebuffers),
++      entry("glFramebufferTexture2D", driver.framebufferTexture2D, framebuffer_texture),
++      entry("glFramebufferTextureLayer", driver.framebufferTextureLayer, framebuffer_layer),
++      entry("glFramebufferTexture2DMultisampleEXT", driver.framebufferTexture2DMultisample, framebuffer_multisample),
++      entry("glFramebufferRenderbuffer", driver.framebufferRenderbuffer, framebuffer_renderbuffer),
++      entry("glDeleteRenderbuffers", driver.deleteRenderbuffers, delete_renderbuffers),
++      entry("glDrawBuffers", driver.drawBuffers, draw_buffers),
++      entry("glCheckFramebufferStatus", driver.checkFramebufferStatus, framebuffer_status),
++      entry("glClearBufferfv", driver.clearBufferfv, clear_buffer<&Driver::clearBufferfv, const float*>),
++      entry("glClearBufferiv", driver.clearBufferiv, clear_buffer<&Driver::clearBufferiv, const int*>),
++      entry("glClearBufferuiv", driver.clearBufferuiv, clear_buffer<&Driver::clearBufferuiv, const unsigned*>),
++      entry("glClearBufferfi", driver.clearBufferfi, clear_buffer<&Driver::clearBufferfi, float, int>),
++      entry("glBlitFramebuffer", driver.blitFramebuffer, blit_framebuffer),
++      entry("glInvalidateFramebuffer", driver.invalidateFramebuffer, invalidate_framebuffer),
++      entry("glReadPixels", driver.readPixels, read_pixels),
++      entry("glGetIntegerv", driver.getIntegerv, get_integer),
++      entry("glFenceSync", driver.fenceSync),
++      entry("glWaitSync", driver.waitSync),
++      entry("glDeleteSync", driver.deleteSync),
++      entry("glFlush", driver.flush),
+   };
+   return all;
+ }
+@@ -847,9 +740,8 @@ Function find(const char* name) {
+     return nullptr;
+   }
+   for (const auto& each : entries()) {
+-    if (each.name == name) {
+-      *each.real = real;
+-      return each.instead != nullptr ? each.instead : real;
++    if (each.name == name && each.instead != nullptr) {
++      return each.instead;
+     }
+   }
+   return real;
+@@ -858,8 +750,14 @@ Function find(const char* name) {
+ } // namespace
+ 
+ Finder in_front_of(Finder system) noexcept {
++  if (system == nullptr) {
++    return nullptr;
++  }
+   s_systemFinder = system;
+-  return system != nullptr ? find : nullptr;
++  for (const auto& each : entries()) {
++    *each.real = system(each.name.data());
++  }
++  return find;
+ }
+ 
+ Finder finder() noexcept {
+diff --git a/lib/webgpu/gl_context.cpp b/lib/webgpu/gl_context.cpp
+new file mode 100644
+index 0000000..9142765
+--- /dev/null
++++ b/lib/webgpu/gl_context.cpp
+@@ -0,0 +1,233 @@
++#include "gl_context.hpp"
++
++#include <memory>
++#include <string_view>
++#include <utility>
++
++// The contexts of the OpenGL ES renderer.
++//
++// Dawn takes the context for each thing it does and lets go of it after, so that any thread can use it: some fourteen
++// times a picture. On a phone each time is work for the driver, which also sends what it has so far to the card. But
++// nearly every time it is the same thread, the one that draws, so here that one keeps it. The others hardly ever need
++// it (the one that makes the textures, when there is a new one); they get another context that shares everything with
++// it but the vertex arrays, whose names are not the driver's (gl_vertex_arrays.hpp), and the framebuffers, which Dawn
++// only makes for a moment.
++namespace aurora::webgpu::gl_calls {
++namespace {
++
++std::mutex s_contextsMutex;
++std::unordered_map<void*, std::unique_ptr<Context>> s_contexts;
++
++// How many times a context was taken or let go.
++std::atomic_uint64_t s_turns{0};
++
++struct Current {
++  void* display = nullptr;
++  void* draw = nullptr;
++  void* read = nullptr;
++  void* handle = nullptr;
++};
++
++// What this thread has in the driver. It is let go when the thread ends.
++struct InDriver : Current {
++  ~InDriver() {
++    if (handle != nullptr) {
++      driver.makeCurrent(display, nullptr, nullptr, nullptr);
++      std::lock_guard lock{s_contextsMutex};
++      if (const auto it = s_contexts.find(handle); it != s_contexts.end()) {
++        it->second->keeper = 0;
++      }
++    }
++  }
++};
++thread_local InDriver t_inDriver;
++// What Dawn thinks that it has.
++thread_local Current t_asked;
++
++int this_thread() noexcept {
++  static std::atomic_int s_threads{0};
++  thread_local const int t_number = ++s_threads;
++  return t_number;
++}
++
++Context& context_of(void* handle) {
++  std::lock_guard lock{s_contextsMutex};
++  auto& context = s_contexts[handle];
++  if (context == nullptr) {
++    context = std::make_unique<Context>();
++    context->handle = handle;
++  }
++  return *context;
++}
++
++bool take_in_driver(const Current& wanted) {
++  auto& now = t_inDriver;
++  if (now.handle == wanted.handle && now.draw == wanted.draw && now.read == wanted.read) {
++    return true;
++  }
++  if (driver.makeCurrent(wanted.display, wanted.draw, wanted.read, wanted.handle) == 0) {
++    return false;
++  }
++  static_cast<Current&>(now) = wanted;
++  return true;
++}
++
++// Contexts share their textures, buffers and programs, and what another one does to them is seen only after they are
++// bound again. So what is known holds for as long as no other context has had a turn.
++void turn_of(Context& context) noexcept {
++  const uint64_t turn = s_turns.fetch_add(1, std::memory_order_relaxed) + 1;
++  if (context.lastTurn + 1 != turn) {
++    static_cast<State&>(context) = {};
++    context.vertexArrays.forget();
++    context.framebuffers.forget();
++  }
++  context.lastTurn = turn;
++}
++
++// What the others have left for a context that has just been taken.
++void hear_news(Context& context) {
++  void* fence = nullptr;
++  std::vector<Name> textures;
++  std::vector<Name> renderbuffers;
++  bool many = false;
++  {
++    std::lock_guard lock{context.newsMutex};
++    std::swap(fence, context.helperDone);
++    std::swap(many, context.manyGone);
++    textures.swap(context.goneTextures);
++    renderbuffers.swap(context.goneRenderbuffers);
++  }
++  if (fence != nullptr) {
++    driver.waitSync(fence, 0, ~uint64_t{0});
++    driver.deleteSync(fence);
++  }
++  if (many) {
++    context.framebuffers.all_gone();
++  }
++  for (const Name name : textures) {
++    context.framebuffers.texture_gone(name);
++  }
++  for (const Name name : renderbuffers) {
++    context.framebuffers.renderbuffer_gone(name);
++  }
++}
++
++template <auto News>
++void tell_others(Name name) {
++  constexpr size_t Most = 256; // for one that nobody takes any more
++  std::lock_guard lock{s_contextsMutex};
++  for (const auto& [handle, context] : s_contexts) {
++    if (context.get() != t_context) {
++      std::lock_guard newsLock{context->newsMutex};
++      auto& news = (*context).*News;
++      if (news.size() == Most) {
++        news.clear();
++        context->manyGone = true;
++      }
++      news.push_back(name);
++    }
++  }
++}
++
++bool let_go(void* display) {
++  Context* const asked = t_asked.handle != nullptr ? &context_of(t_asked.handle) : nullptr;
++  if (t_context != nullptr) {
++    turn_of(*t_context);
++  }
++  t_context = nullptr;
++  t_asked = {};
++  if (asked != nullptr && t_inDriver.handle == asked->handle) {
++    if (asked->helper != nullptr && asked->drawer == this_thread()) {
++      asked->keeper = this_thread();
++      // The screen's surface is let go all the same: it may be another thread that makes it again.
++      return take_in_driver({display, nullptr, nullptr, asked->handle});
++    }
++    asked->keeper = 0;
++  } else if (asked != nullptr && t_inDriver.handle != nullptr) {
++    // What was done with the helper has to come before what the thread that draws does next.
++    void* const fence = driver.fenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++    driver.flush();
++    std::lock_guard lock{asked->newsMutex};
++    if (asked->helperDone != nullptr) {
++      driver.deleteSync(asked->helperDone); // it comes before this one
++    }
++    asked->helperDone = fence;
++  }
++  return take_in_driver({display, nullptr, nullptr, nullptr});
++}
++
++} // namespace
++
++void texture_gone(Name texture) { tell_others<&Context::goneTextures>(texture); }
++void renderbuffer_gone(Name renderbuffer) { tell_others<&Context::goneRenderbuffers>(renderbuffer); }
++
++void this_thread_draws() noexcept {
++  if (t_context != nullptr && t_context->handle == t_asked.handle) {
++    t_context->drawer = this_thread();
++  }
++}
++
++void* create_context(void* display, void* config, void* share, const int* attributes) {
++  void* const made = driver.createContext(display, config, share, attributes);
++  // Dawn makes a second one, to build its pipelines on another thread: then the first is the one that draws. It can
++  // only be kept without a surface if the driver allows that.
++  if (made != nullptr && share != nullptr) {
++    const char* const extensions = driver.queryString(display, EGL_EXTENSIONS);
++    Context& first = context_of(share);
++    if (first.helper == nullptr && extensions != nullptr &&
++        std::string_view{extensions}.find("EGL_KHR_surfaceless_context") != std::string_view::npos) {
++      first.helper = driver.createContext(display, config, share, attributes);
++    }
++  }
++  return made;
++}
++
++unsigned destroy_context(void* display, void* handle) {
++  std::unique_ptr<Context> context;
++  {
++    std::lock_guard lock{s_contextsMutex};
++    if (const auto it = s_contexts.find(handle); it != s_contexts.end()) {
++      context = std::move(it->second);
++      s_contexts.erase(it);
++      s_contexts.erase(context->helper);
++    }
++  }
++  if (context != nullptr) {
++    if (t_context == context.get()) {
++      t_context = nullptr;
++      t_asked = {};
++    }
++    if (context->helper != nullptr) {
++      driver.destroyContext(display, context->helper);
++    }
++  }
++  if (t_inDriver.handle == handle) {
++    take_in_driver({display, nullptr, nullptr, nullptr});
++  }
++  return driver.destroyContext(display, handle);
++}
++
++unsigned make_current(void* display, void* draw, void* read, void* handle) {
++  if (handle == nullptr) {
++    return let_go(display) ? 1 : 0;
++  }
++  Context& asked = context_of(handle);
++  const int keeper = asked.keeper;
++  Context& context = keeper == 0 || keeper == this_thread() ? asked : context_of(asked.helper);
++  if (!take_in_driver({display, draw, read, context.handle})) {
++    return 0;
++  }
++  if (t_context != nullptr && t_context != &context) {
++    turn_of(*t_context);
++  }
++  turn_of(context);
++  hear_news(context);
++  t_context = &context;
++  t_asked = {display, draw, read, handle};
++  return 1;
++}
++
++void* current_context() noexcept { return t_asked.handle; }
++void* current_surface(int which) noexcept { return which == EGL_READ ? t_asked.read : t_asked.draw; }
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gl_context.hpp b/lib/webgpu/gl_context.hpp
+new file mode 100644
+index 0000000..a0e7b21
+--- /dev/null
++++ b/lib/webgpu/gl_context.hpp
+@@ -0,0 +1,112 @@
++#pragma once
++
++#include "gl_driver.hpp"
++#include "gl_framebuffers.hpp"
++#include "gl_vertex_arrays.hpp"
++
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++
++namespace aurora::webgpu::gl_calls {
++
++constexpr size_t MaxUnits = 96;
++constexpr size_t MaxBindings = 64;
++constexpr size_t MaxWords = 32;
++constexpr std::array TextureTargets{GL_TEXTURE_2D,       GL_TEXTURE_2D_ARRAY,       GL_TEXTURE_3D,
++                                    GL_TEXTURE_CUBE_MAP, GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_2D_MULTISAMPLE};
++
++struct Unit {
++  std::array<Known<Name>, TextureTargets.size()> textures;
++  Known<Name> sampler;
++};
++
++struct Switch {
++  Enum what = 0;
++  Known<bool> on;
++};
++
++struct Piece { // of a buffer
++  Name buffer = 0;
++  Offset offset = 0;
++  Offset size = 0;
++  bool operator==(const Piece&) const = default;
++};
++
++struct Side { // of a triangle, for the stencil
++  Known<std::array<Enum, 3>> operations;
++  Known<std::array<unsigned, 3>> function;
++  Known<Mask> mask;
++};
++
++struct Color { // that is drawn to
++  Known<bool> blends;
++  Known<std::array<Enum, 4>> factors;
++  Known<std::array<Enum, 2>> equations;
++  Known<unsigned> mask;
++};
++
++// The settings of a texture that Dawn gives with each use of it (setting_of, in gl_calls.cpp).
++using TextureSettings = std::array<Known<int>, 7>;
++
++// What a context was last told.
++struct State {
++  Known<Enum> unit;
++  std::array<Unit, MaxUnits> units;
++  std::array<Switch, 24> switches;
++  std::array<Color, MaxColors> colors;
++  std::array<Side, 2> sides; // front and back
++  std::array<std::array<Known<Piece>, MaxBindings>, 2> pieces; // of uniform and of storage buffers
++  Known<Name> program;
++  Known<Bool> depthMask;
++  Known<Enum> depthFunction;
++  Known<Enum> frontFace;
++  Known<Enum> culledFace;
++  Known<Mask> sampleMask;
++  Known<std::array<int, 4>> viewport;
++  Known<std::array<int, 4>> scissor;
++  Known<std::array<uint32_t, 2>> depthRange; // the bits of its numbers, like the next one
++  Known<std::array<uint32_t, 4>> blendColor;
++  std::unordered_map<Name, TextureSettings> textures;
++  std::unordered_map<Name, std::array<Known<uint32_t>, MaxWords>> words; // the uniforms of a program
++};
++
++struct Context : State {
++  void* handle = nullptr; // EGL's
++  VertexArrays vertexArrays;
++  Framebuffers framebuffers;
++  uint64_t lastTurn = 0;
++
++  // The thread that draws keeps its context instead of letting go of it each time. If another one needs it meanwhile
++  // it gets the helper, a context that shares its textures, buffers and programs.
++  void* helper = nullptr;
++  std::atomic_int drawer{0};
++  std::atomic_int keeper{0}; // the drawer, once it has kept it
++  // What others did that this one has to know of when it is taken.
++  std::mutex newsMutex;
++  void* helperDone = nullptr; // a fence after the last thing that was done with the helper
++  std::vector<Name> goneTextures;
++  std::vector<Name> goneRenderbuffers;
++  bool manyGone = false; // too many to list
++};
++
++// The context that Dawn has on this thread, if it has any.
++inline constinit thread_local Context* t_context = nullptr;
++
++// Tells the other contexts that these were deleted, so that their framebuffers let go of them.
++void texture_gone(Name texture);
++void renderbuffer_gone(Name renderbuffer);
++// This thread has handed a picture to a screen.
++void this_thread_draws() noexcept;
++
++// EGL's functions
++void* create_context(void* display, void* config, void* share, const int* attributes);
++unsigned destroy_context(void* display, void* handle);
++unsigned make_current(void* display, void* draw, void* read, void* handle);
++void* current_context() noexcept;
++void* current_surface(int which) noexcept;
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gl_driver.hpp b/lib/webgpu/gl_driver.hpp
+new file mode 100644
+index 0000000..da760f4
+--- /dev/null
++++ b/lib/webgpu/gl_driver.hpp
+@@ -0,0 +1,156 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++// OpenGL ES and EGL as far as they go through gl_calls.cpp: their types and numbers, to not need their headers, and
++// the driver's own functions.
++namespace aurora::webgpu::gl_calls {
++
++using Enum = unsigned int;
++using Name = unsigned int;
++using Mask = unsigned int;
++using Bool = unsigned char;
++using Size = int;
++using Offset = std::ptrdiff_t;
++
++constexpr Enum GL_FRONT = 0x0404, GL_BACK = 0x0405, GL_FRONT_AND_BACK = 0x0408;
++constexpr Enum GL_BLEND = 0x0BE2;
++constexpr Enum GL_TEXTURE0 = 0x84C0;
++constexpr Enum GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_CUBE_MAP = 0x8513, GL_TEXTURE_2D_ARRAY = 0x8C1A,
++               GL_TEXTURE_CUBE_MAP_ARRAY = 0x9009, GL_TEXTURE_2D_MULTISAMPLE = 0x9100;
++constexpr Enum GL_TEXTURE_BASE_LEVEL = 0x813C, GL_TEXTURE_MAX_LEVEL = 0x813D, GL_TEXTURE_SWIZZLE_R = 0x8E42,
++               GL_TEXTURE_SWIZZLE_A = 0x8E45, GL_DEPTH_STENCIL_TEXTURE_MODE = 0x90EA;
++constexpr Enum GL_UNIFORM_BUFFER = 0x8A11, GL_SHADER_STORAGE_BUFFER = 0x90D2, GL_ELEMENT_ARRAY_BUFFER = 0x8893;
++constexpr Enum GL_FRAMEBUFFER = 0x8D40, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9,
++               GL_RENDERBUFFER = 0x8D41;
++constexpr Enum GL_DRAW_FRAMEBUFFER_BINDING = 0x8CA6, GL_READ_FRAMEBUFFER_BINDING = 0x8CAA,
++               GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
++constexpr Enum GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_DEPTH_ATTACHMENT = 0x8D00, GL_STENCIL_ATTACHMENT = 0x8D20,
++               GL_DEPTH_STENCIL_ATTACHMENT = 0x821A;
++constexpr Enum GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
++constexpr int EGL_READ = 0x305A;
++constexpr int EGL_EXTENSIONS = 0x3055;
++
++constexpr size_t MaxColors = 8; // that a pass draws to
++
++struct Driver {
++  // EGL
++  void* (*createContext)(void*, void*, void*, const int*);
++  unsigned (*destroyContext)(void*, void*);
++  unsigned (*makeCurrent)(void*, void*, void*, void*);
++  void* (*getCurrentContext)();
++  void* (*getCurrentSurface)(int);
++  const char* (*queryString)(void*, int);
++  unsigned (*swapBuffers)(void*, void*);
++  // Textures
++  void (*activeTexture)(Enum);
++  void (*bindTexture)(Enum, Name);
++  void (*bindSampler)(Name, Name);
++  void (*texParameteri)(Enum, Enum, int);
++  void (*texParameterf)(Enum, Enum, float);
++  void (*texParameteriv)(Enum, Enum, const int*);
++  void (*texParameterfv)(Enum, Enum, const float*);
++  void (*texParameterIiv)(Enum, Enum, const int*);
++  void (*texParameterIuiv)(Enum, Enum, const unsigned*);
++  void (*deleteTextures)(Size, const Name*);
++  void (*deleteSamplers)(Size, const Name*);
++  // What is set for each pipeline
++  void (*enable)(Enum);
++  void (*disable)(Enum);
++  void (*enablei)(Enum, unsigned);
++  void (*disablei)(Enum, unsigned);
++  void (*depthMask)(Bool);
++  void (*depthFunc)(Enum);
++  void (*depthRangef)(float, float);
++  void (*frontFace)(Enum);
++  void (*cullFace)(Enum);
++  void (*sampleMaski)(unsigned, Mask);
++  void (*viewport)(int, int, Size, Size);
++  void (*scissor)(int, int, Size, Size);
++  void (*colorMask)(Bool, Bool, Bool, Bool);
++  void (*colorMaski)(unsigned, Bool, Bool, Bool, Bool);
++  void (*blendColor)(float, float, float, float);
++  void (*blendFunc)(Enum, Enum);
++  void (*blendFuncSeparate)(Enum, Enum, Enum, Enum);
++  void (*blendFunci)(unsigned, Enum, Enum);
++  void (*blendFuncSeparatei)(unsigned, Enum, Enum, Enum, Enum);
++  void (*blendEquation)(Enum);
++  void (*blendEquationSeparate)(Enum, Enum);
++  void (*blendEquationi)(unsigned, Enum);
++  void (*blendEquationSeparatei)(unsigned, Enum, Enum);
++  void (*stencilMask)(Mask);
++  void (*stencilMaskSeparate)(Enum, Mask);
++  void (*stencilFunc)(Enum, int, Mask);
++  void (*stencilFuncSeparate)(Enum, Enum, int, Mask);
++  void (*stencilOp)(Enum, Enum, Enum);
++  void (*stencilOpSeparate)(Enum, Enum, Enum, Enum);
++  // Programs
++  void (*useProgram)(Name);
++  void (*linkProgram)(Name);
++  void (*programBinary)(Name, Enum, const void*, Size);
++  void (*deleteProgram)(Name);
++  void (*uniform1ui)(int, unsigned);
++  void (*uniform1uiv)(int, Size, const unsigned*);
++  void (*programUniform1ui)(Name, int, unsigned);
++  void (*programUniform1uiv)(Name, int, Size, const unsigned*);
++  // Vertex arrays and buffers
++  void (*genVertexArrays)(Size, Name*);
++  void (*bindVertexArray)(Name);
++  void (*enableVertexAttribArray)(unsigned);
++  void (*vertexAttribDivisor)(unsigned, unsigned);
++  void (*deleteVertexArrays)(Size, const Name*);
++  void (*bindBuffer)(Enum, Name);
++  void (*bindBufferBase)(Enum, unsigned, Name);
++  void (*bindBufferRange)(Enum, unsigned, Name, Offset, Offset);
++  void (*deleteBuffers)(Size, const Name*);
++  // Framebuffers
++  void (*genFramebuffers)(Size, Name*);
++  void (*bindFramebuffer)(Enum, Name);
++  void (*deleteFramebuffers)(Size, const Name*);
++  void (*framebufferTexture2D)(Enum, Enum, Enum, Name, int);
++  void (*framebufferTextureLayer)(Enum, Enum, Name, int, int);
++  void (*framebufferTexture2DMultisample)(Enum, Enum, Enum, Name, int, Size);
++  void (*framebufferRenderbuffer)(Enum, Enum, Enum, Name);
++  void (*drawBuffers)(Size, const Enum*);
++  Enum (*checkFramebufferStatus)(Enum);
++  void (*clearBufferfv)(Enum, int, const float*);
++  void (*clearBufferiv)(Enum, int, const int*);
++  void (*clearBufferuiv)(Enum, int, const unsigned*);
++  void (*clearBufferfi)(Enum, int, float, int);
++  void (*blitFramebuffer)(int, int, int, int, int, int, int, int, Mask, Enum);
++  void (*invalidateFramebuffer)(Enum, Size, const Enum*);
++  void (*readPixels)(int, int, Size, Size, Enum, Enum, void*);
++  void (*deleteRenderbuffers)(Size, const Name*);
++  void (*getIntegerv)(Enum, int*);
++  // The order between contexts
++  void* (*fenceSync)(Enum, Mask);
++  void (*waitSync)(void*, Mask, uint64_t);
++  void (*deleteSync)(void*);
++  void (*flush)();
++};
++extern Driver driver;
++
++// Something that OpenGL was told, if it is known.
++template <typename T>
++class Known {
++public:
++  // Takes note of what it is told now. Whether that is news.
++  bool changes(const T& value) noexcept {
++    if (m_known && m_value == value) {
++      return false;
++    }
++    m_value = value;
++    m_known = true;
++    return true;
++  }
++  bool is(const T& value) const noexcept { return m_known && m_value == value; }
++  const T* value() const noexcept { return m_known ? &m_value : nullptr; }
++  void forget() noexcept { m_known = false; }
++
++private:
++  T m_value{};
++  bool m_known = false;
++};
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gl_framebuffers.cpp b/lib/webgpu/gl_framebuffers.cpp
+new file mode 100644
+index 0000000..35f763b
+--- /dev/null
++++ b/lib/webgpu/gl_framebuffers.cpp
+@@ -0,0 +1,184 @@
++#include "gl_framebuffers.hpp"
++
++#include <algorithm>
++
++namespace aurora::webgpu::gl_calls {
++namespace {
++constexpr size_t MostKept = 48;
++
++void attach_in_driver(Enum point, const Framebuffers::Attachment& what) {
++  using Kind = Framebuffers::Attachment::Kind;
++  switch (what.kind) {
++  case Kind::Nothing:
++    break;
++  case Kind::Texture:
++    driver.framebufferTexture2D(GL_DRAW_FRAMEBUFFER, point, what.target, what.name, what.level);
++    break;
++  case Kind::Layer:
++    driver.framebufferTextureLayer(GL_DRAW_FRAMEBUFFER, point, what.name, what.level, what.layer);
++    break;
++  case Kind::Multisample:
++    driver.framebufferTexture2DMultisample(GL_DRAW_FRAMEBUFFER, point, what.target, what.name, what.level,
++                                           what.samples);
++    break;
++  case Kind::Renderbuffer:
++    driver.framebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, point, GL_RENDERBUFFER, what.name);
++    break;
++  }
++}
++} // namespace
++
++void Framebuffers::generate(Size count, Name* names) {
++  for (Size i = 0; i < count; ++i) {
++    names[i] = ++m_lastName;
++    m_asked.push_back({names[i], {}});
++  }
++}
++
++void Framebuffers::remove(Size count, const Name* names) {
++  for (Size i = 0; i < count; ++i) {
++    if (names[i] == 0) {
++      continue;
++    }
++    std::erase_if(m_asked, [&](const Asked& each) { return each.name == names[i]; });
++    std::replace(m_bound.begin(), m_bound.end(), names[i], Name{0});
++  }
++}
++
++void Framebuffers::bind(Enum target, Name name) noexcept {
++  if (target != GL_READ_FRAMEBUFFER) {
++    m_bound[0] = name;
++  }
++  if (target != GL_DRAW_FRAMEBUFFER) {
++    m_bound[1] = name;
++  }
++}
++
++Framebuffers::Asked* Framebuffers::asked(Enum target) noexcept {
++  const auto it = std::ranges::find(m_asked, bound(target), &Asked::name);
++  return it != m_asked.end() ? &*it : nullptr;
++}
++
++void Framebuffers::attach(Enum target, Enum point, const Attachment& attachment) noexcept {
++  Asked* const to = asked(target);
++  if (to == nullptr) {
++    return; // the screen's own takes none
++  }
++  const Attachment what = attachment.name != 0 ? attachment : Attachment{};
++  if (point == GL_DEPTH_ATTACHMENT || point == GL_DEPTH_STENCIL_ATTACHMENT) {
++    to->contents.depth = what;
++  }
++  if (point == GL_STENCIL_ATTACHMENT || point == GL_DEPTH_STENCIL_ATTACHMENT) {
++    to->contents.stencil = what;
++  }
++  if (point - GL_COLOR_ATTACHMENT0 < MaxColors) {
++    to->contents.colors[point - GL_COLOR_ATTACHMENT0] = what;
++  }
++}
++
++void Framebuffers::draw_buffers(Size count, const Enum* buffers) noexcept {
++  if (Asked* const to = asked(GL_DRAW_FRAMEBUFFER)) {
++    to->contents.drawn = {};
++    std::copy_n(buffers, std::min(static_cast<size_t>(count), MaxColors), to->contents.drawn.begin());
++  }
++}
++
++void Framebuffers::bind_in_driver(Enum target, Name name) {
++  if (m_inUse[side_of(target)].changes(name)) {
++    driver.bindFramebuffer(target == GL_READ_FRAMEBUFFER ? GL_READ_FRAMEBUFFER : GL_DRAW_FRAMEBUFFER, name);
++  }
++}
++
++void Framebuffers::delete_in_driver(Name name) {
++  driver.deleteFramebuffers(1, &name);
++  for (auto& each : m_inUse) {
++    if (each.is(name)) {
++      each.changes(0);
++    }
++  }
++}
++
++Framebuffers::Kept& Framebuffers::kept(const Contents& contents) {
++  auto it = std::ranges::find(m_kept, contents, &Kept::contents);
++  if (it == m_kept.end()) {
++    if (m_kept.size() == MostKept) {
++      const auto oldest = std::ranges::min_element(m_kept, {}, &Kept::used);
++      delete_in_driver(oldest->name);
++      m_kept.erase(oldest);
++    }
++    Kept made{.contents = contents};
++    driver.genFramebuffers(1, &made.name);
++    bind_in_driver(GL_DRAW_FRAMEBUFFER, made.name);
++    for (size_t i = 0; i < MaxColors; ++i) {
++      attach_in_driver(GL_COLOR_ATTACHMENT0 + static_cast<Enum>(i), contents.colors[i]);
++    }
++    if (contents.depth == contents.stencil) {
++      attach_in_driver(GL_DEPTH_STENCIL_ATTACHMENT, contents.depth);
++    } else {
++      attach_in_driver(GL_DEPTH_ATTACHMENT, contents.depth);
++      attach_in_driver(GL_STENCIL_ATTACHMENT, contents.stencil);
++    }
++    if (contents.drawn != Contents{}.drawn) {
++      size_t count = MaxColors;
++      while (count > 0 && contents.drawn[count - 1] == 0) {
++        --count;
++      }
++      driver.drawBuffers(static_cast<Size>(count), contents.drawn.data());
++    }
++    m_kept.push_back(made);
++    it = m_kept.end() - 1;
++  }
++  it->used = ++m_uses;
++  return *it;
++}
++
++Framebuffers::Kept* Framebuffers::put(Enum target) {
++  const Asked* const wanted = asked(target);
++  Kept* const found = wanted != nullptr ? &kept(wanted->contents) : nullptr;
++  bind_in_driver(target, found != nullptr ? found->name : 0);
++  return found;
++}
++
++void Framebuffers::use(Enum target) { put(target); }
++
++Enum Framebuffers::status(Enum target) {
++  Kept* const found = put(target);
++  if (found != nullptr && found->complete) {
++    return GL_FRAMEBUFFER_COMPLETE;
++  }
++  const Enum status = driver.checkFramebufferStatus(target);
++  if (found != nullptr) {
++    found->complete = status == GL_FRAMEBUFFER_COMPLETE;
++  }
++  return status;
++}
++
++void Framebuffers::gone(Name name, bool renderbuffer) {
++  const auto is_it = [&](const Attachment& each) {
++    return each.name == name && each.kind != Attachment::Kind::Nothing &&
++           (each.kind == Attachment::Kind::Renderbuffer) == renderbuffer;
++  };
++  std::erase_if(m_kept, [&](const Kept& each) {
++    const auto& [colors, depth, stencil, drawn] = each.contents;
++    if (std::ranges::none_of(colors, is_it) && !is_it(depth) && !is_it(stencil)) {
++      return false;
++    }
++    delete_in_driver(each.name);
++    return true;
++  });
++}
++
++void Framebuffers::all_gone() {
++  for (const Kept& each : m_kept) {
++    delete_in_driver(each.name);
++  }
++  m_kept.clear();
++}
++
++void Framebuffers::forget() noexcept {
++  for (auto& each : m_inUse) {
++    each.forget();
++  }
++}
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gl_framebuffers.hpp b/lib/webgpu/gl_framebuffers.hpp
+new file mode 100644
+index 0000000..754a5b4
+--- /dev/null
++++ b/lib/webgpu/gl_framebuffers.hpp
+@@ -0,0 +1,83 @@
++#pragma once
++
++#include "gl_driver.hpp"
++
++#include <array>
++#include <cstdint>
++#include <vector>
++
++namespace aurora::webgpu::gl_calls {
++
++// The framebuffers of a context. Dawn makes one for each pass and deletes it when the pass ends, some fifteen for each
++// picture, and a driver has to go over each one that is new to it. They are nearly always the same ones, so here they
++// are kept: what Dawn makes is only a list of what it has, and the driver's one that has the same is looked for when
++// it is going to be used.
++class Framebuffers {
++public:
++  void generate(Size count, Name* names);
++  void remove(Size count, const Name* names);
++  void bind(Enum target, Name name) noexcept;
++  // The one that Dawn has bound.
++  Name bound(Enum target) const noexcept { return m_bound[side_of(target)]; }
++
++  struct Attachment {
++    enum class Kind : uint8_t { Nothing, Texture, Layer, Multisample, Renderbuffer };
++    Kind kind = Kind::Nothing;
++    Name name = 0;
++    Enum target = 0; // the texture's
++    int level = 0;
++    int layer = 0;
++    Size samples = 0;
++    bool operator==(const Attachment&) const = default;
++  };
++  void attach(Enum target, Enum point, const Attachment& attachment) noexcept;
++  void draw_buffers(Size count, const Enum* buffers) noexcept;
++
++  // Puts the one that Dawn has bound in place in the driver.
++  void use(Enum target);
++  Enum status(Enum target);
++
++  // They were deleted: the driver would keep them for as long as something has them.
++  void texture_gone(Name texture) { gone(texture, false); }
++  void renderbuffer_gone(Name renderbuffer) { gone(renderbuffer, true); }
++  // Any of them may have been.
++  void all_gone();
++  // What the driver has bound is no longer known.
++  void forget() noexcept;
++
++private:
++  struct Contents {
++    std::array<Attachment, MaxColors> colors;
++    Attachment depth;
++    Attachment stencil;
++    std::array<Enum, MaxColors> drawn{GL_COLOR_ATTACHMENT0};
++    bool operator==(const Contents&) const = default;
++  };
++  struct Asked { // by Dawn
++    Name name = 0;
++    Contents contents;
++  };
++  struct Kept { // in the driver
++    Name name = 0;
++    Contents contents;
++    bool complete = false;
++    uint64_t used = 0;
++  };
++
++  static size_t side_of(Enum target) noexcept { return target == GL_READ_FRAMEBUFFER ? 1 : 0; }
++  Asked* asked(Enum target) noexcept;
++  Kept& kept(const Contents& contents);
++  Kept* put(Enum target);
++  void bind_in_driver(Enum target, Name name);
++  void delete_in_driver(Name name);
++  void gone(Name name, bool renderbuffer);
++
++  std::vector<Asked> m_asked;
++  std::vector<Kept> m_kept;
++  std::array<Name, 2> m_bound{};       // to draw to and to read from
++  std::array<Known<Name>, 2> m_inUse; // the driver's
++  Name m_lastName = 0;
++  uint64_t m_uses = 0;
++};
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gl_vertex_arrays.cpp b/lib/webgpu/gl_vertex_arrays.cpp
+new file mode 100644
+index 0000000..544efda
+--- /dev/null
++++ b/lib/webgpu/gl_vertex_arrays.cpp
+@@ -0,0 +1,106 @@
++#include "gl_vertex_arrays.hpp"
++
++#include <algorithm>
++#include <atomic>
++#include <mutex>
++
++namespace aurora::webgpu::gl_calls {
++
++struct VertexArrays::Shared {
++  std::atomic_uint lastName{0};
++  std::atomic_uint version{0};
++  std::mutex mutex;
++  std::unordered_map<Name, Attributes> attributes;
++};
++VertexArrays::Shared VertexArrays::s_shared;
++
++void VertexArrays::generate(Size count, Name* names) noexcept {
++  std::generate_n(names, count, [] { return ++s_shared.lastName; });
++}
++
++void VertexArrays::enable_attribute(unsigned index) {
++  std::lock_guard lock{s_shared.mutex};
++  s_shared.attributes[m_bound].enabled |= 1u << index;
++  ++s_shared.version;
++}
++
++void VertexArrays::divide_attribute(unsigned index, unsigned divisor) {
++  std::lock_guard lock{s_shared.mutex};
++  s_shared.attributes[m_bound].divisors.at(index) = divisor;
++  ++s_shared.version;
++}
++
++void VertexArrays::bind_in_driver(Name array) {
++  if (m_inUse.changes(array)) {
++    driver.bindVertexArray(array);
++  }
++}
++
++void VertexArrays::bind(Name array) {
++  m_bound = array;
++  if (m_version != s_shared.version.load(std::memory_order_acquire)) {
++    std::lock_guard lock{s_shared.mutex};
++    m_attributes = s_shared.attributes;
++    m_version = s_shared.version;
++  }
++  bind_in_driver(array != 0 ? in_driver(array) : 0);
++}
++
++// The driver's array for one of Dawn's, made if it is not there yet.
++Name VertexArrays::in_driver(Name array) {
++  const auto attributes = m_attributes.find(array);
++  if (attributes == m_attributes.end()) {
++    if (m_plain == 0) {
++      driver.genVertexArrays(1, &m_plain);
++    }
++    return m_plain;
++  }
++  auto& own = m_own[array];
++  if (own == 0) {
++    driver.genVertexArrays(1, &own);
++    bind_in_driver(own);
++    const auto& [enabled, divisors] = attributes->second;
++    for (unsigned i = 0; i < divisors.size(); ++i) {
++      if ((enabled >> i & 1u) != 0) {
++        driver.enableVertexAttribArray(i);
++        driver.vertexAttribDivisor(i, divisors[i]);
++      }
++    }
++  }
++  return own;
++}
++
++void VertexArrays::remove(Size count, const Name* names) {
++  for (Size i = 0; i < count; ++i) {
++    {
++      std::lock_guard lock{s_shared.mutex};
++      s_shared.attributes.erase(names[i]);
++    }
++    if (const auto own = m_own.find(names[i]); own != m_own.end()) {
++      if (m_inUse.is(own->second)) {
++        m_inUse.changes(0);
++      }
++      driver.deleteVertexArrays(1, &own->second);
++      m_own.erase(own);
++    }
++  }
++}
++
++void VertexArrays::bind_index_buffer(Name buffer) {
++  if (m_plain == 0 || !m_inUse.is(m_plain) || m_plainIndices.changes(buffer)) {
++    driver.bindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer);
++  }
++}
++
++void VertexArrays::buffer_gone(Name buffer) noexcept {
++  if (m_plainIndices.is(buffer)) {
++    m_plainIndices.forget();
++  }
++}
++
++void VertexArrays::forget() noexcept {
++  m_inUse.forget();
++  m_plainIndices.forget();
++}
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/lib/webgpu/gl_vertex_arrays.hpp b/lib/webgpu/gl_vertex_arrays.hpp
+new file mode 100644
+index 0000000..ad54631
+--- /dev/null
++++ b/lib/webgpu/gl_vertex_arrays.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include "gl_driver.hpp"
++
++#include <array>
++#include <cstdint>
++#include <unordered_map>
++
++namespace aurora::webgpu::gl_calls {
++
++// The vertex arrays of a context. Dawn makes one for each pipeline, but the game's read their vertices in the shader
++// and have nothing in theirs, so here one serves them all. The few with attributes (ImGui's) get their own.
++//
++// The names are given here and are the same for every context: the pipelines are made on another thread, which may
++// have another context, and OpenGL does not share vertex arrays between them.
++class VertexArrays {
++public:
++  static void generate(Size count, Name* names) noexcept;
++  void bind(Name array);
++  // Of the one that Dawn has bound. The driver is told when it is bound again, to draw.
++  void enable_attribute(unsigned index);
++  void divide_attribute(unsigned index, unsigned divisor);
++  void remove(Size count, const Name* names);
++
++  // The index buffer is a part of the vertex array.
++  void bind_index_buffer(Name buffer);
++  void buffer_gone(Name buffer) noexcept;
++  // What the driver has bound is no longer known.
++  void forget() noexcept;
++
++private:
++  struct Attributes {
++    uint32_t enabled = 0;
++    std::array<unsigned, 32> divisors{};
++  };
++  struct Shared; // by all the contexts
++  static Shared s_shared;
++
++  Name in_driver(Name array);
++  void bind_in_driver(Name array);
++
++  Name m_bound = 0;                                 // by Dawn
++  std::unordered_map<Name, Attributes> m_attributes; // of those that have any, as of m_version
++  std::unordered_map<Name, Name> m_own;             // the driver's for them
++  Name m_plain = 0;                                 // the driver's for all the others
++  unsigned m_version = 0;
++  Known<Name> m_inUse;
++  Known<Name> m_plainIndices;
++};
++
++} // namespace aurora::webgpu::gl_calls
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -119,6 +119,9 @@
+ add_executable(gl_calls_tests
+   gl_calls_test.cpp
+   ../lib/webgpu/gl_calls.cpp
++  ../lib/webgpu/gl_context.cpp
++  ../lib/webgpu/gl_framebuffers.cpp
++  ../lib/webgpu/gl_vertex_arrays.cpp
+ )
+ target_include_directories(gl_calls_tests PRIVATE ../lib)
+ target_compile_definitions(gl_calls_tests PRIVATE DAWN_ENABLE_BACKEND_OPENGLES)
+diff --git a/tests/gl_calls_test.cpp b/tests/gl_calls_test.cpp
+--- a/tests/gl_calls_test.cpp
++++ b/tests/gl_calls_test.cpp
+@@ -5,8 +5,10 @@
+ #include <algorithm>
+ #include <array>
+ #include <cstddef>
++#include <cstdint>
+ #include <cstring>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ namespace gl_calls = aurora::webgpu::gl_calls;
+@@ -16,6 +18,9 @@
+ constexpr unsigned BLEND = 0x0BE2, SCISSOR_TEST = 0x0C11, DEPTH_TEST = 0x0B71;
+ constexpr unsigned UNIFORM_BUFFER = 0x8A11, ARRAY_BUFFER = 0x8892, ELEMENT_ARRAY_BUFFER = 0x8893;
+ constexpr unsigned char On = 1, Off = 0;
++constexpr unsigned DRAW_FRAMEBUFFER = 0x8CA9, READ_FRAMEBUFFER = 0x8CA8, COLOR_ATTACHMENT0 = 0x8CE0,
++                   DEPTH_ATTACHMENT = 0x8D00, FRAMEBUFFER_COMPLETE = 0x8CD5, READ_FRAMEBUFFER_BINDING = 0x8CAA;
++constexpr unsigned COLOR = 0x1800;
+ constexpr unsigned FRONT = 0x0404, BACK = 0x0405, FRONT_AND_BACK = 0x0408, ALWAYS = 0x0207, LESS = 0x0201;
+ 
+ // What reached the driver.
+@@ -54,13 +59,44 @@
+ DRIVER(glBindBuffer, (unsigned target, unsigned buffer), target, buffer)
+ DRIVER(glBindBufferRange, (unsigned, unsigned i, unsigned b, std::ptrdiff_t at, std::ptrdiff_t size), i, b, at, size)
+ DRIVER(glDeleteBuffers, (int, const unsigned* names), names[0])
++DRIVER(glVertexAttribDivisor, (unsigned index, unsigned divisor), index, divisor)
++DRIVER(glBindFramebuffer, (unsigned target, unsigned name), target == READ_FRAMEBUFFER, name)
++DRIVER(glDeleteFramebuffers, (int, const unsigned* names), names[0])
++DRIVER(glFramebufferTexture2D, (unsigned, unsigned at, unsigned, unsigned texture, int level), at, texture, level)
++DRIVER(glDrawBuffers, (int count, const unsigned*), count)
++DRIVER(glClearBufferfv, (unsigned, int index, const float*), index)
++DRIVER(glBlitFramebuffer, (int, int, int, int, int, int, int, int, unsigned, unsigned))
++DRIVER(glFlush, ())
++DRIVER(glWaitSync, (void* fence, unsigned, uint64_t), reinterpret_cast<intptr_t>(fence))
++DRIVER(glDeleteSync, (void* fence), reinterpret_cast<intptr_t>(fence))
+ #undef DRIVER
+ void glGenVertexArrays(int count, unsigned* names) {
+   for (int i = 0; i < count; ++i) {
+     names[i] = ++s_names;
+   }
+ }
+-unsigned eglMakeCurrent(void*, void*, void*, void*) { return 1; }
++void glGenFramebuffers(int count, unsigned* names) {
++  glGenVertexArrays(count, names);
++  note("glGenFramebuffers", names[0]);
++}
++unsigned glCheckFramebufferStatus(unsigned) {
++  note("glCheckFramebufferStatus");
++  return FRAMEBUFFER_COMPLETE;
++}
++void glGetIntegerv(unsigned, int* value) { *value = -1; }
++void* glFenceSync(unsigned, unsigned) { return reinterpret_cast<void*>(static_cast<intptr_t>(++s_names)); }
++
++unsigned eglMakeCurrent(void*, void* surface, void*, void* context) {
++  note("eglMakeCurrent", reinterpret_cast<intptr_t>(context), surface != nullptr);
++  return 1;
++}
++void* eglCreateContext(void*, void*, void*, const int*) {
++  return reinterpret_cast<void*>(static_cast<intptr_t>(++s_names));
++}
++unsigned eglDestroyContext(void*, void*) { return 1; }
++unsigned eglSwapBuffers(void*, void*) { return 1; }
++const char* s_extensions = "EGL_KHR_surfaceless_context";
++const char* eglQueryString(void*, int) { return s_extensions; }
+ 
+ gl_calls::Function system_function(const char* name) {
+ #define FUNCTION(each)                                                                                                 \
+@@ -91,7 +127,25 @@
+   FUNCTION(glBindBuffer)
+   FUNCTION(glBindBufferRange)
+   FUNCTION(glDeleteBuffers)
++  FUNCTION(glVertexAttribDivisor)
++  FUNCTION(glGenFramebuffers)
++  FUNCTION(glBindFramebuffer)
++  FUNCTION(glDeleteFramebuffers)
++  FUNCTION(glFramebufferTexture2D)
++  FUNCTION(glDrawBuffers)
++  FUNCTION(glCheckFramebufferStatus)
++  FUNCTION(glClearBufferfv)
++  FUNCTION(glBlitFramebuffer)
++  FUNCTION(glGetIntegerv)
++  FUNCTION(glFlush)
++  FUNCTION(glFenceSync)
++  FUNCTION(glWaitSync)
++  FUNCTION(glDeleteSync)
+   FUNCTION(eglMakeCurrent)
++  FUNCTION(eglCreateContext)
++  FUNCTION(eglDestroyContext)
++  FUNCTION(eglSwapBuffers)
++  FUNCTION(eglQueryString)
+ #undef FUNCTION
+   return nullptr;
+ }
+@@ -101,8 +155,17 @@
+ protected:
+   void SetUp() override {
+     m_find = gl_calls::in_front_of(system_function);
+-    take(this); // a context that no other test had
++    // As Dawn does: one to draw, and another that shares with it to build the pipelines.
++    m_context = create_context(nullptr);
++    m_pipelines = create_context(m_context);
++    take(m_context);
+     s_calls.clear();
++  }
++
++  void TearDown() override {
++    take(nullptr);
++    call("eglDestroyContext", nothing, m_pipelines);
++    call("eglDestroyContext", nothing, m_context);
+   }
+ 
+   template <typename... T>
+@@ -110,10 +173,17 @@
+     reinterpret_cast<void (*)(T...)>(m_find(name))(values...);
+   }
+ 
+-  void take(void* context) {
+-    reinterpret_cast<unsigned (*)(void*, void*, void*, void*)>(m_find("eglMakeCurrent"))(nullptr, nullptr, nullptr,
++  void* create_context(void* share) {
++    return reinterpret_cast<void* (*)(void*, void*, void*, const int*)>(m_find("eglCreateContext"))(nullptr, nullptr,
++                                                                                                    share, nullptr);
++  }
++
++  void take(void* context, void* surface = nullptr) {
++    reinterpret_cast<unsigned (*)(void*, void*, void*, void*)>(m_find("eglMakeCurrent"))(nullptr, surface, surface,
+                                                                                          context);
+   }
++
++  void show_picture() { call("eglSwapBuffers", nothing, nothing); }
+ 
+   // How many calls reached the driver since the last time.
+   static size_t passed() {
+@@ -127,9 +197,33 @@
+     call("glBindTexture", TEXTURE_2D, texture);
+   }
+ 
++  // What Dawn does for a pass that clears these and draws to them.
++  void pass(unsigned color, unsigned depth) {
++    unsigned framebuffer = 0;
++    call("glBindFramebuffer", READ_FRAMEBUFFER, 0u);
++    call("glGenFramebuffers", 1, &framebuffer);
++    call("glBindFramebuffer", DRAW_FRAMEBUFFER, framebuffer);
++    call("glFramebufferTexture2D", DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, color, 0);
++    call("glDrawBuffers", 1, &COLOR_ATTACHMENT0);
++    call("glFramebufferTexture2D", DRAW_FRAMEBUFFER, DEPTH_ATTACHMENT, TEXTURE_2D, depth, 0);
++    EXPECT_EQ(reinterpret_cast<unsigned (*)(unsigned)>(m_find("glCheckFramebufferStatus"))(DRAW_FRAMEBUFFER),
++              FRAMEBUFFER_COMPLETE);
++    const float black[4]{};
++    call("glClearBufferfv", COLOR, 0, black);
++    call("glDeleteFramebuffers", 1, &framebuffer);
++  }
++
++  static constexpr void* nothing = nullptr;
++  void* m_context = nullptr;
++  void* m_pipelines = nullptr;
++
+ private:
+   gl_calls::Finder m_find = nullptr;
+ };
++
++size_t count_of(const std::string& name) {
++  return static_cast<size_t>(std::ranges::count_if(s_calls, [&](const std::string& call) { return call.starts_with(name); }));
++}
+ } // namespace
+ 
+ TEST_F(GlCalls, WhatDoesNotChangeStaysHere) {
+@@ -228,7 +322,6 @@
+ // Another context may have changed the textures and programs that both share, and what it did shows after they are
+ // bound again.
+ TEST_F(GlCalls, AfterAnotherContextNothingIsKnown) {
+-  int other = 0;
+   const auto set = [this] {
+     bind(0, 11);
+     call("glTexParameteri", TEXTURE_2D, MAX_LEVEL, 0);
+@@ -237,11 +330,13 @@
+   set();
+   EXPECT_EQ(passed(), 4u);
+   take(nullptr);
+-  take(this);
++  take(m_context);
++  passed();
+   set();
+   EXPECT_EQ(passed(), 0u);
+-  take(&other);
+-  take(this);
++  take(m_pipelines);
++  take(m_context);
++  passed();
+   set();
+   EXPECT_EQ(passed(), 4u);
+ }
+@@ -251,14 +346,15 @@
+   call("glGenVertexArrays", 3, arrays.data());
+   // The third one has attributes, as ImGui's.
+   call("glBindVertexArray", arrays[2]);
+-  call("glEnableVertexAttribArray", 0u);
++  call("glEnableVertexAttribArray", 1u);
++  call("glVertexAttribDivisor", 1u, 4u);
++  call("glBindVertexArray", 0u);
+   passed();
+ 
+   call("glBindVertexArray", arrays[0]);
+   call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
+   ASSERT_EQ(s_calls.size(), 2u);
+   const std::string shared = s_calls[0];
+-  EXPECT_NE(shared, "glBindVertexArray " + std::to_string(arrays[0]));
+   passed();
+   call("glBindVertexArray", arrays[1]);
+   call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
+@@ -266,12 +362,29 @@
+ 
+   call("glBindVertexArray", arrays[2]);
+   call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 22u);
+-  EXPECT_EQ(s_calls, (std::vector<std::string>{"glBindVertexArray " + std::to_string(arrays[2]), "glBindBuffer 34963 22"}));
++  ASSERT_EQ(s_calls.size(), 4u);
++  EXPECT_NE(s_calls[0], shared);
++  EXPECT_EQ(s_calls[1], "glEnableVertexAttribArray 1");
++  EXPECT_EQ(s_calls[2], "glVertexAttribDivisor 1 4");
++  EXPECT_EQ(s_calls[3], "glBindBuffer 34963 22");
+   passed();
+   // The shared one still has its own index buffer.
+   call("glBindVertexArray", arrays[0]);
+   call("glBindBuffer", ELEMENT_ARRAY_BUFFER, 21u);
+   EXPECT_EQ(s_calls, std::vector<std::string>{shared});
++}
++
++// The pipelines are made on another thread, with another context, and each context has its own vertex arrays.
++TEST_F(GlCalls, AVertexArrayIsTheSameInEveryContext) {
++  take(m_pipelines);
++  unsigned array = 0;
++  call("glGenVertexArrays", 1, &array);
++  call("glBindVertexArray", array);
++  call("glEnableVertexAttribArray", 0u);
++  take(m_context);
++  passed();
++  call("glBindVertexArray", array);
++  EXPECT_EQ(count_of("glEnableVertexAttribArray 0"), 1u);
+ }
+ 
+ TEST_F(GlCalls, ADeletedBufferIsForgotten) {
+@@ -290,6 +403,7 @@
+ 
+ TEST_F(GlCalls, WithoutAContextEverythingGoesOn) {
+   take(nullptr);
++  passed();
+   for (int i = 0; i < 2; ++i) {
+     call("glUseProgram", 7u);
+     call("glBindBuffer", ARRAY_BUFFER, 3u);
+@@ -301,3 +415,101 @@
+   EXPECT_EQ(gl_calls::in_front_of(system_function)("glBlendFuncSeparatei"), nullptr);
+   EXPECT_EQ(gl_calls::in_front_of(nullptr), nullptr);
+ }
++
++TEST_F(GlCalls, APassGetsTheFramebufferThatItHadBefore) {
++  pass(11, 12);
++  EXPECT_EQ(count_of("glGenFramebuffers"), 1u);
++  EXPECT_EQ(count_of("glFramebufferTexture2D"), 2u);
++  EXPECT_EQ(count_of("glDrawBuffers"), 0u); // it was what a new one has
++  EXPECT_EQ(count_of("glCheckFramebufferStatus"), 1u);
++  EXPECT_EQ(count_of("glDeleteFramebuffers"), 0u);
++  passed();
++  pass(11, 12);
++  EXPECT_EQ(s_calls, std::vector<std::string>{"glClearBufferfv 0"});
++  passed();
++  pass(13, 12);
++  EXPECT_EQ(count_of("glGenFramebuffers"), 1u);
++  passed();
++  pass(11, 12);
++  EXPECT_EQ(s_calls.size(), 2u); // bound, and cleared
++}
++
++TEST_F(GlCalls, AFramebufferGoesWithItsTexture) {
++  pass(11, 12);
++  passed();
++  const unsigned gone = 12;
++  call("glDeleteTextures", 1, &gone);
++  EXPECT_EQ(count_of("glDeleteFramebuffers"), 1u);
++  passed();
++  // Another one may have been given its name.
++  pass(11, 12);
++  EXPECT_EQ(count_of("glGenFramebuffers"), 1u);
++}
++
++TEST_F(GlCalls, AFramebufferGoesWithATextureDeletedInAnotherContext) {
++  pass(11, 12);
++  take(m_pipelines);
++  const unsigned gone = 11;
++  call("glDeleteTextures", 1, &gone);
++  passed();
++  take(m_context);
++  EXPECT_EQ(count_of("glDeleteFramebuffers"), 1u);
++}
++
++TEST_F(GlCalls, ThePictureGoesToTheScreensOwnFramebuffer) {
++  pass(11, 12);
++  passed();
++  unsigned from = 0;
++  call("glGenFramebuffers", 1, &from);
++  call("glBindFramebuffer", READ_FRAMEBUFFER, from);
++  call("glFramebufferTexture2D", READ_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, 11u, 0);
++  call("glBindFramebuffer", DRAW_FRAMEBUFFER, 0u);
++  call("glBlitFramebuffer", 0, 0, 640, 480, 0, 480, 640, 0, 0x4000u, 0x2601u);
++  ASSERT_GE(s_calls.size(), 3u);
++  EXPECT_TRUE(s_calls[s_calls.size() - 3].starts_with("glBindFramebuffer 1 ")); // to read from
++  EXPECT_EQ(s_calls[s_calls.size() - 2], "glBindFramebuffer 0 0");
++  int bound = 0;
++  call("glGetIntegerv", READ_FRAMEBUFFER_BINDING, &bound);
++  EXPECT_EQ(bound, static_cast<int>(from));
++}
++
++TEST_F(GlCalls, TheThreadThatDrawsKeepsItsContext) {
++  int screen = 0;
++  take(m_context, &screen);
++  show_picture();
++  take(nullptr);
++  passed();
++  const auto contexts = [&] { return count_of("eglMakeCurrent"); };
++  for (int i = 0; i < 5; ++i) {
++    take(m_context);
++    take(nullptr);
++  }
++  EXPECT_EQ(contexts(), 0u);
++  take(m_context, &screen);
++  take(nullptr); // the screen's surface is let go
++  EXPECT_EQ(contexts(), 2u);
++  passed();
++
++  // Another thread gets one that shares all with it, and what it did there comes before what is drawn next.
++  std::thread{[&] {
++    take(m_context);
++    EXPECT_EQ(count_of("eglMakeCurrent " + std::to_string(reinterpret_cast<intptr_t>(m_context))), 0u);
++    EXPECT_EQ(contexts(), 1u);
++    take(nullptr);
++  }}.join();
++  EXPECT_EQ(count_of("glFlush"), 1u);
++  EXPECT_EQ(count_of("glWaitSync"), 0u);
++  passed();
++  take(m_context);
++  EXPECT_EQ(contexts(), 0u);
++  EXPECT_EQ(count_of("glWaitSync"), 1u);
++  EXPECT_EQ(count_of("glDeleteSync"), 1u);
++}
++
++TEST_F(GlCalls, AThreadThatDoesNotDrawLetsGoOfIt) {
++  take(nullptr);
++  passed();
++  take(m_context);
++  take(nullptr);
++  EXPECT_EQ(count_of("eglMakeCurrent"), 2u);
++}

@@ -339,9 +339,8 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/aurora-gl-calls.patch`: con OpenGL ES, al controlador de la tarjeta solo le
   llega lo que cambia (`lib/webgpu/gl_calls.cpp`). Dawn se lo vuelve a decir todo en cada pipeline y
   en cada textura: en la granja eran unas 7900 llamadas por imagen para 560 dibujos, y un tercio de
-  ellas, los mismos seis ajustes de cada textura. El controlador de un teléfono las repasa en el
-  procesador: con 120 FPS elegidos, una AYN Thor gastaba ahí 32 de cada 33 ms, con la tarjeta
-  trabajando a medias. Dawn deja que se le den las funciones de OpenGL
+  ellas, los mismos seis ajustes de cada textura. El controlador de un teléfono las repasa todas en
+  el procesador, que es lo que le falta a OpenGL ES. Dawn deja que se le den las funciones de OpenGL
   (`RequestAdapterOptionsGetGLProc`); las de aurora recuerdan lo último que se dijo en cada contexto
   y pasan solo lo que es distinto, unas 2000. Lo que no se sabe siempre pasa: un contexto nuevo, o uno
   después de que otro tocó lo que comparten. Y las pipelines sin atributos de vértices, que son todas
@@ -350,6 +349,14 @@ explícita en lugar de tramos:
   Tiene una Adreno 740, pero su Vulkan dibuja bien el mundo y le cuesta al procesador mucho menos que
   OpenGL ES. Se la reconoce por el nombre del modelo (`ro.product.model`). De otros aparatos con esa
   tarjeta no se sabe, así que siguen con OpenGL ES.
+- `patches/wiicompiled/aurora-gl-kept.patch`: con OpenGL ES, lo que Dawn toma para un momento y suelta
+  se guarda. Dawn toma el contexto de OpenGL para cada cosa y lo suelta enseguida, unas veinte veces
+  por imagen, y cada vez el controlador de un teléfono le entrega a la tarjeta lo que lleva hasta ahí.
+  También hace un framebuffer nuevo para cada pasada. Ahora el hilo que dibuja se queda con el
+  contexto (`lib/webgpu/gl_context.cpp`); si otro lo necesita mientras, recibe uno que comparte todo con
+  él, y una valla pone en orden lo que hacen los dos. Y el framebuffer de cada pasada es siempre el
+  mismo (`gl_framebuffers.cpp`). En una AYN Thor, a 2x y con 120 FPS elegidos, pasó de 83 a 90. Donde el
+  sistema no deja tener un contexto sin pantalla (`EGL_KHR_surfaceless_context`), todo sigue como antes.
 - `patches/wiicompiled/aurora-renderer-check.patch` y
   `patches/wiicompiled/runtime-renderer-check.patch` son la red de seguridad
   de la elección automática, en todas las plataformas. Cuando la elección
@@ -1535,9 +1542,9 @@ instead of stretches:
 - `patches/wiicompiled/aurora-gl-calls.patch`: with OpenGL ES, the graphics driver is only told what
   changes (`lib/webgpu/gl_calls.cpp`). Dawn tells it everything again for each pipeline and each
   texture: on the farm that was some 7900 calls a picture for 560 draws, a third of them the same six
-  settings of each texture. A phone's driver goes over them on the processor: with 120 FPS chosen, an
-  AYN Thor spent 32 of every 33 ms there, with the card half idle. Dawn lets whoever uses it hand it
-  OpenGL's functions (`RequestAdapterOptionsGetGLProc`); aurora's remember what each context was last
+  settings of each texture. A phone's driver goes over all of them on the processor, which is what
+  OpenGL ES is short of. Dawn lets whoever uses it hand it OpenGL's functions
+  (`RequestAdapterOptionsGetGLProc`); aurora's remember what each context was last
   told and pass on only what is different, some 2000. What is not known always goes on: a new context,
   or one after another touched what they share. And the pipelines without vertex attributes, which are
   all of the game's, use one vertex array between them instead of one each.
@@ -1545,6 +1552,14 @@ instead of stretches:
   It has an Adreno 740, but its Vulkan draws the world right and takes the processor much less than
   OpenGL ES. It is known by the name of the model (`ro.product.model`). Nothing is known of other
   devices with that card, so they stay on OpenGL ES.
+- `patches/wiicompiled/aurora-gl-kept.patch`: with OpenGL ES, what Dawn takes for a moment and lets go of
+  is kept. Dawn takes OpenGL's context for each thing and lets go of it at once, some twenty times a
+  picture, and each time a phone's driver hands the card what it has so far. It also makes a new
+  framebuffer for each pass. Now the thread that draws keeps the context (`lib/webgpu/gl_context.cpp`); if
+  another one needs it meanwhile, it gets one that shares everything with it, and a fence keeps what the
+  two do in order. And each pass always has the same framebuffer (`gl_framebuffers.cpp`). An AYN Thor at
+  2x with 120 FPS chosen went from 83 to 90. Where the system allows no context without a screen
+  (`EGL_KHR_surfaceless_context`), all goes on as before.
 - `patches/wiicompiled/aurora-renderer-check.patch` and
   `patches/wiicompiled/runtime-renderer-check.patch` are the automatic
   renderer choice's safety net, on every platform. When the automatic choice
