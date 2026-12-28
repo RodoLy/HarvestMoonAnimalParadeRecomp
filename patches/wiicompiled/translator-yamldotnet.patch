@@ -1,0 +1,13 @@
+diff --git a/translator/src/Translator.Cli/Translator.Cli.csproj b/translator/src/Translator.Cli/Translator.Cli.csproj
+index 2238d6e..cbe100b 100644
+--- a/translator/src/Translator.Cli/Translator.Cli.csproj
++++ b/translator/src/Translator.Cli/Translator.Cli.csproj
+@@ -20,7 +20,7 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
+-    <PackageReference Include="YamlDotNet" Version="15.1.2" />
++    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+   </ItemGroup>
+ 
+ </Project>

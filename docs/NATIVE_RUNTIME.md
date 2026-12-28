@@ -458,6 +458,11 @@ explícita en lugar de tramos:
   los corazones sobre el segundo control, y solo a él, así que nada más en el juego
   cree que hay otro conectado. Con la imagen ancha, los corazones se quedan en su
   lugar al pasar por la esquina de la brújula.
+- `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
+  (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
+  una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
+  la tiene en su lista los paquetes ya no se podían armar. Aquí solo lee el archivo del
+  propio proyecto, y lo lee igual.
 - `patches/wiicompiled/runtime-macos-jthread.patch`: en una Mac también compila con
   las herramientas de Apple anteriores a Xcode 26. aurora usa `std::jthread`, y la
   biblioteca de C++ de esas lo deja entre sus partes experimentales, así que la
@@ -1701,6 +1706,11 @@ instead of stretches:
   about the second controller, and only that code, so nothing else in the game takes
   another one for connected. With the wide picture, the hearts stay in their place when
   they pass by the compass's corner.
+- `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
+  (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
+  (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the
+  packages could no longer be made. Here it only reads the project's own file, and reads
+  it the same.
 - `patches/wiicompiled/runtime-macos-jthread.patch`: a Mac with Apple's tools from
   before Xcode 26 compiles it too. aurora uses `std::jthread`, and their C++ library
   keeps it with its experimental parts, so the build stopped there. CMake tries whether
