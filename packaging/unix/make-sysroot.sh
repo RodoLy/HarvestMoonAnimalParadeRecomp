@@ -43,6 +43,12 @@ mkdir -p "$out/usr/lib" "$out/usr/lib64" "$out/usr/include" "$out/licenses"
 # libraries' linker scripts name (/lib/<triple>/libc.so.6) are found inside the folder.
 ln -s usr/lib "$out/lib"
 ln -s usr/lib64 "$out/lib64"
+# And /include. The compiler gets to GCC's headers through lib and writes them down as
+# lib/gcc/<triple>/13/../../../../include/...; Ninja shortens that to include/... without looking where
+# lib leads, and a header that is not there makes it compile the whole game again at every start.
+# / Y /include: el compilador llega a los encabezados de GCC por lib y Ninja acorta esa ruta a
+# include/... sin ver a dónde lleva lib; si no está ahí, compila todo el juego otra vez en cada inicio.
+ln -s usr/include "$out/include"
 
 for package in "${packages[@]}"; do
     dpkg -s "$package" > /dev/null 2>&1 || { echo "make-sysroot.sh: $package is not installed" >&2; exit 1; }

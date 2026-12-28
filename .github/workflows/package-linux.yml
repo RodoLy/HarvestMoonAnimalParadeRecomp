@@ -232,6 +232,17 @@ jobs:
               -static-libstdc++ -static-libgcc '$probe/probe.cpp' -o '$probe/probe'"
           # It runs where the game will (glibc 2.38 or newer), not on this older runner.
           test "$(docker run --rm -v "$probe:/probe:ro" ubuntu:24.04 /probe/probe)" = 2
+          # The headers the compiler writes down are where Ninja looks for them, which is the path
+          # without its "..": with one missing, the game is compiled again at every start.
+          "$PACKAGE/Toolkit/toolchain/bin/clang++" --sysroot="$PACKAGE/Toolkit/sysroot" \
+            -M -MF "$probe/probe.d" "$probe/probe.cpp"
+          python3 - "$probe/probe.d" <<'PYTHON'
+          import os, sys
+          headers = open(sys.argv[1]).read().replace('\\\n', ' ').split()[1:]
+          missing = [path for path in headers if not os.path.exists(os.path.normpath(path))]
+          if missing or len(headers) < 50:
+              sys.exit(f'{len(headers)} headers, and Ninja would not find {missing[:3]}')
+          PYTHON
           # What the precompiled Dawn needs from the C and C++ libraries is in the sysroot: glibc
           # 2.38's C23 strtol and GCC 13's string code (without them the game does not link).
           nm -D --defined-only "$PACKAGE"/Toolkit/sysroot/usr/lib/*-linux-gnu/libc.so.6 | grep -q ' __isoc23_strtol'
