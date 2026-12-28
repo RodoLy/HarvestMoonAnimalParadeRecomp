@@ -47,7 +47,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. On Android, long-press the app's icon > **HD textures**. It can also be done by hand, and you can save the game's textures to make a pack. [See below](#hd-textures). |
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
-| **Second screen** | Only on an Android device with two screens, such as the AYN Thor: a mod, off by default (launcher > Mods), that keeps the game's rucksack menu and its map open on the lower screen, by touch, while you keep playing. For now only with the US disc. [See below](#second-screen). |
+| **Dual screen (AYN Thor)** | Only on an Android device with two screens, such as the AYN Thor: a mod, off by default (launcher > Mods), that keeps the game's rucksack menu and its map open on the lower screen, by touch, while you keep playing. For now only with the US disc. [See below](#dual-screen-ayn-thor). |
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
 | **Quality of life** | Mods for almost instant area changes, with no fades to black or area sign ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)), no startup logos (straight to the title screen) and for faster walking (×1.25 to ×5, R or LB switches it while playing) and faster actions, fishing included (×1.25 to ×5). See [docs/MODS.md](docs/MODS.md). |
 | **Cheats** | Infinite stamina, money, lumber, stone and feed, and stop time, in the launcher and in F10 (see the questions below). |
@@ -62,6 +62,23 @@ second, English. Everything below except fast loading is a choice in the launche
 | ![Original picture](docs/images/original-picture.jpg) | ![Wide picture](docs/images/wide-picture.jpg) |
 
 ![Town Hall](docs/images/town.jpg)
+
+## Dual screen: AYN Thor
+
+On an Android handheld with two screens, such as the AYN Thor, the game's rucksack menu and its map can
+stay open on the lower screen while you keep walking and playing on the main one. The game does not
+pause, and everything on the lower screen works with a finger.
+
+| Hold an item | The map, always at hand |
+|---|---|
+| ![The character holding a cup of tea on the main screen; below, the rucksack with the tea "In hand"](docs/images/dual-screen-hold.jpg) | ![Walking on the farm; below, the map of the whole region with + and - buttons](docs/images/dual-screen-map.jpg) |
+| **Throw away only part of a stack** | **Follow a friend** |
+| ![The question "Throw away Herbal Tea?" on the lower screen, with a bar left at 5 of 11](docs/images/dual-screen-throw-away.jpg) | ![The list of friends on the lower screen; on the main one, the compass says where Candace is](docs/images/dual-screen-friends.jpg) |
+
+To turn it on, open the launcher's **Mods** tab and choose **Second screen**, or do it in **F10 > Mods**
+while you play. It is off by default, and only devices with a second screen have it. For now it works
+only with the US disc. Everything it does:
+[docs/MODS.md](docs/MODS.md#second-screen-second_screen_menu).
 
 ## Shorter loading screens
 
@@ -88,17 +105,6 @@ furniture.
 | With the prompts (the original game) | With the mod |
 |---|---|
 | ![1 Help and A Check in the top right corner](docs/images/button-prompts-on.jpg) | ![The same room without them](docs/images/button-prompts-off.jpg) |
-
-## Second screen
-
-On an Android handheld with two screens, such as the AYN Thor, the **Second screen** mod
-(launcher > Mods, off by default) keeps the game's rucksack menu and its map open on the lower one while
-you keep walking and playing on the main one: the game does not pause. It is used with a finger: drag an
-item to move it or to hold it, throw it away, take only part of a stack, move the map, follow a friend.
-Only devices with a second screen have it, and for now only with the US disc. Everything it does:
-[docs/MODS.md](docs/MODS.md#second-screen-second_screen_menu).
-
-![The main screen, and the rucksack on the second one](docs/images/second-screen.jpg)
 
 ## Free camera
 
@@ -269,6 +275,9 @@ or Never. The launcher's Controls tab changes the controller's buttons.
   on-screen buttons do not do it.
 
 ![The on-screen Classic Controller](docs/images/android-touch-controls.jpg)
+
+With two screens, as on the AYN Thor, the rucksack and the map can stay open on the lower one: see
+[Dual screen](#dual-screen-ayn-thor).
 
 How the APK is made from a disc is in
 [packaging/android/README-Android.txt](packaging/android/README-Android.txt) and
