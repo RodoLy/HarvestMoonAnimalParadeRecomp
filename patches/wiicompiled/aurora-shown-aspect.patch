@@ -1,0 +1,38 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+index 57662c5..20cd71a 100644
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -218,6 +218,12 @@ void AuroraGetFrameBufferSize(u32* width, u32* height);
+  */
+ f32 AuroraGetFrameAspect(void);
+ 
++/**
++ * Returns how wide for its height a picture drawn for gameAspect is shown. A game's video mode seldom fills the whole
++ * of the TV's picture, so this is a little less or more than gameAspect.
++ */
++f32 AuroraGetShownAspect(f32 gameAspect);
++
+ /**
+  * Marks the calling thread as the GX producer when it is not the main thread, so GX resource
+  * destructions it issues stay in command-stream order.
+diff --git a/lib/dolphin/gx/GXAurora.cpp b/lib/dolphin/gx/GXAurora.cpp
+index ada347f..a72569c 100644
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "__gx.h"
+ #include "gx.hpp"
++#include "../vi/vi_internal.hpp"
+ #include "../../window.hpp"
+ #include "../../webgpu/gpu.hpp"
+ 
+@@ -73,6 +74,8 @@ void AuroraGetFrameBufferSize(u32* width, u32* height) {
+ 
+ f32 AuroraGetFrameAspect() { return aurora::webgpu::frame_buffer_aspect(); }
+ 
++f32 AuroraGetShownAspect(f32 gameAspect) { return gameAspect * aurora::vi::present_aspect_correction(); }
++
+ void AuroraGetRenderSize(u32* width, u32* height) {
+   const auto windowSize = aurora::window::get_window_size();
+   if (width != nullptr) {

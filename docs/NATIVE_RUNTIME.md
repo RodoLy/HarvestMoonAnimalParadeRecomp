@@ -444,6 +444,10 @@ explícita en lugar de tramos:
   se leyó el último archivo de guardado, que solo es el mismo lugar recién
   cargada; después de eso ya escribían en otra cosa. Ahora la buscan donde la
   tiene el juego, como los demás trucos.
+- `patches/wiicompiled/aurora-shown-aspect.patch`: `AuroraGetShownAspect` dice qué
+  tan ancha se ve una imagen para su altura. El juego dibuja para 4:3, pero su
+  modo de video no llena justo la imagen de la tele, así que aurora la muestra un
+  2 % más angosta. Hay que saberlo para decir qué hay debajo del ratón.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1668,6 +1672,10 @@ instead of stretches:
   save file was read to, which is the same place only right after loading it; from
   then on they wrote on something else. Now they look where the game has it, as
   the other cheats do.
+- `patches/wiicompiled/aurora-shown-aspect.patch`: `AuroraGetShownAspect` tells how
+  wide a picture is shown for its height. The game draws for 4:3, but its video mode
+  does not fill the TV's picture exactly, so aurora shows it 2% narrower. Whoever
+  wants to know what is under the mouse needs it.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller
