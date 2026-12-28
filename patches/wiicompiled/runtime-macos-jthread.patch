@@ -1,0 +1,21 @@
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 727a3dc..f5e2b49 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -38,6 +38,16 @@ elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64|arm
+     else()
+         set(MKW_PLATFORM_MACOS_ARM64 TRUE)
+     endif()
++    # aurora's threads are std::jthread. The C++ library of Apple's tools before Xcode 26 keeps it with its
++    # experimental parts, though all of it is in the headers.
++    include(CheckCXXSourceCompiles)
++    set(CMAKE_REQUIRED_FLAGS "-std=c++20")
++    check_cxx_source_compiles("#include <thread>
++        int main() { return std::jthread{}.joinable(); }" MKW_HAVE_JTHREAD)
++    unset(CMAKE_REQUIRED_FLAGS)
++    if(NOT MKW_HAVE_JTHREAD)
++        add_compile_definitions(_LIBCPP_ENABLE_EXPERIMENTAL)
++    endif()
+ elseif(ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+     # Android (the NDK's toolchain file): Linux underneath, so the Linux code paths serve it; the
+     # game is a shared library (libmain.so) that SDL's Java activity loads.

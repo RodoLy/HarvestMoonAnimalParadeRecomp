@@ -458,6 +458,12 @@ explícita en lugar de tramos:
   los corazones sobre el segundo control, y solo a él, así que nada más en el juego
   cree que hay otro conectado. Con la imagen ancha, los corazones se quedan en su
   lugar al pasar por la esquina de la brújula.
+- `patches/wiicompiled/runtime-macos-jthread.patch`: en una Mac también compila con
+  las herramientas de Apple anteriores a Xcode 26. aurora usa `std::jthread`, y la
+  biblioteca de C++ de esas lo deja entre sus partes experimentales, así que la
+  compilación se detenía ahí. CMake prueba si está, y si no, las pide. El paquete de
+  macOS ahora compila aurora y el runtime antes de armarse (`package-macos.yml`): el
+  juego se compila en la Mac del jugador, y hasta entonces nadie se enteraba.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1695,6 +1701,12 @@ instead of stretches:
   about the second controller, and only that code, so nothing else in the game takes
   another one for connected. With the wide picture, the hearts stay in their place when
   they pass by the compass's corner.
+- `patches/wiicompiled/runtime-macos-jthread.patch`: a Mac with Apple's tools from
+  before Xcode 26 compiles it too. aurora uses `std::jthread`, and their C++ library
+  keeps it with its experimental parts, so the build stopped there. CMake tries whether
+  it is there and asks for them when it is not. The macOS package now compiles aurora and
+  the runtime before it is made (`package-macos.yml`): the game is compiled on the
+  player's Mac, and until then nobody knew.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller
