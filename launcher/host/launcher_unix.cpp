@@ -478,6 +478,14 @@ void InstallTexturePack() {
     }).detach();
 }
 
+// The page's settings, one change after another: each message comes on its own thread, and two at once would
+// each write the file without the other's change.
+bool ChangeSettings(const std::map<std::string, std::string>& message, bool& sendState) {
+    static std::mutex oneAtATime;
+    std::lock_guard lock(oneAtATime);
+    return HandleSettingsMessage(message, sendState);
+}
+
 void OnPageMessage(const std::string& json) {
     const auto message = ParseFlatJson(json);
     const auto found = message.find("cmd");
@@ -511,7 +519,7 @@ void OnPageMessage(const std::string& json) {
     } else if (cmd == "update") {
         const auto version = message.find("version");
         if (!g_prep.running && version != message.end()) StartUpdate(version->second);
-    } else if (HandleSettingsMessage(message, sendState)) {
+    } else if (ChangeSettings(message, sendState)) {
         if (sendState) PostToPage(CurrentState());
     } else if (cmd == "exit") {
         CancelPreparation();
