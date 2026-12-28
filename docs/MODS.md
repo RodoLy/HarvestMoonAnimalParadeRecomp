@@ -544,10 +544,10 @@ needed.
 
 | | |
 |---|---|
-| Moving it | The mouse or, on a touch screen, a finger (on a device with two screens, on the main one). With *Move it with a second controller* on and two controllers connected, the left stick of the last one, which then does nothing else |
+| Moving it | The mouse or, on a touch screen, a finger (on a device with two screens, on the main one). While a controller is in use the on-screen buttons stay hidden, and the finger presses none of them. With *Move it with a second controller* on and two controllers connected, the left stick of the last one, which then does nothing else |
 | A rub | Take the heart over somebody and away again, over and over: fifteen times are a rub. After three seconds away from them the count starts again |
 | What it gives | The same as in the original. The first rub of the day makes them happy; the second gives 5 points of affection (the most is 1000, or 2000 for the player's wife or husband), and then there are no more that day. For farm animals and pets the game never starts that count again, so each of them gets its 5 points once |
-| A | A click or a tap that stays still is A, as always. A finger, or the left button, that moves is the heart's |
+| A | A tap is A, as always, and so is a click that stays where it is, held down or not. A finger that moves or rests is the heart's, and so is the left button while it moves |
 | When there is one | While the player walks around, and with the photo camera out, where the game uses it to have people look at the camera. In talks, scenes, shops and menus there is none, and the mouse and the finger work as usual. It goes away 3 seconds after the mouse stops, 5 after the stick does |
 
 What the game does, and what the mod changes (`runtime/src/hle/game_mods/second_player.cpp`):
@@ -569,10 +569,11 @@ What the game does, and what the mod changes (`runtime/src/hle/game_mods/second_
   list has at the bottom left goes to the side of the window (see *Clock and money at the sides*). The
   hearts now stay where they are.
 
-Tried on Linux with the US disc: the mouse, the mouse as a finger, and two made-up controllers; a
-villager, a sheep and the pet, with the affection read before and after; several nights; a talk, a shop,
-the rucksack, the photo camera and the question at the bed; the picture wide, 4:3 and in a tall window; and the mod turned
-on and off from F10. Not tried: a real touch screen, a real second Wii Remote, the European disc.
+Tried on Linux with the US disc: the mouse, the mouse as a finger (with the on-screen buttons shown, and
+hidden by a controller), and two made-up controllers; a villager, a sheep and the pet, with the affection
+read before and after; several nights; a talk, a shop, the rucksack, the photo camera and the question at
+the bed; the picture wide, 4:3 and in a tall window; and the mod turned on and off from F10. Not tried: a
+real touch screen, a real second Wii Remote, the European disc.
 
 ### Save states on the controller (`save_state_buttons`)
 
@@ -1275,10 +1276,10 @@ hace falta otro Wii Remote.
 
 | | |
 |---|---|
-| Moverlo | El ratón o, en una pantalla táctil, un dedo (en un aparato con dos pantallas, en la principal). Con *Moverlo con un segundo control* en Sí y dos controles conectados, el stick izquierdo del último, que entonces no hace nada más |
+| Moverlo | El ratón o, en una pantalla táctil, un dedo (en un aparato con dos pantallas, en la principal). Mientras se usa un control, los botones en pantalla siguen ocultos y el dedo no presiona ninguno. Con *Moverlo con un segundo control* en Sí y dos controles conectados, el stick izquierdo del último, que entonces no hace nada más |
 | Una caricia | Pasa el corazón por encima de alguien y quítalo, una y otra vez: quince veces son una caricia. Después de tres segundos lejos, la cuenta empieza de nuevo |
 | Qué da | Lo mismo que en el original. La primera caricia del día lo pone contento; la segunda da 5 puntos de cariño (lo más son 1000, o 2000 con la pareja del personaje), y ese día ya no hay más. Con los animales de la granja y las mascotas el juego nunca vuelve a empezar esa cuenta, así que cada uno recibe sus 5 puntos una sola vez |
-| A | Un clic o un toque sin moverse es A, como siempre. Un dedo, o el botón izquierdo, que se mueve es del corazón |
+| A | Un toque es A, como siempre, y también un clic sin moverse, aunque se mantenga presionado. El dedo que se mueve o se queda es del corazón, y el botón izquierdo mientras se mueve |
 | Cuándo hay | Mientras el personaje anda por ahí, y con la cámara de fotos en la mano, donde el juego lo usa para que la gente mire a la cámara. En las pláticas, las escenas, las tiendas y los menús no hay, y el ratón y el dedo funcionan como siempre. Se va 3 segundos después de que el ratón se detiene, 5 después del stick |
 
 Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/second_player.cpp`):
@@ -1300,11 +1301,11 @@ Qué hace el juego y qué cambia el mod (`runtime/src/hle/game_mods/second_playe
   lista tiene abajo a la izquierda se va a la orilla de la ventana (ver *Reloj y dinero a las orillas*).
   Ahora los corazones se quedan en su lugar.
 
-Probado en Linux con el disco de EE. UU.: el ratón, el ratón como dedo y dos controles simulados; una
-habitante, una oveja y la mascota, leyendo el cariño antes y después; varias noches; una plática, una
-tienda, la mochila, la cámara de fotos y la pregunta de la cama; la imagen ancha, en 4:3 y en una ventana alta; y el mod
-encendido y apagado desde F10. Sin probar: una pantalla táctil de verdad, un segundo Wii Remote de
-verdad, el disco europeo.
+Probado en Linux con el disco de EE. UU.: el ratón, el ratón como dedo (con los botones en pantalla a la
+vista, y ocultos por un control) y dos controles simulados; una habitante, una oveja y la mascota, leyendo
+el cariño antes y después; varias noches; una plática, una tienda, la mochila, la cámara de fotos y la
+pregunta de la cama; la imagen ancha, en 4:3 y en una ventana alta; y el mod encendido y apagado desde F10.
+Sin probar: una pantalla táctil de verdad, un segundo Wii Remote de verdad, el disco europeo.
 
 ### Estados guardados con el control (`save_state_buttons`)
 

@@ -52,7 +52,7 @@ index 563f8be..c144b4f 100644
      if (GuestRegion::IsForeignGame()) {
          return;
 diff --git a/runtime/src/hle/bluetooth/emulated_remote_host.cpp b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
-index 71e163c..a960c9c 100644
+index 71e163c..d476029 100644
 --- a/runtime/src/hle/bluetooth/emulated_remote_host.cpp
 +++ b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
 @@ -8,6 +8,7 @@
@@ -86,7 +86,7 @@ index 71e163c..a960c9c 100644
              input.pointerY = touch.pointerY;
          }
 -        if (touch.pointerPressed) input.buttons |= RemoteButton::kA;
-+        if (SecondPlayer::IsPressOfA(touch.pointerPressed, touch.pointerX, touch.pointerY)) {
++        if (SecondPlayer::IsPressOfA(touch.pointerPressed, touch.pointerX, touch.pointerY, true)) {
 +            input.buttons |= RemoteButton::kA;
 +        }
          return input;
@@ -97,7 +97,7 @@ index 71e163c..a960c9c 100644
          input.pointerX = x / width * 2.0f - 1.0f;
          input.pointerY = y / height * 2.0f - 1.0f;
 -        if ((mouse & SDL_BUTTON_LMASK) != 0) input.buttons |= RemoteButton::kA;
-+        if (SecondPlayer::IsPressOfA((mouse & SDL_BUTTON_LMASK) != 0, input.pointerX, input.pointerY)) {
++        if (SecondPlayer::IsPressOfA((mouse & SDL_BUTTON_LMASK) != 0, input.pointerX, input.pointerY, false)) {
 +            input.buttons |= RemoteButton::kA;
 +        }
          if ((mouse & SDL_BUTTON_RMASK) != 0) input.buttons |= RemoteButton::kB;
@@ -206,10 +206,10 @@ index f09f8b4..b811c90 100644
  void SetWalking(bool on, int percent);
 diff --git a/runtime/src/hle/game_mods/second_player.cpp b/runtime/src/hle/game_mods/second_player.cpp
 new file mode 100644
-index 0000000..1dc64b5
+index 0000000..bc90114
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/second_player.cpp
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,363 @@
 +// Harvest Moon: Animal Parade mod "second_player_heart": the second player's heart, without a second Wii Remote.
 +// Off unless Config.toml says
 +//   [mods]
@@ -298,10 +298,10 @@ index 0000000..1dc64b5
 +constexpr float kDeadZone = 0.2f;
 +// A controller that was unplugged with its stick pushed is not pushing any more.
 +constexpr auto kPadGone = std::chrono::milliseconds(500);
-+// A finger that is still where it landed after this long is a press of A, and so is one lifted before that. One that
-+// has gone this far is not.
++// Lifted before this long, it was a tap: a press of A. So is the mouse's button that is still held then. Nothing that
++// has gone this far is.
 +constexpr auto kStillIsA = std::chrono::milliseconds(300);
-+constexpr float kFarForA = 0.045f;  // of the 2 that the window is high
++constexpr float kFarForA = 0.06f;  // of the 2 that the window is high
 +constexpr auto kTapOfA = std::chrono::milliseconds(120);
 +// The game asks every frame where the heart is while it can be moved.
 +constexpr auto kAskedLately = std::chrono::milliseconds(250);
@@ -330,6 +330,10 @@ index 0000000..1dc64b5
 +std::array<bool, kPlayers> g_askedToLook{};  // it asked where each player points, to look for who is under the heart
 +bool g_playing = false;   // the mod is on, and the player is walking around: there is a place for the heart
 +std::atomic<Clock::rep> g_askedAt{0};  // when the game last wanted to know where the second player points then
++
++bool AskedLately() {
++    return Clock::now().time_since_epoch() - Clock::duration(g_askedAt.load(std::memory_order_relaxed)) <= kAskedLately;
++}
 +
 +// `x` and `y` across the window, from -1 to 1.
 +Heart PointAt(float x, float y) {
@@ -459,7 +463,11 @@ index 0000000..1dc64b5
 +    return false;
 +}
 +
-+bool IsPressOfA(bool held, float x, float y) {
++bool FollowsTheFinger() {
++    return Enabled() && !WithController() && AskedLately();
++}
++
++bool IsPressOfA(bool held, float x, float y, bool finger) {
 +    static bool s_held = false, s_moved = false;
 +    static float s_x = 0.0f, s_y = 0.0f;
 +    static Clock::time_point s_since{}, s_tapUntil{};
@@ -476,13 +484,13 @@ index 0000000..1dc64b5
 +    s_moved = s_moved || (held && std::hypot(x - s_x, y - s_y) > kFarForA);
 +    const bool lifted = !held && s_held;
 +    s_held = held;
-+    if (now.time_since_epoch() - Clock::duration(g_askedAt.load(std::memory_order_relaxed)) > kAskedLately) {
++    if (!AskedLately()) {
 +        return held;  // there is no heart now: a talk, a menu
 +    }
 +    if (lifted && !s_moved && now - s_since < kStillIsA) {
 +        s_tapUntil = now + kTapOfA;
 +    }
-+    return held ? !s_moved && now - s_since >= kStillIsA : now < s_tapUntil;
++    return held ? !finger && !s_moved && now - s_since >= kStillIsA : now < s_tapUntil;
 +}
 +
 +bool TakesPort(uint32_t port) {
@@ -567,10 +575,10 @@ index 0000000..1dc64b5
 +FOREIGN_GAME_WRAPPER(RBIEE9, 8004C760, AnimalParadeControllerPoints);
 diff --git a/runtime/src/hle/game_mods/second_player.h b/runtime/src/hle/game_mods/second_player.h
 new file mode 100644
-index 0000000..bf4d924
+index 0000000..43a8a81
 --- /dev/null
 +++ b/runtime/src/hle/game_mods/second_player.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +#pragma once
 +
 +// The second player's heart (second_player.cpp, the mod "second_player_heart"): what the rest of the runtime
@@ -586,12 +594,148 @@ index 0000000..bf4d924
 +// under it.
 +bool IsHeart(float x, float y);
 +
-+// Whether a finger (or the mouse's left button) that is `held` at x, y of the window, from -1 to 1, is a press of A.
-+// It always is, except while it moves the heart: then only when it stays where it was put.
-+bool IsPressOfA(bool held, float x, float y);
++// Whether a finger off the on-screen controller moves the heart right now.
++bool FollowsTheFinger();
++
++// Whether a finger, or the mouse's left button, that is `held` at x, y of the window (from -1 to 1) is a press of A. It
++// always is, except while it can move the heart: then a tap is, and also the button held down where it is.
++bool IsPressOfA(bool held, float x, float y, bool finger);
 +
 +// Whether the controller on this port moves the heart. The game does not get it then; it goes to GiveController.
 +bool TakesPort(uint32_t port);
 +void GiveController(const PADStatus& status);
 +
 +} // namespace SecondPlayer
+diff --git a/runtime/src/hle/input/touch_controls.cpp b/runtime/src/hle/input/touch_controls.cpp
+index 17bc0c9..5849a82 100644
+--- a/runtime/src/hle/input/touch_controls.cpp
++++ b/runtime/src/hle/input/touch_controls.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "hle/input/touch_controls.h"
+ 
++#include "hle/game_mods/second_player.h"
+ #include "runtime_config.h"
+ 
+ #include <SDL3/SDL_gamepad.h>
+@@ -61,6 +62,10 @@ constexpr uint64_t kPointerLingerMs = 1500;
+ constexpr uint64_t kHideWithControllerMs = 10000;
+ // How far a stick or a trigger has to go to count as the controller being used (of 32767).
+ constexpr int kAxisInUse = 12000;
++// A finger that moves the second player's heart is a tap when it goes this far at most (of the short side), and is
++// lifted this soon.
++constexpr float kHeartTapReach = 0.03f;
++constexpr uint64_t kHeartTapMs = 300;
+ 
+ enum class Kind { Stick, DPad, Button, Pointer, Menu };
+ 
+@@ -100,6 +105,7 @@ struct Finger {
+     float startX = 0, startY = 0;   // where it landed, in screen points
+     float x = 0, y = 0;             // where it is
+     uint64_t downMs = 0;
++    bool heart = false;             // it moves the second player's heart, with nothing drawn
+ };
+ 
+ struct Screen {
+@@ -193,12 +199,40 @@ void ReleaseAll() {
+     g_pointer.pressUntilMs = 0;
+ }
+ 
++// Whether the controller is drawn while the settings are closed.
++bool Drawn() {
++    if (g_alwaysShown || !SDL_HasGamepad()) {
++        return true;
++    }
++    // A finger still on the screen keeps it, so nothing disappears from under a thumb.
++    for (const auto& [id, f] : g_fingers) {
++        if (!f.heart) {
++            return true;
++        }
++    }
++    return g_touchInUse && NowMs() - g_lastTouchMs <= kHideWithControllerMs;
++}
++
++void Touched() {
++    g_lastTouchMs = NowMs();
++    g_touchInUse = true;
++}
++
+ void Press(SDL_FingerID id, float x, float y) {
+     if (g_screen.unit <= 0) {
+         return;
+     }
+     Finger f;
+     f.control = ControlAt(x, y, g_screen);
++    // While a real controller is in use nothing is drawn, and a finger for the second player's heart leaves it so:
++    // it presses no button that cannot be seen, wherever it lands.
++    f.heart = !g_menuOpen && !Drawn() && SecondPlayer::FollowsTheFinger() &&
++              (f.control == kPointer || kControls[f.control].kind != Kind::Menu);
++    if (f.heart) {
++        f.control = kPointer;
++    } else {
++        Touched();
++    }
+     f.startX = f.x = x;
+     f.startY = f.y = y;
+     f.downMs = NowMs();
+@@ -223,7 +257,7 @@ void Press(SDL_FingerID id, float x, float y) {
+     g_fingers[id] = f;
+ }
+ 
+-void Lift(SDL_FingerID id) {
++void Lift(SDL_FingerID id, bool canceled) {
+     auto it = g_fingers.find(id);
+     if (it == g_fingers.end()) {
+         return;
+@@ -232,6 +266,12 @@ void Lift(SDL_FingerID id) {
+         const uint64_t now = NowMs();
+         g_pointer.pressUntilMs = std::max(now, it->second.downMs + kPointerPressDelayMs + kPointerShortestPressMs);
+         g_pointer.visibleUntilMs = now + kPointerLingerMs;
++        // A tap brings the drawing back all the same.
++        const Finger& f = it->second;
++        if (f.heart && !canceled && now - f.downMs < kHeartTapMs &&
++            std::hypot(f.x - f.startX, f.y - f.startY) < kHeartTapReach * g_screen.unit) {
++            Touched();
++        }
+     }
+     g_fingers.erase(it);
+ }
+@@ -322,14 +362,13 @@ void HandleSdlEvent(const SDL_Event& event) {
+     std::lock_guard lock(g_mutex);
+     switch (event.type) {
+     case SDL_EVENT_FINGER_DOWN:
+-        g_lastTouchMs = NowMs();
+-        g_touchInUse = true;
+         Press(event.tfinger.fingerID, event.tfinger.x * g_screen.width, event.tfinger.y * g_screen.height);
+         break;
+     case SDL_EVENT_FINGER_MOTION: {
+-        g_lastTouchMs = NowMs();
+-        g_touchInUse = true;
+         auto it = g_fingers.find(event.tfinger.fingerID);
++        if (it == g_fingers.end() || !it->second.heart) {
++            Touched();
++        }
+         if (it != g_fingers.end()) {
+             it->second.x = event.tfinger.x * g_screen.width;
+             it->second.y = event.tfinger.y * g_screen.height;
+@@ -342,7 +381,7 @@ void HandleSdlEvent(const SDL_Event& event) {
+     }
+     case SDL_EVENT_FINGER_UP:
+     case SDL_EVENT_FINGER_CANCELED:
+-        Lift(event.tfinger.fingerID);
++        Lift(event.tfinger.fingerID, event.type == SDL_EVENT_FINGER_CANCELED);
+         break;
+     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+         g_touchInUse = false;
+@@ -499,10 +538,7 @@ void Draw(bool menuOpen) {
+     if (g_screen.unit <= 0) {
+         return;
+     }
+-    const uint64_t now = NowMs();
+-    // A finger still on the screen keeps it, so nothing disappears from under a thumb.
+-    const bool touching = !g_fingers.empty() || (g_touchInUse && now - g_lastTouchMs <= kHideWithControllerMs);
+-    if (!g_alwaysShown && SDL_HasGamepad() && !touching && !menuOpen) {
++    if (!Drawn() && !menuOpen) {
+         return;
+     }
+ 
