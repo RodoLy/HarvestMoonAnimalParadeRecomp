@@ -448,6 +448,9 @@ explícita en lugar de tramos:
   tan ancha se ve una imagen para su altura. El juego dibuja para 4:3, pero su
   modo de video no llena justo la imagen de la tele, así que aurora la muestra un
   2 % más angosta. Hay que saberlo para decir qué hay debajo del ratón.
+- `patches/wiicompiled/runtime-mods-menu-lines.patch`: en *F10 > Mods*, la
+  descripción de un mod usa los renglones que necesita. Las largas se salían de la
+  ventana.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1676,6 +1679,8 @@ instead of stretches:
   wide a picture is shown for its height. The game draws for 4:3, but its video mode
   does not fill the TV's picture exactly, so aurora shows it 2% narrower. Whoever
   wants to know what is under the mouse needs it.
+- `patches/wiicompiled/runtime-mods-menu-lines.patch`: in *F10 > Mods*, a mod's
+  description takes the lines it needs. The long ones went out of the window.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

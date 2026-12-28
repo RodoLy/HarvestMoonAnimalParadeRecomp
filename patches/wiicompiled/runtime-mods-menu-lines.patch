@@ -1,0 +1,16 @@
+diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
+index 4e023e2..a04b438 100644
+--- a/runtime/src/hle/game_mods/mods_menu.cpp
++++ b/runtime/src/hle/game_mods/mods_menu.cpp
+@@ -118,7 +118,11 @@ void DrawMod(Mod& mod) {
+         }
+     }
+     ImGui::Indent();
++    // In as many lines as it takes: a long one went out of the window.
++    ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 60.0f,
++                                    ImGui::GetIO().DisplaySize.x - ImGui::GetFontSize() * 2.0f));
+     ImGui::TextDisabled("%s", mod.description);
++    ImGui::PopTextWrapPos();
+     if (mod.apply == nullptr && mod.applySpeed == nullptr) {
+         NextStartNote();
+     }
