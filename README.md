@@ -247,7 +247,7 @@ desktop mode). macOS needs Apple's command line tools (`xcode-select --install`)
 ## Play on Android
 
 1. From [Releases](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/releases), download
-   the APK (`HarvestMoonAnimalParade-Android.apk`) and install it. Android 11 or newer, 64-bit,
+   the APK (`HarvestMoonAnimalParade-v0.5.0-android.apk`) and install it. Android 11 or newer, 64-bit,
    with Vulkan; a Nintendo Switch with switchroot Android counts.
 2. Open it: it starts with the same launcher as on a computer (settings, mods, cheats and texture
    packs), worked by touch or with a controller. **Choose the disc** asks for your disc image (.iso,

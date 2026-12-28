@@ -251,7 +251,7 @@ Apple (`xcode-select --install`). Los pasos están en [packaging/unix/README.txt
 ## Jugar en Android
 
 1. En [Releases](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/releases), descarga el
-   APK (`HarvestMoonAnimalParade-Android.apk`) e instálalo. Android 11 o más nuevo, de 64 bits, con
+   APK (`HarvestMoonAnimalParade-v0.5.0-android.apk`) e instálalo. Android 11 o más nuevo, de 64 bits, con
    Vulkan; una Nintendo Switch con switchroot Android cuenta.
 2. Ábrelo: empieza con el mismo launcher que en la computadora (ajustes, mods, trucos y packs de
    texturas), que se usa tocando la pantalla o con un control. **Elegir el disco** pide la imagen de
