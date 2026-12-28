@@ -1,8 +1,8 @@
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index ba4a12c..d45ae86 100644
+index 5299189..36d02ab 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
-@@ -810,19 +810,21 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+@@ -808,19 +808,21 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
        }
      };
  
@@ -33,7 +33,7 @@ index ba4a12c..d45ae86 100644
      };
      const auto admit = [&](uint64_t presentAt, bool always) {
        return !blockingPresent ||
-@@ -832,7 +834,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+@@ -830,7 +832,7 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
        gfx::presentation::record_drawing_start(static_cast<int64_t>(gfx::presentation::now_nanos()) -
                                                static_cast<int64_t>(due));
      }
@@ -42,7 +42,7 @@ index ba4a12c..d45ae86 100644
      for (uint32_t slot = 0; slot < slots; ++slot) {
        if (gfx::presentation::too_late_to_show(deadline(slot + 1))) {
          gfx::presentation::record_skipped_slot(gfx::presentation::LeftOut::Late);
-@@ -851,12 +853,12 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+@@ -847,12 +849,12 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
      }
      // Without interpolation the native frame holds a steady phase on the retrace grid. A frame that
      // lost its slots while interpolation is on keeps presenting as soon as it is ready.
@@ -185,7 +185,7 @@ index 0000000..7c3c8d8
 +
 +} // namespace aurora::gfx::presentation
 diff --git a/lib/gfx/presentation.cpp b/lib/gfx/presentation.cpp
-index 889ab32..f1d4436 100644
+index 6891ead..cac325c 100644
 --- a/lib/gfx/presentation.cpp
 +++ b/lib/gfx/presentation.cpp
 @@ -2,9 +2,9 @@
@@ -198,8 +198,8 @@ index 889ab32..f1d4436 100644
 -#include "screen_pictures.hpp"
  #include "../gx/frame_interpolation.hpp"
  #include "../internal.hpp"
- #include "../webgpu/gpu_prof.hpp"
-@@ -74,6 +74,7 @@ double g_displayCredit = MaxDisplayCredit;
+ #include "../window.hpp"
+@@ -73,6 +73,7 @@ double g_displayCredit = MaxDisplayCredit;
  uint64_t g_displayCreditAt = 0;
  DisplayWaits g_displayWaits;
  LatePictures g_latePictures;
@@ -207,7 +207,7 @@ index 889ab32..f1d4436 100644
  
  // Native present offset (see native_present_deadline). Render worker only.
  // Three seconds at 60 Hz: the game does a few ms of extra scene work about once a second, so the
-@@ -121,10 +122,10 @@ void record_present(bool duplicated, bool interpolated, uint64_t waitNanos, uint
+@@ -120,10 +121,10 @@ void record_present(bool duplicated, bool interpolated, uint64_t waitNanos, uint
    ++g_totalPresentCount;
  }
  
@@ -222,7 +222,7 @@ index 889ab32..f1d4436 100644
  }
  
  bool too_late_to_show(uint64_t nextDueNanos) noexcept {
-@@ -320,14 +321,20 @@ bool display_shows_interpolation(uint64_t intervalNanos) noexcept {
+@@ -319,14 +320,20 @@ bool display_shows_interpolation(uint64_t intervalNanos) noexcept {
    return period == 0 || intervalNanos == 0 || period * 20 < intervalNanos * 19;
  }
  
@@ -597,9 +597,10 @@ index 48a5030..1d4f68e 100644
  // Folds a merged draw back into the snapshot of the draw it joined. aurora renders merged
  // primitives through the first one's uniform block, so without this the merged-in bones tear.
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index df1bc82..58ec693 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
-@@ -116,10 +116,10 @@
+@@ -116,10 +116,10 @@ target_include_directories(late_pictures_tests PRIVATE ../lib)
  target_link_libraries(late_pictures_tests PRIVATE gtest gtest_main)
  gtest_discover_tests(late_pictures_tests)
  
@@ -614,88 +615,22 @@ diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
  
  add_executable(gl_calls_tests
    gl_calls_test.cpp
-diff --git a/tests/screen_pictures_test.cpp b/tests/screen_pictures_test.cpp
-deleted file mode 100644
---- a/tests/screen_pictures_test.cpp
-+++ /dev/null
-@@ -1,75 +0,0 @@
--#include "gfx/screen_pictures.hpp"
--
--#include <gtest/gtest.h>
--
--#include <cmath>
--#include <cstdint>
--
--using aurora::gfx::presentation::pictures_for_screen;
--
--namespace {
--constexpr uint64_t Frame30 = 33'333'333; // of a game of 30 a second
--constexpr uint64_t Frame25 = 40'000'000; // and of 25, at the 50 Hz of a European console
--
--uint64_t period(double hertz) { return static_cast<uint64_t>(std::llround(1e9 / hertz)); }
--
--// With this many pictures a second chosen, how many a screen of that speed is given.
--uint32_t shown(uint32_t chosen, double hertz) { return pictures_for_screen(chosen / 30, Frame30, period(hertz)) * 30; }
--} // namespace
--
--// The motion goes evenly on a screen slower than what was chosen.
--TEST(ScreenPictures, ASlowerScreenGetsAsManyAsItShows) {
--  EXPECT_EQ(shown(120, 60), 60u);
--  EXPECT_EQ(shown(180, 60), 60u);
--  EXPECT_EQ(shown(180, 120), 120u);
--  EXPECT_EQ(shown(120, 90), 90u);
--  EXPECT_EQ(shown(180, 90), 90u);
--  EXPECT_EQ(shown(180, 150), 150u);
--}
--
--TEST(ScreenPictures, AFastEnoughScreenGetsWhatWasChosen) {
--  for (const double hertz : {60., 75., 120., 144., 240.}) {
--    EXPECT_EQ(shown(60, hertz), 60u) << hertz;
--  }
--  EXPECT_EQ(shown(120, 120), 120u);
--  EXPECT_EQ(shown(120, 144), 120u);
--  EXPECT_EQ(shown(180, 180), 180u);
--  EXPECT_EQ(shown(180, 240), 180u);
--}
--
--// 59.94, 119.88 and the like, as many screens say.
--TEST(ScreenPictures, NearlyTheSameSpeedIsTheSame) {
--  EXPECT_EQ(shown(180, 59.94), 60u);
--  EXPECT_EQ(shown(180, 119.88), 120u);
--  EXPECT_EQ(shown(180, 119.79), 120u);
--  EXPECT_EQ(shown(120, 60.000004), 60u);
--}
--
--// Between two multiples of the game's speed the chosen ones stay.
--TEST(ScreenPictures, AScreenThatIsNoMultipleKeepsThem) {
--  EXPECT_EQ(shown(180, 144), 180u);
--  EXPECT_EQ(shown(180, 165), 180u);
--  EXPECT_EQ(shown(120, 75), 120u);
--  EXPECT_EQ(shown(120, 100), 120u);
--}
--
--TEST(ScreenPictures, AtTheSpeedOfAEuropeanConsole) {
--  const auto pictures = [](uint32_t wanted, double hertz) { return pictures_for_screen(wanted, Frame25, period(hertz)); };
--  EXPECT_EQ(pictures(6, 50), 2u);
--  EXPECT_EQ(pictures(6, 100), 4u);
--  EXPECT_EQ(pictures(4, 60), 4u); // 2.4 of them fit
--}
--
--// Parts of the game that go at 60 a second, and a screen no faster than the game.
--TEST(ScreenPictures, NeverLessThanTheGamesOwn) {
--  EXPECT_EQ(pictures_for_screen(2, period(60), period(60)), 1u);
--  EXPECT_EQ(pictures_for_screen(3, period(60), period(120)), 2u);
--  EXPECT_EQ(pictures_for_screen(4, Frame30, period(30)), 1u);
--  EXPECT_EQ(pictures_for_screen(4, Frame30, period(24)), 4u);
--}
--
--TEST(ScreenPictures, WithNothingKnownItLeavesThemAsTheyAre) {
--  EXPECT_EQ(pictures_for_screen(6, Frame30, 0), 6u);
--  EXPECT_EQ(pictures_for_screen(6, 0, period(60)), 6u);
--  EXPECT_EQ(pictures_for_screen(0, Frame30, period(60)), 0u);
--}
+diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
+index f1b1018..84c81e8 100644
+--- a/tests/gx_test_stubs.cpp
++++ b/tests/gx_test_stubs.cpp
+@@ -155,7 +155,7 @@ std::vector<size_t> staged;
+ size_t record_interpolation_draw(const FrameInterpolationDrawIdentity&, const Mat4x4<float>&, uint16_t,
+                                  const InterpolatedUniformLayout&) noexcept { return testing::transforms++; }
+ std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
+-    size_t transform, const InterpolatedUniformLayout&) noexcept {
++    size_t transform, const InterpolatedUniformLayout&, const gfx::Range&) noexcept {
+   testing::staged.push_back(transform);
+   return {};
+ }
 diff --git a/tests/picture_pace_test.cpp b/tests/picture_pace_test.cpp
 new file mode 100644
+index 0000000..13c768c
 --- /dev/null
 +++ b/tests/picture_pace_test.cpp
 @@ -0,0 +1,138 @@
@@ -837,15 +772,84 @@ new file mode 100644
 +    }
 +  }
 +}
-diff --git a/tests/gx_test_stubs.cpp b/tests/gx_test_stubs.cpp
---- a/tests/gx_test_stubs.cpp
-+++ b/tests/gx_test_stubs.cpp
-@@ -155,7 +155,7 @@
- size_t record_interpolation_draw(const FrameInterpolationDrawIdentity&, const Mat4x4<float>&, uint16_t,
-                                  const InterpolatedUniformLayout&) noexcept { return testing::transforms++; }
- std::array<gfx::Range, MaxInterpolatedFrames> stage_interpolation_draw(
--    size_t transform, const InterpolatedUniformLayout&) noexcept {
-+    size_t transform, const InterpolatedUniformLayout&, const gfx::Range&) noexcept {
-   testing::staged.push_back(transform);
-   return {};
- }
+diff --git a/tests/screen_pictures_test.cpp b/tests/screen_pictures_test.cpp
+deleted file mode 100644
+index 0165c3d..0000000
+--- a/tests/screen_pictures_test.cpp
++++ /dev/null
+@@ -1,75 +0,0 @@
+-#include "gfx/screen_pictures.hpp"
+-
+-#include <gtest/gtest.h>
+-
+-#include <cmath>
+-#include <cstdint>
+-
+-using aurora::gfx::presentation::pictures_for_screen;
+-
+-namespace {
+-constexpr uint64_t Frame30 = 33'333'333; // of a game of 30 a second
+-constexpr uint64_t Frame25 = 40'000'000; // and of 25, at the 50 Hz of a European console
+-
+-uint64_t period(double hertz) { return static_cast<uint64_t>(std::llround(1e9 / hertz)); }
+-
+-// With this many pictures a second chosen, how many a screen of that speed is given.
+-uint32_t shown(uint32_t chosen, double hertz) { return pictures_for_screen(chosen / 30, Frame30, period(hertz)) * 30; }
+-} // namespace
+-
+-// The motion goes evenly on a screen slower than what was chosen.
+-TEST(ScreenPictures, ASlowerScreenGetsAsManyAsItShows) {
+-  EXPECT_EQ(shown(120, 60), 60u);
+-  EXPECT_EQ(shown(180, 60), 60u);
+-  EXPECT_EQ(shown(180, 120), 120u);
+-  EXPECT_EQ(shown(120, 90), 90u);
+-  EXPECT_EQ(shown(180, 90), 90u);
+-  EXPECT_EQ(shown(180, 150), 150u);
+-}
+-
+-TEST(ScreenPictures, AFastEnoughScreenGetsWhatWasChosen) {
+-  for (const double hertz : {60., 75., 120., 144., 240.}) {
+-    EXPECT_EQ(shown(60, hertz), 60u) << hertz;
+-  }
+-  EXPECT_EQ(shown(120, 120), 120u);
+-  EXPECT_EQ(shown(120, 144), 120u);
+-  EXPECT_EQ(shown(180, 180), 180u);
+-  EXPECT_EQ(shown(180, 240), 180u);
+-}
+-
+-// 59.94, 119.88 and the like, as many screens say.
+-TEST(ScreenPictures, NearlyTheSameSpeedIsTheSame) {
+-  EXPECT_EQ(shown(180, 59.94), 60u);
+-  EXPECT_EQ(shown(180, 119.88), 120u);
+-  EXPECT_EQ(shown(180, 119.79), 120u);
+-  EXPECT_EQ(shown(120, 60.000004), 60u);
+-}
+-
+-// Between two multiples of the game's speed the chosen ones stay.
+-TEST(ScreenPictures, AScreenThatIsNoMultipleKeepsThem) {
+-  EXPECT_EQ(shown(180, 144), 180u);
+-  EXPECT_EQ(shown(180, 165), 180u);
+-  EXPECT_EQ(shown(120, 75), 120u);
+-  EXPECT_EQ(shown(120, 100), 120u);
+-}
+-
+-TEST(ScreenPictures, AtTheSpeedOfAEuropeanConsole) {
+-  const auto pictures = [](uint32_t wanted, double hertz) { return pictures_for_screen(wanted, Frame25, period(hertz)); };
+-  EXPECT_EQ(pictures(6, 50), 2u);
+-  EXPECT_EQ(pictures(6, 100), 4u);
+-  EXPECT_EQ(pictures(4, 60), 4u); // 2.4 of them fit
+-}
+-
+-// Parts of the game that go at 60 a second, and a screen no faster than the game.
+-TEST(ScreenPictures, NeverLessThanTheGamesOwn) {
+-  EXPECT_EQ(pictures_for_screen(2, period(60), period(60)), 1u);
+-  EXPECT_EQ(pictures_for_screen(3, period(60), period(120)), 2u);
+-  EXPECT_EQ(pictures_for_screen(4, Frame30, period(30)), 1u);
+-  EXPECT_EQ(pictures_for_screen(4, Frame30, period(24)), 4u);
+-}
+-
+-TEST(ScreenPictures, WithNothingKnownItLeavesThemAsTheyAre) {
+-  EXPECT_EQ(pictures_for_screen(6, Frame30, 0), 6u);
+-  EXPECT_EQ(pictures_for_screen(6, 0, period(60)), 6u);
+-  EXPECT_EQ(pictures_for_screen(0, Frame30, period(60)), 0u);
+-}

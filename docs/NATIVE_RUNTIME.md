@@ -551,9 +551,10 @@ explícita en lugar de tramos:
   tienen un solo valor por pixel (las sombras, la profundidad) ocupan un byte y no
   cuatro. El juego hace cinco de la pantalla completa en cada cuadro: en la granja
   son otros 4 MB menos por imagen a 1x.
-- `patches/wiicompiled/aurora-picture-times.patch` mide cuánto tarda la tarjeta
-  gráfica en cada imagen y anota por qué se quedó fuera un cuadro insertado: porque
-  se empezó tarde o porque la pantalla no tenía lugar.
+- `patches/wiicompiled/aurora-left-out-pictures.patch` anota por qué se quedó fuera
+  una imagen insertada: porque se empezó tarde, porque la pantalla no tenía lugar o
+  porque el cuadro llegó sin ninguna. También cuánto esperó el hilo de dibujo a cada
+  pantalla.
 - `patches/wiicompiled/aurora-straight-copies.patch`: una pasada dibuja directo en la
   textura de su copia cuando la copia se lleva todo lo que dibujó (`goes_straight`,
   en `lib/gfx/recording.cpp`), en vez de guardarlo en la imagen del juego para
@@ -762,27 +763,20 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-screen-rate.patch`: F10 dice por qué no se ven los FPS elegidos
   cuando es por la pantalla (`ScreenRate`, en `runtime/include/screen_rate.h`). Bajo *Frame
   interpolation* aparece a cuántos Hz está y, si puede ir más rápido, que eso se elige en los
-  ajustes del sistema o del aparato. *Show FPS with details* pone al principio los FPS elegidos, los
-  Hz de la pantalla y si hay VSync. En Android la app le pide a la pantalla que vaya así de rápido
+  ajustes del sistema o del aparato. En Android la app le pide a la pantalla que vaya así de rápido
   (`ScreenRate.java`, `runtime/src/platform/android_screen_rate.cpp`). En una AYN Thor, con 120
   elegidos a 2x, se ven 118, con la tarjeta ocupada el 85 % a 615 de sus 680 MHz.
 - `patches/wiicompiled/aurora-screen-refresh.patch` y `patches/wiicompiled/runtime-screen-refresh.patch`:
   en Android se mide a qué velocidad va de verdad la pantalla. Lo que dice es un número redondo, y una
   AYN Thor dice 120 Hz y va a 117.7. Android avisa de cada refresco (`AChoreographer`), y con cuatro
   segundos de avisos cada tres minutos se sabe la real (`lib/screen_refresh.cpp` y `RefreshMeasure`, en
-  `lib/refresh_measure.hpp`). Con esa se hacen las imágenes, y contra esa compara F10 los FPS: «FPS: 117.7
-  of 117.7» en vez de «of 120», que parecía que faltaba algo.
-- `patches/wiicompiled/runtime-fps-details.patch` pone esos datos debajo del contador
-  (F10 > Graphics > "Show FPS with details", o `fps_details = true` en `[video]`):
-  lo que tarda la tarjeta en cada imagen, lo que trabaja cada hilo por cuadro, los
-  cuadros insertados que se quedaron fuera y a qué velocidad van los núcleos. Con
-  una foto de eso se sabe qué frena el juego. Está apagado de inicio.
-- `patches/wiicompiled/aurora-picture-parts.patch` y
-  `patches/wiicompiled/runtime-fps-parts.patch` completan ese contador: los FPS del mismo
-  segundo que lo demás, lo que el hilo de dibujo esperó a cada pantalla, los cuadros que
-  se quedaron sin imagen insertada, la velocidad de la tarjeta si el aparato la deja
-  leer, y una imagen de cada segundo medida pasada por pasada, con las cinco que más
-  tardan (cuál es, de qué tamaño y cuántos dibujos lleva).
+  `lib/refresh_measure.hpp`). Con esa se hacen las imágenes, y F10 la dice bajo *Frame interpolation*: con
+  120 FPS elegidos, 117.7 son todos los que se ven.
+- `patches/wiicompiled/runtime-perf-pictures.patch` escribe en el registro lo que anota
+  `aurora-left-out-pictures.patch`. La línea `[perf]` de cada 300 cuadros dice aparte cuánto
+  de lo que tardó el hilo de dibujo fue esperar a la pantalla, a la segunda pantalla o a que
+  fuera el momento de una imagen. Con la interpolación encendida hay otra línea con las
+  imágenes insertadas que se quedaron fuera y por qué.
 - `patches/wiicompiled/runtime-resolution-1080p.patch` añade 2.5x a las resoluciones de
   F10 (1080p en el launcher): son 1120 líneas, las primeras que llenan una pantalla de
   1080, con un tercio menos de trabajo para la tarjeta que a 3x.
@@ -1780,9 +1774,9 @@ instead of stretches:
   value for each pixel (the shadows, the depth) take one byte instead of four. The
   game makes five of the whole screen in each frame: on the farm that is another 4 MB
   less a picture at 1x.
-- `patches/wiicompiled/aurora-picture-times.patch` times each picture on the graphics
-  card and notes why an inserted frame was left out: it started late, or the screen
-  had no room for it.
+- `patches/wiicompiled/aurora-left-out-pictures.patch` notes why an inserted picture was
+  left out: it started late, the screen had no room for it, or its frame came with none.
+  Also how long the drawing thread waited for each screen.
 - `patches/wiicompiled/aurora-straight-copies.patch`: a pass draws straight into the
   texture of its copy when the copy takes all that it drew (`goes_straight`, in
   `lib/gfx/recording.cpp`), instead of storing it in the game's picture to be copied
@@ -1988,27 +1982,20 @@ instead of stretches:
 - `patches/wiicompiled/runtime-screen-rate.patch`: F10 tells why the chosen FPS are not seen when it
   is because of the screen (`ScreenRate`, in `runtime/include/screen_rate.h`). Under *Frame
   interpolation* it says how many Hz it is at and, if it can go faster, that this is chosen in the
-  system's or the device's settings. *Show FPS with details* starts with the FPS that were chosen,
-  the screen's Hz and whether VSync is on. On Android the app asks the screen to go that fast
+  system's or the device's settings. On Android the app asks the screen to go that fast
   (`ScreenRate.java`, `runtime/src/platform/android_screen_rate.cpp`). An AYN Thor shows 118 with
   120 chosen at 2x, with its graphics card busy 85 % of the time at 615 of its 680 MHz.
 - `patches/wiicompiled/aurora-screen-refresh.patch` and `patches/wiicompiled/runtime-screen-refresh.patch`:
   on Android the real speed of the screen is measured. What it says is a round number, and an AYN Thor says
   120 Hz and goes at 117.7. Android tells of each refresh (`AChoreographer`), and four seconds of that every
   three minutes give the real one (`lib/screen_refresh.cpp`, and `RefreshMeasure` in
-  `lib/refresh_measure.hpp`). The pictures are made for that one, and F10 compares the FPS with it: "FPS:
-  117.7 of 117.7" instead of "of 120", which looked as if something was missing.
-- `patches/wiicompiled/runtime-fps-details.patch` puts those numbers under the counter
-  (F10 > Graphics > "Show FPS with details", or `fps_details = true` in `[video]`):
-  what the card takes with each picture, how much each thread works in a frame, the
-  inserted frames that were left out and how fast the cores go. A photo of it tells
-  what holds the game back. It starts off.
-- `patches/wiicompiled/aurora-picture-parts.patch` and
-  `patches/wiicompiled/runtime-fps-parts.patch` complete that counter: the FPS of the same
-  second as the rest, what the drawing thread waited for each screen, the frames left
-  with no inserted picture, the card's clock where the device lets it be read, and one
-  picture of every second timed pass by pass, with the five that take longest (which
-  one, its size and how many draws it has).
+  `lib/refresh_measure.hpp`). The pictures are made for that one, and F10 tells it under *Frame
+  interpolation*: with 120 FPS chosen, 117.7 are all that can be seen.
+- `patches/wiicompiled/runtime-perf-pictures.patch` writes in the log what
+  `aurora-left-out-pictures.patch` notes. The `[perf]` line of every 300 frames tells apart how
+  much of the drawing thread's time was waiting for the screen, for the second screen or for
+  the moment of a picture. With frame interpolation on there is another line with the inserted
+  pictures that were left out, and why.
 - `patches/wiicompiled/runtime-resolution-1080p.patch` adds 2.5x to the resolutions in
   F10 (1080p in the launcher): 1120 lines, the first that fill a 1080 screen, with a
   third less work for the card than at 3x.

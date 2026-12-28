@@ -1,6 +1,6 @@
 diff --git a/runtime/include/screen_rate.h b/runtime/include/screen_rate.h
 new file mode 100644
-index 0000000..47f39b9
+index 0000000..5fa3175
 --- /dev/null
 +++ b/runtime/include/screen_rate.h
 @@ -0,0 +1,27 @@
@@ -8,7 +8,7 @@ index 0000000..47f39b9
 +
 +#include <string>
 +
-+// How fast the screen goes, for what the settings and the FPS counter say about the frame rate that was chosen.
++// How fast the screen goes, for what the settings say about the frame rate that was chosen.
 +//
 +// More pictures than the screen's cannot be seen, and many screens have a faster speed that nothing uses until it
 +// is chosen in the system's settings. Someone who picks 180 FPS and still sees 60 has to be told which of the two
@@ -159,7 +159,7 @@ index 0000000..925dc5b
 +
 +} // namespace ScreenRate
 diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
-index e037faf..26daf98 100644
+index 4e79b94..182968b 100644
 --- a/runtime/src/settings_overlay.cpp
 +++ b/runtime/src/settings_overlay.cpp
 @@ -17,6 +17,7 @@
@@ -167,10 +167,10 @@ index e037faf..26daf98 100644
  #include "game_mods.h"
  #include "save_states.h"
 +#include "screen_rate.h"
- #include "thread_load.h"
  #include "hle_stubs.h"
  #include "runtime_log.h"
-@@ -1479,6 +1480,25 @@ void DrawLanguageChoice() {
+ #include "wiimote_host.h"
+@@ -1477,6 +1478,25 @@ void DrawLanguageChoice() {
      }
  }
  
@@ -196,7 +196,7 @@ index e037faf..26daf98 100644
  void DrawGraphicsSettings() {
      g_displayMode = static_cast<int>(aurora_get_display_mode());
      // The aspect, force-aspect and bloom settings below drive Mario Kart Wii's own screens and
-@@ -1603,6 +1623,7 @@ void DrawGraphicsSettings() {
+@@ -1601,6 +1621,7 @@ void DrawGraphicsSettings() {
          }
      }
      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f);
@@ -204,43 +204,7 @@ index e037faf..26daf98 100644
      ImGui::TextDisabled("Frame interpolation is experimental, you might find visual artifacts");
      ImGui::PopTextWrapPos();
  #if defined(__APPLE__)
-@@ -2284,7 +2305,22 @@ void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
-         s_readAt = now;
-         s_framesPerSecond = framesPerSecond;
-     }
--    ImGui::Text("FPS: %.1f", s_framesPerSecond);
-+    const double chosen = ScreenRate::Chosen();
-+    if (chosen > 0.0) {
-+        ImGui::Text("FPS: %.1f of %.0f", s_framesPerSecond, chosen);
-+    } else {
-+        ImGui::Text("FPS: %.1f", s_framesPerSecond);
-+    }
-+    // The app knows it on Android; on a computer the system is asked only when it matters.
-+    const double fastest = kAndroid || chosen > refreshRate + 1.0 ? ScreenRate::Fastest() : 0.0;
-+    const char* vsync = aurora_waits_for_display() ? "on" : "off";
-+    if (refreshRate <= 0.0) {
-+        ImGui::Text("VSync %s", vsync);
-+    } else if (fastest > 0.0) {
-+        ImGui::Text("screen at %.0f of %.0f Hz, VSync %s", refreshRate, fastest, vsync);
-+    } else {
-+        ImGui::Text("screen at %.0f Hz, VSync %s", refreshRate, vsync);
-+    }
-     const auto average = [](uint64_t nanos, uint64_t pictures) {
-         return pictures != 0 ? static_cast<double>(nanos) / 1e6 / static_cast<double>(pictures) : 0.0;
-     };
-@@ -2316,9 +2352,8 @@ void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
-         ImGui::Text("starts at %+.1f ms, worst %+.1f", s_shown.startMs, s_shown.worstStartMs);
-     }
-     const ImGuiIO& io = ImGui::GetIO();
--    ImGui::Text("%s, %.4gx on %.0fx%.0f %.0f Hz", GraphicsApiDisplayName(), g_resolutionScale,
--                io.DisplaySize.x * io.DisplayFramebufferScale.x, io.DisplaySize.y * io.DisplayFramebufferScale.y,
--                refreshRate);
-+    ImGui::Text("%s, %.4gx on %.0fx%.0f", GraphicsApiDisplayName(), g_resolutionScale,
-+                io.DisplaySize.x * io.DisplayFramebufferScale.x, io.DisplaySize.y * io.DisplayFramebufferScale.y);
-     const std::string cores = ThreadLoad::CoresNow();
-     if (!cores.empty()) {
-         ImGui::Text("cores %s", cores.c_str());
-@@ -2343,7 +2378,7 @@ void DrawFpsOverlay() {
+@@ -2256,7 +2277,7 @@ void DrawFpsOverlay() {
      const double refreshRate = aurora_get_display_refresh_rate();
      const bool interpolationInactive = targetFps > 60 && !aurora_display_shows_interpolation();
      const bool unevenPacing =
@@ -248,4 +212,4 @@ index e037faf..26daf98 100644
 +        !aurora_waits_for_display() && !interpolationInactive && refreshRate > 0.0 && targetFps > refreshRate + 1.0;
      PerfStats::SetOverlayEnabled(g_debugOverlay);
      const bool showFps = g_showFps || g_debugOverlay;
-     aurora_set_card_timing(showFps && g_fpsDetails);
+     if (!showFps && !unevenPacing && !interpolationInactive) {

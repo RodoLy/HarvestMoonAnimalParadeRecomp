@@ -1,8 +1,8 @@
 diff --git a/runtime/include/screen_rate.h b/runtime/include/screen_rate.h
-index 47f39b9..5e1eb92 100644
+index 5fa3175..4175652 100644
 --- a/runtime/include/screen_rate.h
 +++ b/runtime/include/screen_rate.h
-@@ -20,8 +20,21 @@ double Chosen() noexcept;
+@@ -20,8 +20,18 @@ double Chosen() noexcept;
  // computer the system is asked for the screen's modes, every few seconds at the most.
  double Fastest();
  
@@ -17,9 +17,6 @@ index 47f39b9..5e1eb92 100644
 +    double fastest = 0.0;
 +};
 +
-+// The most pictures a second that such a screen shows, out of the `chosen` ones.
-+double Most(double chosen, const Speeds& screen) noexcept;
-+
 +// Whether the screen has a faster speed than the one it is at.
 +bool CanGoFaster(const Speeds& screen) noexcept;
 +
@@ -28,19 +25,15 @@ index 47f39b9..5e1eb92 100644
  
  } // namespace ScreenRate
 diff --git a/runtime/src/screen_rate.cpp b/runtime/src/screen_rate.cpp
-index 925dc5b..aacfd8c 100644
+index 925dc5b..5ab7d6d 100644
 --- a/runtime/src/screen_rate.cpp
 +++ b/runtime/src/screen_rate.cpp
-@@ -59,8 +59,14 @@ double Fastest() {
+@@ -59,8 +59,10 @@ double Fastest() {
  }
  #endif
  
 -std::string Limit(double chosen, double now, double fastest) {
 -    if (now <= 0.0 || chosen <= now + kSame) {
-+double Most(double chosen, const Speeds& screen) noexcept {
-+    return screen.real > 0.0 ? std::min(chosen, screen.real) : chosen;
-+}
-+
 +bool CanGoFaster(const Speeds& screen) noexcept { return screen.fastest > screen.says + kSame; }
 +
 +std::string Limit(double chosen, const Speeds& screen) {
@@ -48,7 +41,7 @@ index 925dc5b..aacfd8c 100644
          return {};
      }
  #if defined(__ANDROID__)
-@@ -69,12 +75,16 @@ std::string Limit(double chosen, double now, double fastest) {
+@@ -69,12 +71,16 @@ std::string Limit(double chosen, double now, double fastest) {
      constexpr const char* kWhere = "the system's display settings";
  #endif
      char text[200];
@@ -69,10 +62,10 @@ index 925dc5b..aacfd8c 100644
      return text;
  }
 diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
-index 9528c17..db1393d 100644
+index 182968b..8ae0d01 100644
 --- a/runtime/src/settings_overlay.cpp
 +++ b/runtime/src/settings_overlay.cpp
-@@ -1483,9 +1483,10 @@ void DrawLanguageChoice() {
+@@ -1481,9 +1481,10 @@ void DrawLanguageChoice() {
  // Under "Frame interpolation": that the screen shows fewer pictures than were chosen, and what can be done about it.
  void DrawScreenLimit() {
      const double chosen = ScreenRate::Chosen();
@@ -85,7 +78,7 @@ index 9528c17..db1393d 100644
          s_shownAllAt = Clock::now();
          return;
      }
-@@ -1493,9 +1494,15 @@ void DrawScreenLimit() {
+@@ -1491,9 +1492,15 @@ void DrawScreenLimit() {
      if (kAndroid && Clock::now() - s_shownAllAt < std::chrono::seconds(2)) {
          return;
      }
@@ -103,28 +96,3 @@ index 9528c17..db1393d 100644
      }
  }
  
-@@ -2305,9 +2312,11 @@ void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
-         s_readAt = now;
-         s_framesPerSecond = framesPerSecond;
-     }
-+    // Out of those that can be seen: no screen shows more than its own.
-     const double chosen = ScreenRate::Chosen();
-     if (chosen > 0.0) {
--        ImGui::Text("FPS: %.1f of %.0f", s_framesPerSecond, chosen);
-+        const ScreenRate::Speeds screen{.real = aurora_waits_for_display() ? refreshRate : 0.0};
-+        ImGui::Text("FPS: %.1f of %.4g", s_framesPerSecond, ScreenRate::Most(chosen, screen));
-     } else {
-         ImGui::Text("FPS: %.1f", s_framesPerSecond);
-     }
-@@ -2317,9 +2326,9 @@ void DrawFpsWithDetails(double framesPerSecond, double refreshRate) {
-     if (refreshRate <= 0.0) {
-         ImGui::Text("VSync %s", vsync);
-     } else if (fastest > 0.0) {
--        ImGui::Text("screen at %.0f of %.0f Hz, VSync %s", refreshRate, fastest, vsync);
-+        ImGui::Text("screen at %.4g of %.0f Hz, VSync %s", refreshRate, fastest, vsync);
-     } else {
--        ImGui::Text("screen at %.0f Hz, VSync %s", refreshRate, vsync);
-+        ImGui::Text("screen at %.4g Hz, VSync %s", refreshRate, vsync);
-     }
-     const auto average = [](uint64_t nanos, uint64_t pictures) {
-         return pictures != 0 ? static_cast<double>(nanos) / 1e6 / static_cast<double>(pictures) : 0.0;

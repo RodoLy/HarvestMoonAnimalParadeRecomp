@@ -325,8 +325,8 @@ of it.
 
 **With frame interpolation the counter stays under the chosen FPS in some areas.** In heavy
 areas, when a frame of the game is late there is no frame to insert for it. The game's speed
-does not change; lower the interpolation or the resolution if it bothers you. *Show FPS with
-details*, in *F10 > Graphics*, tells what holds it back: a photo of it helps a report a lot.
+does not change; lower the interpolation or the resolution if it bothers you. If you report it,
+attach the log (the newest folder in `UserData\Logs`): it tells what holds the game back.
 
 **Something looks wrong at the edges, or a menu looks stretched, with the wide picture.** The
 game was made for 4:3. Choose *Original (4:3)* in *F10 > Graphics > Picture* and please report

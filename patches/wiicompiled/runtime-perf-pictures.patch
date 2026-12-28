@@ -1,0 +1,129 @@
+diff --git a/runtime/include/thread_load.h b/runtime/include/thread_load.h
+index 65c4f34..f9d219c 100644
+--- a/runtime/include/thread_load.h
++++ b/runtime/include/thread_load.h
+@@ -9,7 +9,7 @@
+ //   the FIFO thread    turns those commands into work for the graphics card (aurora's FIFO
+ //                      processor);
+ //   the render thread  hands that work to the graphics card and shows the frame (aurora's render
+-//                      worker; its time includes waiting for the card).
++//                      worker; its waits for the screen are told apart).
+ // A thread's busy time is the time it was not waiting for one of the others or for the display. The
+ // one whose busy time per frame is close to the time a frame takes is the one to look at. The line
+ // also tells how long the game thread waited for the GX work (the GX thread catching up, or the
+diff --git a/runtime/src/thread_load.cpp b/runtime/src/thread_load.cpp
+index 0bd1865..7c38268 100644
+--- a/runtime/src/thread_load.cpp
++++ b/runtime/src/thread_load.cpp
+@@ -3,6 +3,7 @@
+ #include "runtime_log.h"
+ 
+ #include <aurora/aurora.h>
++#include <aurora/gfx.h>
+ 
+ #include <atomic>
+ #include <cstdint>
+@@ -55,9 +56,42 @@ Totals Now() noexcept {
+     return totals;
+ }
+ 
+-// Busy milliseconds per frame out of a total of nanoseconds over the frames counted.
+-double PerFrame(uint64_t nanos) noexcept {
+-    return static_cast<double>(nanos) / 1e6 / kReportFrames;
++// Milliseconds per frame.
++struct Load {
++    double frame = 0.0;
++    double game = 0.0, gameGxWait = 0.0;
++    double gx = 0.0, gxRenderWait = 0.0;
++    double fifo = 0.0;
++    double render = 0.0;
++    // What the render thread waits for: the screen, the second screen, and the moment a picture is due.
++    double screenWait = 0.0, secondScreenWait = 0.0, dueWait = 0.0;
++};
++
++Load Between(const Totals& before, const Totals& now) noexcept {
++    const auto perFrame = [](uint64_t nanos) { return static_cast<double>(nanos) / 1e6 / kReportFrames; };
++    const auto since = [](uint64_t current, uint64_t start) { return current >= start ? current - start : 0; };
++    const uint64_t wall = Nanos(now.at - before.at);
++    const uint64_t gameWait = since(now.gameWait, before.gameWait);
++    const uint64_t gxRenderWait = since(now.aurora.producerWaitNanos, before.aurora.producerWaitNanos);
++    // The GX thread is busy while it is neither idle nor waiting for the render thread to make room.
++    const uint64_t gxAway = since(now.gxIdle, before.gxIdle) + gxRenderWait;
++    const uint64_t screenWait = since(now.aurora.renderScreenWaitNanos, before.aurora.renderScreenWaitNanos);
++    const uint64_t secondScreenWait =
++        since(now.aurora.renderSecondScreenWaitNanos, before.aurora.renderSecondScreenWaitNanos);
++    const uint64_t dueWait = since(now.aurora.renderDueWaitNanos, before.aurora.renderDueWaitNanos);
++    const uint64_t render = since(now.aurora.renderBusyNanos, before.aurora.renderBusyNanos);
++    return {
++        .frame = perFrame(wall),
++        .game = perFrame(since(wall, gameWait)),
++        .gameGxWait = perFrame(since(now.gameGxWait, before.gameGxWait)),
++        .gx = perFrame(since(wall, gxAway)),
++        .gxRenderWait = perFrame(gxRenderWait),
++        .fifo = perFrame(since(now.aurora.fifoBusyNanos, before.aurora.fifoBusyNanos)),
++        .render = perFrame(since(render, screenWait + secondScreenWait + dueWait)),
++        .screenWait = perFrame(screenWait),
++        .secondScreenWait = perFrame(secondScreenWait),
++        .dueWait = perFrame(dueWait),
++    };
+ }
+ 
+ #if defined(__linux__)
+@@ -196,6 +230,22 @@ void ReportProcessor() {
+ void ReportProcessor() {}
+ #endif
+ 
++// Why pictures of the frame interpolation were left out, since the last time.
++void ReportInsertedPictures() {
++    static AuroraInsertedPictures s_before{};
++    AuroraInsertedPictures now{};
++    aurora_get_inserted_pictures(&now);
++    if (aurora_get_frame_interpolation_fps() != 0) {
++        RT_LOGF("perf",
++                "inserted pictures: %llu left out for starting late, %llu for lack of room on the screen, %llu frames had "
++                "none to insert; drawing starts %.1f ms after its time (%.1f at worst, in the last second)\n",
++                static_cast<unsigned long long>(now.leftOutLate - s_before.leftOutLate),
++                static_cast<unsigned long long>(now.leftOutNoRoom - s_before.leftOutNoRoom),
++                static_cast<unsigned long long>(now.framesAlone - s_before.framesAlone), now.startMs, now.worstStartMs);
++    }
++    s_before = now;
++}
++
+ } // namespace
+ 
+ void AddGameWait(Clock::duration wait) noexcept {
+@@ -225,27 +275,16 @@ void OnFramePresented() noexcept {
+     }
+     s_frames = 0;
+ 
+-    const Totals now = Now();
+-    const uint64_t wall = Nanos(now.at - s_before.at);
+-    const auto since = [](uint64_t current, uint64_t before) { return current >= before ? current - before : 0; };
+-    const uint64_t gameWait = since(now.gameWait, s_before.gameWait);
+-    const uint64_t gameGxWait = since(now.gameGxWait, s_before.gameGxWait);
+-    const uint64_t gxIdle = since(now.gxIdle, s_before.gxIdle);
+-    const uint64_t gxWaitRender = since(now.aurora.producerWaitNanos, s_before.aurora.producerWaitNanos);
+-    const uint64_t fifoBusy = since(now.aurora.fifoBusyNanos, s_before.aurora.fifoBusyNanos);
+-    const uint64_t renderBusy = since(now.aurora.renderBusyNanos, s_before.aurora.renderBusyNanos);
+-    // The GX thread is busy while it is neither idle nor waiting for the render thread to make room.
+-    const uint64_t gxAway = gxIdle + gxWaitRender;
+-
+-    const double frameMs = PerFrame(wall);
++    const Load load = Between(s_before, Now());
+     RT_LOGF("perf",
+             "last %u frames, %.1f ms each (%.1f FPS); busy per frame: game thread %.1f ms (and %.1f ms waiting "
+             "for the GX work), GX thread %.1f ms (and %.1f ms waiting for the render thread), FIFO thread %.1f ms, "
+-            "render thread %.1f ms\n",
+-            kReportFrames, frameMs, frameMs > 0.0 ? 1000.0 / frameMs : 0.0,
+-            PerFrame(wall > gameWait ? wall - gameWait : 0), PerFrame(gameGxWait),
+-            PerFrame(wall > gxAway ? wall - gxAway : 0), PerFrame(gxWaitRender), PerFrame(fifoBusy),
+-            PerFrame(renderBusy));
++            "render thread %.1f ms (and %.1f ms waiting for the screen, %.1f for the second one, %.1f for a picture's "
++            "time)\n",
++            kReportFrames, load.frame, load.frame > 0.0 ? 1000.0 / load.frame : 0.0, load.game, load.gameGxWait,
++            load.gx, load.gxRenderWait, load.fifo, load.render, load.screenWait, load.secondScreenWait,
++            load.dueWait);
++    ReportInsertedPictures();
+     ReportProcessor();
+ }
+ 
