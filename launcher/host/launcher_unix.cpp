@@ -570,6 +570,9 @@ void ServeEvents(int socket) {
     while (!g_quit) {
         std::unique_lock lock(g_eventsLock);
         g_eventsChanged.wait_for(lock, std::chrono::seconds(15), [] { return !g_events.empty() || g_quit; });
+        // Loading the page again closes this connection and opens another: what is waiting is for that one.
+        char byte;
+        if (recv(socket, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0) break;
         std::string out;
         while (!g_events.empty()) {
             out += "data: " + g_events.front() + "\n\n";
@@ -580,6 +583,7 @@ void ServeEvents(int socket) {
         if (!SendAll(socket, out.empty() ? std::string(": still here\n\n") : out)) break;
     }
     --g_pageConnections;
+    g_eventsChanged.notify_all();
 }
 
 void ServeConnection(int socket) {
