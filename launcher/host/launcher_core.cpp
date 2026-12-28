@@ -716,7 +716,7 @@ std::string DiscId() {
     return {};
 }
 
-std::string StateJson(const char* status, int controllers) {
+std::string StateJson(const char* status, int controllers, bool secondScreen) {
     const ConfigFile config = ConfigFile::Load();
     std::ostringstream json;
     const std::string discId = HasDisc() ? DiscId() : "";
@@ -737,6 +737,7 @@ std::string StateJson(const char* status, int controllers) {
     json << ",\"uiLanguage\":" << JsonString(config.Get("launcher", "language").value_or("en"));
     // Save states, and so their controls and mod, are in the game on every platform.
     json << ",\"saveStates\":true";
+    json << ",\"secondScreen\":" << (secondScreen ? "true" : "false");
     // The system the game runs on: the graphics APIs the page offers are its own (runtime_config.h,
     // IsSupportedGraphicsApi): Direct3D 12 and Vulkan on Windows, Vulkan on Linux, Metal on macOS,
     // Vulkan and OpenGL ES on Android.

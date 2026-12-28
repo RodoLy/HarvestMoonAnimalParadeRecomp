@@ -17,7 +17,7 @@ the launcher applies the next time the game starts.
 
 While playing, the game's **F10** menu has the same mods under **Mods**
 (`runtime/src/hle/game_mods/mods_menu.cpp`), and writes the same lines. Faster area changes (and its Ultra-fast setting),
-no button prompts, the second screen menu and the two speed mods change at once; no startup logos,
+no button prompts, the second screen and the two speed mods change at once; no startup logos,
 romance for everyone and the free camera act when the game opens, so the menu says they apply the
 next time it starts.
 
@@ -430,13 +430,14 @@ original game (`free_camera_talk`). Everything it does runs only while the mod i
 **Known.** By the edge of the sea the camera comes in close: the sea has an invisible wall the
 camera counts as one.
 
-### Menu on a second screen (`second_screen_menu`)
+### Second screen (`second_screen_menu`)
 
 ![The main screen, and the rucksack on the second one](images/second-screen.jpg)
 
-Off by default, in the launcher's Mods tab under Quality of life (also in RecompLauncher, and live
-in the F10 menu). The game's own rucksack menu (its four tabs: Rucksack, Farm, Work, Friends) and the
-game's own map stay open on a second screen while you keep walking and playing on the main one:
+Only on Android, on a device with two screens such as the AYN Thor. There it is in the launcher's Mods
+tab under Quality of life and, live, in the F10 menu, off by default. Other phones, Windows, Linux and
+macOS do not have it. The game's own rucksack menu (its four tabs: Rucksack, Farm, Work, Friends) and
+the game's own map stay open on the other screen while you keep walking and playing on the main one:
 **the game does not pause**. For now only with the US disc (RBIEE9): with the European one it stays
 off (see "Releases" below). It is used by touch:
 
@@ -452,7 +453,7 @@ off (see "Releases" below). It is used by touch:
 | Tap the arrows beside the page's name, or swipe sideways | The next or previous page. The map is one more of that ring, with its own round icon (a folded map) and its own name: the Rucksack's left arrow goes to it, and its arrows go on to Friends or back to the Rucksack |
 | Tap a tab's icon at the top right (Farm: farm, player, skills; Friends: people and the three kinds of animal) | That tab of the page (as the D-pad would) |
 | Drag up or down on a list (Friends, the Farm page's lists) | Scrolls it, as on a phone: a row for each row's height the finger goes. A list the game enters with A first (Friends) is entered by the drag itself |
-| Press and hold, or the right mouse button | Back (as the B button would), where there is something to come back from |
+| Press and hold | Back (as the B button would), where there is something to come back from |
 | On the map: tap a place | The cursor goes there (to the place nearest to it) and its window opens. **Back**, or a touch anywhere, closes it |
 | On the map: drag | The map goes with the finger, once it is nearer |
 | On the map: `+` and `−` | Nearer and farther: three touches go from the whole map to its nearest, and held down they go on. Grey when there is no more |
@@ -473,16 +474,14 @@ change of tab: the ring of tabs turns with the map's icon on it, the name change
 fades into the menu's background, which stays (with the ring) while the other page loads, and the new
 page fades in.
 
-Where it shows:
+It shows on the device's other display: the lower screen of an AYN Thor, or a monitor plugged into a
+phone (an `android.app.Presentation`, `SecondScreen.java`). The launcher and F10 list the mod only while
+there is one. Android's own buttons on that display are hidden while the menu is there
+(`SecondScreenBackdrop.java`).
 
-- **Windows, Linux, macOS:** a second window. With two monitors it fills the one the game is not
-  on; with one it opens beside the game's window if it fits on the screen, and otherwise in the screen's
-  lower right corner, over the game and always on top. The mouse plays the finger. It never takes the
-  keyboard from the game's window. Closing it turns the mod off until it is turned on again in F10.
-- **Android:** another display: the lower screen of a dual-screen device such as the AYN Thor, or a
-  monitor plugged into a phone (an `android.app.Presentation`, `SecondScreen.java`). Without another
-  display nothing changes, and the device's screens stay as they are. Android's own buttons on that
-  display are hidden while the menu is there (`SecondScreenBackdrop.java`).
+To work on it on a computer, start the game with `WIICOMPILED_SECOND_SCREEN_WINDOW=1` in the environment
+and `second_screen_menu = true` under `[mods]` in Config.toml: the menu opens in a second window, F10
+lists the mod, the mouse plays the finger and its right button goes back.
 
 The menu is the game's: the game draws it and runs it, the mod only sends it to the other screen
 and turns touches into the buttons it reads. During talks, events, shops, sleep and the game's own
@@ -522,7 +521,7 @@ and `aurora-second-screen*.patch` of `patches/wiicompiled/`):
 | Taking an item in hand | The game's data `*(r13-27296)` keeps the hand's slot at `+0x55D58` and the rucksack's 30 slots at `+0x55D5C` (the item in the upper 16 bits). Holding an item (the button, a double tap or a drop on the hand's cell) waits for the player to be free, sets the slot with `0x8011203C` and calls the player's hold (`0x800F416C`, its vtable `+0x54`, with the item, or -1 to empty the hand), as the game's tool ring does. The cell and the dragged item are copies of the slot's drawing: the slot's layouts and models drawn again, moved, and cut to its 48-pixel cell (aurora's `GXSetSecondScreenClip`); a model list is emptied as it is drawn (`list+4`), so the mod puts it back before each copy. The hand's cell is on a tab raised from the page's box, drawn with the shapes above, with its words ("In hand", "En la mano", "En main", "In der Hand", "In mano", picked from the disc's "Friends" word). An item taken up shows a second `CMN_000_select` on its slot: a double tap (two taps on one item within 0.45 s) puts B after the first tap's A, and so does a tap off the grid. The layouts are 640 x 480 and the game draws each into its 448 lines (`0x80068954`: the layout's rectangle as the projection, a 640 x 448 viewport), so a finger's height and a copy's place are turned by 448/480 |
 | The second screen (aurora) | `GXBeginSecondScreen` suspends the frame's pass and draws to a picture of its own, at the frame buffer's height with the frame's proportions, with the viewports and scissors the game sets mapped onto it and without the wide picture: the game's whole visible 640 x 448 picture (not the 640 x 528 of the frame buffer), and with the squeeze the game gives its 2D in 16:9 undone, so the menu fills the screen with its own shape. A screen up to 30% taller than that shape (an AYN Thor's lower one) is filled to its full height, the picture stretched. After the frame's last present, aurora draws that picture to a second surface (an SDL window, or the Android display's `ANativeWindow`) and presents it, without waiting for its vsync when the surface allows. All that goes to it in a frame is one render pass, whatever the number of times the game goes back and forth, and the frames that frame interpolation inserts leave it out, as it is presented with the game's own frames only. While the menu is away the mod sends `GXSetSecondScreenPaused(GX_TRUE)` instead of drawing (a command of the frame, so that the picture turns grey, or back to colour, with the frame that says so): the picture is kept and drawn with a grey copy (`fs_grey`: two thirds grey, at 85%) on a dark grey background. It does the same on a frame where the page draws nothing (its first frames after being made again, about ten after a change of place, and a menu closing itself), rather than presenting a black picture: only what the menu or map, and the page's background and ring, drew counts, not the mod's own shapes |
 
-**Known / not tested.** Tested on Linux with a second window and the mouse, with the picture wide
+**Known / not tested.** Tested on Linux with the second window and the mouse, with the picture wide
 and 4:3, in English, Spanish and German, and with windows from 320 x 240 to the shape of an AYN Thor's
 lower screen: everything in the table above; the question answered by touch and with the controller;
 tools, the hoe outside, drinking and petting with the page up; the toolbox, the wardrobe, the diary and
@@ -530,9 +529,9 @@ sleeping; leaving the house; a talk with Finn and a purchase by telephone, with 
 on the same item and what was bought in it; the grey second screen while the menu is away; save states
 made on the map and with a question up; seven minutes with touches only; part of a stack thrown away with
 a finger, with the controller, from the hand's cell and from the "how many" row; and the turns between the
-map and the menu, and the way back from a talk, looked at picture by picture. Earlier versions of the mod ran
-on Windows and on a real AYN Thor. Not tested: other dual-screen Android devices, macOS. A device whose
-second display only presents at its own vsync (FIFO) may slow the main screen a little.
+map and the menu, and the way back from a talk, looked at picture by picture. On a real AYN Thor it was
+played with a finger while the mod was being made. Not tested: other dual-screen Android devices. A device
+whose second display only presents at its own vsync (FIFO) may slow the main screen a little.
 
 ### Save states on the controller (`save_state_buttons`)
 
@@ -695,7 +694,7 @@ launcher se aplica la próxima vez que se abre el juego.
 
 Mientras juegas, el menú **F10** del juego tiene los mismos mods en **Mods**
 (`runtime/src/hle/game_mods/mods_menu.cpp`) y escribe las mismas líneas. Transiciones más rápidas (y su ajuste Ultrarrápidas),
-sin avisos de botones, el menú en una segunda pantalla y los dos mods de velocidad cambian al momento; sin logos al
+sin avisos de botones, la segunda pantalla y los dos mods de velocidad cambian al momento; sin logos al
 inicio, amor para todos y la cámara libre actúan al abrir el juego, así que el menú dice que se
 aplican la próxima vez que se abra.
 
@@ -1119,16 +1118,17 @@ hace corre solo mientras el mod está activado. Cómo funciona: [FREE_CAMERA.md]
 **Conocido.** A la orilla del mar la cámara se acerca: el mar tiene una pared invisible que la
 cámara cuenta como pared.
 
-### Menú en una segunda pantalla (`second_screen_menu`)
+### Segunda pantalla (`second_screen_menu`)
 
 ![La pantalla principal, y la mochila en la segunda](images/second-screen-es.jpg)
 
-Apagado al principio, en la pestaña Mods del launcher, en Calidad de vida (también en
-RecompLauncher, y al momento en el menú F10). El propio menú de la mochila del juego (sus cuatro
-pestañas: Mochila, Granja, Trabajo, Amigos) y el propio mapa del juego se quedan abiertos en una
-segunda pantalla mientras sigues caminando y jugando en la principal: **el juego no se pausa**. Por
-ahora solo con el disco de EE. UU. (RBIEE9): con el europeo se queda apagado (ver "Versiones" más
-abajo). Se usa con el dedo:
+Solo en Android, en un aparato con dos pantallas como la AYN Thor. Ahí está en la pestaña Mods del
+launcher, en Calidad de vida, y al momento en el menú F10, apagado al principio. Los demás teléfonos,
+Windows, Linux y macOS no lo tienen. El propio menú de la mochila del juego (sus cuatro pestañas:
+Mochila, Granja, Trabajo, Amigos) y el propio mapa del juego se quedan abiertos en la otra pantalla
+mientras sigues caminando y jugando en la principal: **el juego no se pausa**. Por ahora solo con el
+disco de EE. UU. (RBIEE9): con el europeo se queda apagado (ver "Versiones" más abajo). Se usa con el
+dedo:
 
 | En la segunda pantalla | Hace |
 |---|---|
@@ -1142,7 +1142,7 @@ abajo). Se usa con el dedo:
 | Tocar las flechas junto al nombre de la página, o deslizar a los lados | La página siguiente o la anterior. El mapa es una más de ese anillo, con su propio icono redondo (un mapa doblado) y su propio nombre: la flecha izquierda de la Mochila lleva a él, y sus flechas siguen a Amigos o vuelven a la Mochila |
 | Tocar el icono de una pestaña arriba a la derecha (Granja: granja, jugador, habilidades; Amigos: personas y los tres tipos de animal) | Esa pestaña de la página (como la cruceta) |
 | Arrastrar hacia arriba o hacia abajo en una lista (Amigos, las listas de la página Granja) | La recorre, como en un celular: una fila por cada alto de fila que avanza el dedo. A una lista en la que el juego entra primero con A (Amigos) entra el propio arrastre |
-| Mantener presionado, o el botón derecho del ratón | Regresar (como el botón B), donde haya algo de lo que regresar |
+| Mantener presionado | Regresar (como el botón B), donde haya algo de lo que regresar |
 | En el mapa: tocar un lugar | El cursor va ahí (al lugar más cercano) y se abre su ventana. **Atrás**, o tocar donde sea, la cierra |
 | En el mapa: arrastrar | El mapa va con el dedo, cuando está más cerca |
 | En el mapa: `+` y `−` | Acercar y alejar: tres toques van del mapa entero a lo más cerca, y si los mantienes presionados siguen. Grises cuando ya no hay más |
@@ -1164,16 +1164,13 @@ al mapa y volver se ve como el propio cambio de pestaña del juego: el anillo de
 icono del mapa, el nombre cambia al momento, la página se desvanece en el fondo del menú, que se queda
 (con el anillo) mientras carga la otra página, y la nueva página aparece poco a poco.
 
-Dónde sale:
+Sale en la otra pantalla del aparato: la de abajo de una AYN Thor, o un monitor conectado a un teléfono
+(una `android.app.Presentation`, `SecondScreen.java`). El launcher y F10 solo muestran el mod mientras hay
+una. Los botones de Android de esa pantalla se ocultan mientras está el menú (`SecondScreenBackdrop.java`).
 
-- **Windows, Linux, macOS:** una segunda ventana. Con dos monitores llena aquel en el que no está
-  el juego; con uno se abre junto a la ventana del juego si cabe en la pantalla, y si no en la esquina
-  de abajo a la derecha, encima del juego y siempre al frente. El ratón hace de dedo. Nunca le quita el
-  teclado a la ventana del juego. Cerrarla apaga el mod hasta que se vuelva a activar en F10.
-- **Android:** otra pantalla: la de abajo de un aparato con dos pantallas como el AYN Thor, o un
-  monitor conectado a un teléfono (una `android.app.Presentation`, `SecondScreen.java`). Sin otra
-  pantalla no cambia nada, y las pantallas del aparato se quedan como están. Los botones de Android de
-  esa pantalla se ocultan mientras está el menú (`SecondScreenBackdrop.java`).
+Para trabajar en él en una computadora, abre el juego con `WIICOMPILED_SECOND_SCREEN_WINDOW=1` en el
+entorno y `second_screen_menu = true` en `[mods]` de Config.toml: el menú se abre en una segunda ventana,
+F10 muestra el mod, el ratón hace de dedo y su botón derecho regresa.
 
 El menú es el del juego: el juego lo dibuja y lo hace funcionar, el mod solo lo manda a la otra
 pantalla y convierte los toques en los botones que lee. Durante pláticas, eventos, tiendas, al
@@ -1213,7 +1210,7 @@ y `aurora-second-screen*.patch` de `patches/wiicompiled/`):
 | Tomar un objeto en la mano | Los datos del juego `*(r13-27296)` guardan la casilla de la mano en `+0x55D58` y las 30 casillas de la mochila en `+0x55D5C` (el objeto en los 16 bits de arriba). Sostener un objeto (el botón, un doble toque o soltarlo en la casilla de la mano) espera a que el personaje esté libre, pone la casilla con `0x8011203C` y llama al tomar del personaje (`0x800F416C`, su vtable `+0x54`, con el objeto, o -1 para vaciar la mano), como hace el anillo de herramientas del juego. La casilla y el objeto arrastrado son copias del dibujo de la casilla: sus layouts y modelos dibujados otra vez, movidos y recortados a su casilla de 48 píxeles (`GXSetSecondScreenClip` de aurora); una lista de modelos se vacía al dibujarse (`lista+4`), así que el mod la repone antes de cada copia. La casilla de la mano está en una pestaña que sobresale del cuadro de la página, dibujada con las formas de arriba, con sus palabras ("In hand", "En la mano", "En main", "In der Hand", "In mano", elegidas por la palabra "Friends" del disco). Un objeto levantado muestra un segundo `CMN_000_select` en su casilla: un doble toque (dos toques en el mismo objeto en menos de 0.45 s) pone B después de la A del primer toque, y también un toque fuera de la cuadrícula. Los layouts miden 640 x 480 y el juego dibuja cada uno en sus 448 líneas (`0x80068954`: el rectángulo del layout como proyección, un viewport de 640 x 448), así que la altura de un dedo y el lugar de una copia se convierten por 448/480 |
 | La segunda pantalla (aurora) | `GXBeginSecondScreen` suspende la pasada del frame y dibuja en una imagen propia, a la altura del framebuffer y con las proporciones del frame, con los viewports y scissors que pone el juego ajustados a ella y sin la imagen ancha: la imagen visible entera del juego, de 640 x 448 (no los 640 x 528 del framebuffer), y sin el apretado que el juego le da a su 2D en 16:9, para que el menú llene la pantalla con su propia forma. Una pantalla hasta un 30 % más alta que esa forma (la de abajo de un AYN Thor) se llena a todo el alto, con la imagen estirada. Después del último present del frame, aurora dibuja esa imagen en una segunda superficie (una ventana de SDL, o el `ANativeWindow` de la pantalla de Android) y la presenta, sin esperar a su vsync cuando la superficie lo permite. Todo lo que va a ella en un frame es una sola pasada de dibujo, por más veces que el juego vaya y venga, y los frames que inserta la interpolación no la dibujan, porque solo se presenta con los del propio juego. Mientras el menú no está, el mod manda `GXSetSecondScreenPaused(GX_TRUE)` en vez de dibujar (un comando del frame, para que la imagen se ponga gris, o vuelva a color, con el frame que lo dice): la imagen se conserva y se dibuja con una copia en gris (`fs_grey`: dos tercios gris, al 85%) sobre un fondo gris oscuro. Hace lo mismo en un frame en el que la página no dibuja nada (sus primeros frames al volver a crearse, unos diez después de cambiar de lugar, y un menú que se cierra solo), en vez de presentar una imagen negra: solo cuenta lo que dibujaron el menú o el mapa, y el fondo y el anillo de la página, no las formas del propio mod |
 
-**Conocido / sin probar.** Probado en Linux con una segunda ventana y el ratón, con la imagen ancha y en
+**Conocido / sin probar.** Probado en Linux con la segunda ventana y el ratón, con la imagen ancha y en
 4:3, en inglés, español y alemán, y con ventanas desde 320 x 240 hasta la forma de la pantalla de abajo de
 un AYN Thor: todo lo de la tabla de arriba; la pregunta contestada con el dedo y con el control; las
 herramientas, la azada afuera, beber y acariciar con la página a la vista; la caja de herramientas, el
@@ -1221,9 +1218,9 @@ ropero, el diario y dormir; salir de la casa; una plática con Finn y una compra
 de vuelta en el mismo objeto y con lo comprado ya en ella; la segunda pantalla en gris mientras el menú no
 está; save states hechos en el mapa y con una pregunta abierta; siete minutos solo con toques; tirar parte de
 una pila con el dedo, con el control, desde la casilla de la mano y desde la fila de "cuántos"; y los cambios
-entre el mapa y el menú, y el regreso de una plática, vistos imagen por imagen. Versiones anteriores del mod corrieron en Windows y en un AYN Thor real. Sin probar: otros Android con dos pantallas
-ni macOS. Un aparato cuya segunda pantalla solo presenta a su propio vsync (FIFO) puede frenar un poco la
-pantalla principal.
+entre el mapa y el menú, y el regreso de una plática, vistos imagen por imagen. En una AYN Thor real se jugó
+con el dedo mientras se hacía el mod. Sin probar: otros Android con dos pantallas. Un aparato cuya segunda
+pantalla solo presenta a su propio vsync (FIFO) puede frenar un poco la pantalla principal.
 
 ### Estados guardados con el control (`save_state_buttons`)
 

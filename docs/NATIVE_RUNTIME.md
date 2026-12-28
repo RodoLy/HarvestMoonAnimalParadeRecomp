@@ -458,6 +458,11 @@ explícita en lugar de tramos:
   los corazones sobre el segundo control, y solo a él, así que nada más en el juego
   cree que hay otro conectado. Con la imagen ancha, los corazones se quedan en su
   lugar al pasar por la esquina de la brújula.
+- `patches/wiicompiled/runtime-second-screen-android.patch`: el menú en una segunda
+  pantalla es solo de Android, y F10 lo muestra solo si el aparato tiene otra pantalla
+  (`SecondScreen.java` avisa cuando hay una). En una computadora no existe, salvo para
+  trabajar en él: con `WIICOMPILED_SECOND_SCREEN_WINDOW=1` en el entorno se abre en una
+  segunda ventana.
 - `patches/wiicompiled/runtime-fps-number.patch`: los FPS de la esquina no se ven hasta
   que se activan, como ya dice el launcher. WiiCompiled los trae activados, y así salían
   al abrir el juego con RecompLauncher o con `play.sh`, que no escriben ese ajuste.
@@ -1709,6 +1714,11 @@ instead of stretches:
   about the second controller, and only that code, so nothing else in the game takes
   another one for connected. With the wide picture, the hearts stay in their place when
   they pass by the compass's corner.
+- `patches/wiicompiled/runtime-second-screen-android.patch`: the menu on a second screen
+  is Android's only, and F10 lists it only on a device with another display
+  (`SecondScreen.java` says when there is one). A computer does not have it, except to
+  work on it: with `WIICOMPILED_SECOND_SCREEN_WINDOW=1` in the environment it opens in a
+  second window.
 - `patches/wiicompiled/runtime-fps-number.patch`: the FPS in the corner are not shown
   until they are turned on, as the launcher already says. WiiCompiled has them on, and so
   they came up when RecompLauncher or `play.sh`, which do not write that setting, opened

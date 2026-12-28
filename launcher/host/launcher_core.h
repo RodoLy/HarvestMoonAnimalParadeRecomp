@@ -66,8 +66,9 @@ void WriteFirstKeyboard();
 // A disc was chosen (UserData/disc.txt) or extracted (Disc/).
 bool HasDisc();
 // {"type":"state",...}: is the game prepared ("ready", "notPrepared", "preparing"), the disc, the
-// settings, the controls and the mods. `controllers` is how many controllers the system sees.
-std::string StateJson(const char* status, int controllers);
+// settings, the controls and the mods. `controllers` is how many controllers the system sees;
+// `secondScreen`, whether an Android device has another display (a computer does not offer that mod).
+std::string StateJson(const char* status, int controllers, bool secondScreen = false);
 std::string ProgressJson(int stage, double fraction);
 std::string FinishedJson(bool ok, bool cancelled, const std::string& error);
 std::string ToastJson(const char* key);

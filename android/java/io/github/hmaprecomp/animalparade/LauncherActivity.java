@@ -60,7 +60,7 @@ public class LauncherActivity extends Activity {
 
     // launcher_android.cpp.
     private static native void nativeStart(String root);
-    private static native String nativeState(int controllers);
+    private static native String nativeState(int controllers, boolean secondScreen);
     private static native int nativeSettings(String json);
     private static native String nativeNewPackFolder(String fileName);
     private static native boolean nativeFinishPack(String folder);
@@ -234,7 +234,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void sendState() {
-        toPage(nativeState(controllerCount()));
+        toPage(nativeState(controllerCount(), SecondScreen.hasOther(this)));
     }
 
     private static int controllerCount() {

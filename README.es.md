@@ -47,7 +47,7 @@ menú **F10** dentro del juego.
 | **Texturas HD** | Los packs de texturas hechos para Dolphin toman el lugar de las texturas del juego: en Opciones del launcher, **Instalar un pack de texturas…** y eliges el `.zip` o `.7z` del pack. En Android, mantén presionado el ícono de la app > **Texturas HD**. También se puede hacer a mano, y puedes guardar las texturas del juego para hacer un pack. [Ver abajo](#texturas-hd). |
 | **Carga rápida** | Siempre activa: el cambio de zona (el fundido a negro, la carga y el letrero del lugar) va hasta ocho veces más rápido, lo que permita la PC, igual que las demás pantallas negras. Mientras la pantalla está en negro no se dibuja el mundo 3D de detrás, así que hasta una PC lenta pasa rápido. Mantener **Tab** (o la tecla o el botón del control que elijas) acelera todo (apagado de inicio; se activa en el launcher o en F10). |
 | **Cámara libre** | Un mod, apagado de inicio (launcher > Mods): al aire libre el stick derecho gira la cámara alrededor del personaje por completo y la inclina, R3 la regresa. [Ver abajo](#cámara-libre). |
-| **Segunda pantalla** | Un mod, apagado de inicio (launcher > Mods): el menú de la mochila y el mapa del juego se quedan abiertos en otra pantalla mientras sigues jugando: la de abajo de una AYN Thor, con el dedo, o un segundo monitor o ventana, con el ratón. Por ahora solo con el disco americano. [Ver abajo](#una-segunda-pantalla). |
+| **Segunda pantalla** | Solo en un aparato Android con dos pantallas, como la AYN Thor: un mod, apagado de inicio (launcher > Mods), que deja abiertos en la pantalla de abajo el menú de la mochila y el mapa del juego, con el dedo, mientras sigues jugando. Por ahora solo con el disco americano. [Ver abajo](#segunda-pantalla). |
 | **Amor para todos** | Un mod: cualquiera de los veinte candidatos, con la Diosa y el Rey de la Cosecha, se puede enamorar y casar sin importar el sexo del jugador. [Ver abajo](#amor-para-todos). |
 | **Calidad de vida** | Mods para cambiar de zona casi al instante, sin fundidos a negro ni letrero ([ver abajo](#pantallas-de-carga-más-cortas)), quitar los avisos de botones en el campo ([ver abajo](#una-pantalla-más-limpia)), quitar los logos del inicio (directo a la pantalla de título) y para caminar más rápido (×1.25 a ×5, R o LB lo cambian mientras juegas) y actuar más rápido, también pescar (×1.25 a ×5). Ver [docs/MODS.md](docs/MODS.md). |
 | **Trucos** | Estamina, dinero, madera, piedra y alimento infinitos, y detener el tiempo, en el launcher y en F10 (ver las preguntas abajo). |
@@ -89,15 +89,15 @@ fotos y la colocación de muebles.
 |---|---|
 | ![1 Ayuda y A Revisar en la esquina de arriba a la derecha](docs/images/button-prompts-on-es.jpg) | ![El mismo cuarto sin ellos](docs/images/button-prompts-off-es.jpg) |
 
-## Una segunda pantalla
+## Segunda pantalla
 
-Con el mod **Menú en una segunda pantalla** (launcher > Mods, apagado de inicio), el menú de la mochila
-y el mapa del juego se quedan abiertos en otra pantalla mientras sigues caminando y jugando en la
-principal: el juego no se pausa. En una consola con dos pantallas, como la AYN Thor, es la de abajo; en
-una computadora, el segundo monitor o una segunda ventana. Se usa con el dedo o con el ratón: arrastra
-un objeto para moverlo o tomarlo en la mano, tíralo, toma solo parte de una pila, mueve el mapa, sigue
-a un amigo. Por ahora solo con el disco americano. Todo lo que hace:
-[docs/MODS.md](docs/MODS.md#menú-en-una-segunda-pantalla-second_screen_menu).
+En una consola Android con dos pantallas, como la AYN Thor, el mod **Segunda pantalla**
+(launcher > Mods, apagado de inicio) deja abiertos en la de abajo el menú de la mochila y el mapa del
+juego mientras sigues caminando y jugando en la principal: el juego no se pausa. Se usa con el dedo:
+arrastra un objeto para moverlo o tomarlo en la mano, tíralo, toma solo parte de una pila, mueve el
+mapa, sigue a un amigo. Solo lo tienen los aparatos con segunda pantalla, y por ahora solo con el disco
+americano. Todo lo que hace:
+[docs/MODS.md](docs/MODS.md#segunda-pantalla-second_screen_menu).
 
 ![La pantalla principal, y la mochila en la segunda](docs/images/second-screen-es.jpg)
 

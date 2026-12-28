@@ -5,16 +5,17 @@
 // The game says whether it wants the screen (nativeWanted: the mod is on); this class looks every
 // half second, so that turning the mod on or off in the F10 menu shows or hides it, and a display
 // plugged in later is used. With no other display nothing changes: the device's own screens stay as
-// they are.
+// they are, and neither the launcher nor the F10 menu lists the mod (hasOther, nativeOtherDisplay).
 //
 // If Android's bars are over that display (an AYN Thor's lower screen has back and home), an activity of the
 // game's goes behind the picture to have them hidden (SecondScreenBackdrop.java). If they stay all the
 // same, the picture goes in the room they leave. The game's log says so.
 //
 // La segunda pantalla: cuando el juego la quiere y hay otra pantalla, una Presentation en ella
-// donde el juego dibuja su menú, y cuyos toques van al juego. Sin otra pantalla no cambia nada. Si encima
-// salen las barras de Android (atrás e inicio, en la AYN Thor), una actividad del juego va detrás para
-// ocultarlas; y si aun así se quedan, la imagen se acomoda en el espacio que dejan.
+// donde el juego dibuja su menú, y cuyos toques van al juego. Sin otra pantalla no cambia nada, y ni el
+// launcher ni F10 muestran el mod. Si encima salen las barras de Android (atrás e inicio, en la AYN Thor),
+// una actividad del juego va detrás para ocultarlas; y si aun así se quedan, la imagen se acomoda en el
+// espacio que dejan.
 
 package io.github.hmaprecomp.animalparade;
 
@@ -48,6 +49,7 @@ final class SecondScreen {
     private static final long STOPPED_BY_IT_MS = 1500;
 
     // aurora/second_screen.h, through runtime/src/platform/android_second_screen.cpp.
+    private static native void nativeOtherDisplay(boolean there);
     private static native boolean nativeWanted();
     private static native boolean nativeAvailable();
     private static native void nativeSetSurface(Surface surface, int width, int height);
@@ -79,17 +81,51 @@ final class SecondScreen {
         }
     };
 
+    // Android says when a display comes or goes: the game's F10 menu lists the mod only with one.
+    private final DisplayManager.DisplayListener displays = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int id) {
+            tellGame();
+        }
+
+        @Override
+        public void onDisplayRemoved(int id) {
+            tellGame();
+        }
+
+        @Override
+        public void onDisplayChanged(int id) {
+        }
+    };
+
     SecondScreen(Activity activity) {
         this.activity = activity;
     }
 
+    private void tellGame() {
+        try {
+            nativeOtherDisplay(hasOther(activity));
+        } catch (UnsatisfiedLinkError ignored) {
+            // The game's library is not loaded yet; the next resume tells it.
+        }
+    }
+
     void resume() {
+        DisplayManager manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
+        if (!running && manager != null) {
+            manager.registerDisplayListener(displays, handler);
+        }
+        tellGame();
         running = true;
         handler.removeCallbacks(check);
         handler.postDelayed(check, CHECK_EVERY_MS);
     }
 
     void pause() {
+        DisplayManager manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
+        if (manager != null) {
+            manager.unregisterDisplayListener(displays);
+        }
         running = false;
         if (backdropOpened != 0 && SystemClock.uptimeMillis() - backdropOpened < STOPPED_BY_IT_MS) {
             // An Android that keeps one activity going at a time. The game comes first.
@@ -112,7 +148,7 @@ final class SecondScreen {
             hide();
             return;
         }
-        Display display = otherDisplay();
+        Display display = otherDisplay(activity);
         if (display == null) {
             hide();
             return;
@@ -159,8 +195,13 @@ final class SecondScreen {
         }
     }
 
+    /** Whether there is a display other than this activity's (the launcher lists the mod only then). */
+    static boolean hasOther(Activity activity) {
+        return otherDisplay(activity) != null;
+    }
+
     // A display other than the one the game is on: one meant for presentations first, then any.
-    private Display otherDisplay() {
+    private static Display otherDisplay(Activity activity) {
         DisplayManager manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         if (manager == null) {
             return null;

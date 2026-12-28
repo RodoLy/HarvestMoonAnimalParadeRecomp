@@ -90,10 +90,11 @@ JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_LauncherActivity_n
 }
 
 // The page's {"type":"state",...}. There is nothing to prepare on a phone: with the disc there the
-// game is ready to play.
+// game is ready to play. secondScreen: the device has another display (SecondScreen.java).
 JNIEXPORT jstring JNICALL Java_io_github_hmaprecomp_animalparade_LauncherActivity_nativeState(JNIEnv* env, jclass,
-                                                                                               jint controllers) {
-    return FromUtf8(env, StateJson(HasDisc() ? "ready" : "notPrepared", controllers));
+                                                                                               jint controllers,
+                                                                                               jboolean secondScreen) {
+    return FromUtf8(env, StateJson(HasDisc() ? "ready" : "notPrepared", controllers, secondScreen == JNI_TRUE));
 }
 
 // One of the page's settings messages (setOption, setPack, setMod, setUiLanguage, ...): 0 when it

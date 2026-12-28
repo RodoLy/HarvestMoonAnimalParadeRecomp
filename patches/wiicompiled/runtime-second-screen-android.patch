@@ -1,0 +1,149 @@
+diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
+index a04b438..6022a41 100644
+--- a/runtime/src/hle/game_mods/mods_menu.cpp
++++ b/runtime/src/hle/game_mods/mods_menu.cpp
+@@ -25,6 +25,7 @@ struct Mod {
+     void (*apply)(bool on);   // takes a change at once; null: at the next start
+     const char* percentKey;   // a speed mod's percentage, its own line in [mods]
+     void (*applySpeed)(bool on, int percent);
++    bool (*offered)() = nullptr;  // whether it is listed; null: always
+     bool on = false;
+     int percent = 150;
+ };
+@@ -50,11 +51,10 @@ Mod g_qualityOfLife[] = {
+      "faster_walking_percent", PlayerSpeed::SetWalking},
+     {"free_camera", "Free camera", "Turn the camera with the right stick, as in today's games.", nullptr, nullptr,
+      nullptr},
+-    {"second_screen_menu", "Menu on a second screen",
+-     "The rucksack menu on a second screen, used by touch (or the mouse) while you keep playing: a second "
+-     "window on a computer, the lower screen of a dual-screen Android device. Nothing changes without one. "
++    {"second_screen_menu", "Second screen",
++     "The rucksack menu and the map on this device's other screen, by touch, while you keep playing. "
+      "For now only with the US disc.",
+-     SecondScreen::SetEnabled, nullptr, nullptr},
++     SecondScreen::SetEnabled, nullptr, nullptr, SecondScreen::Offered},
+ };
+ 
+ // The speeds the launcher offers: x1 (the original game) to x5, a quarter at a time.
+@@ -157,7 +157,9 @@ void DrawModsMenu() {
+     }
+     ImGui::SeparatorText("Quality of life");
+     for (Mod& mod : g_qualityOfLife) {
+-        DrawMod(mod);
++        if (mod.offered == nullptr || mod.offered()) {
++            DrawMod(mod);
++        }
+     }
+     ImGui::Separator();
+     ImGui::TextDisabled("Changes are kept for the next time you play.");
+diff --git a/runtime/src/hle/game_mods/mods_menu.h b/runtime/src/hle/game_mods/mods_menu.h
+index f09f8b4..c57b901 100644
+--- a/runtime/src/hle/game_mods/mods_menu.h
++++ b/runtime/src/hle/game_mods/mods_menu.h
+@@ -18,6 +18,10 @@ void SetEnabled(bool on);
+ namespace SecondScreen {
+ // second_screen_menu (second_screen.cpp).
+ void SetEnabled(bool on);
++// Whether the menu offers it: only on an Android device with another display.
++bool Offered();
++// Android: whether there is one, from the app (platform/android_second_screen.cpp).
++void SetOtherDisplay(bool there);
+ } // namespace SecondScreen
+ 
+ namespace PlayerSpeed {
+diff --git a/runtime/src/hle/game_mods/second_screen.cpp b/runtime/src/hle/game_mods/second_screen.cpp
+index 2ff7e8b..82a2cc3 100644
+--- a/runtime/src/hle/game_mods/second_screen.cpp
++++ b/runtime/src/hle/game_mods/second_screen.cpp
+@@ -4,9 +4,10 @@
+ // Off unless Config.toml says
+ //   [mods]
+ //   second_screen_menu = true
+-// and only while there is a second screen: aurora/second_screen.h opens a second window on Windows,
+-// Linux and macOS (on the other monitor when there is one); on Android the app shows it on another
+-// display (an AYN Thor's lower screen, say) and does nothing when there is none.
++// and only on Android, on a device with another display (an AYN Thor's lower screen, say), where the app
++// shows it; without one the menus do not offer it and it does nothing. A computer does not have it:
++// there aurora/second_screen.h can open a second window, which is for working on the mod. The game
++// opens it when it is started with WIICOMPILED_SECOND_SCREEN_WINDOW=1 in the environment.
+ //
+ // The menu is the game's own: its object runs and draws, and the mod sends what it draws to the other
+ // screen and gives it touches as button presses. What is pressed there is the finger's, so the game's
+@@ -194,8 +195,24 @@ float LayoutY(float y) {
+     return kScreenHeight * 0.5f + (y - kScreenHeight * 0.5f) / kLayoutToPicture;
+ }
+ 
++// Whether this build of the game can have a second screen (see the top of the file).
++bool Possible() {
++#if defined(__ANDROID__)
++    return true;
++#else
++    static const bool window = [] {
++        const char* asked = std::getenv("WIICOMPILED_SECOND_SCREEN_WINDOW");
++        return asked != nullptr && std::strcmp(asked, "1") == 0;
++    }();
++    return window;
++#endif
++}
++
++// Android: the device has another display right now (SetOtherDisplay).
++std::atomic_bool g_otherDisplay{false};
++
+ std::atomic_bool& Switch() {
+-    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kMod)};
++    static std::atomic_bool on{Possible() && RuntimeConfigFile::ModEnabled(kMod)};
+     return on;
+ }
+ 
+@@ -3536,7 +3553,20 @@ void DrawItems(CpuContext* ctx, const std::vector<CellCopy>& copies) {
+ 
+ } // namespace
+ 
++bool Offered() {
++#if defined(__ANDROID__)
++    return g_otherDisplay.load(std::memory_order_relaxed);
++#else
++    return Possible();
++#endif
++}
++
++void SetOtherDisplay(bool there) {
++    g_otherDisplay.store(there, std::memory_order_relaxed);
++}
++
+ void SetEnabled(bool on) {
++    on = on && Possible();
+     Switch().store(on, std::memory_order_relaxed);
+     AuroraSecondScreenEnable(on && ForThisRelease());
+ }
+diff --git a/runtime/src/platform/android_second_screen.cpp b/runtime/src/platform/android_second_screen.cpp
+index af92d15..9b61271 100644
+--- a/runtime/src/platform/android_second_screen.cpp
++++ b/runtime/src/platform/android_second_screen.cpp
+@@ -1,10 +1,13 @@
+ // Android: what the app's second screen (android/java/.../SecondScreen.java) asks of the game. It
+ // shows a Presentation on another display when the game wants the second screen (the mod
+ // second_screen_menu, hle/game_mods/second_screen.cpp), and hands over the surface of its view and
+-// its touches (aurora/second_screen.h).
++// its touches (aurora/second_screen.h). It also says whether there is another display at all: without
++// one the F10 menu does not list the mod.
+ 
+ #if defined(__ANDROID__)
+ 
++#include "../hle/game_mods/mods_menu.h"
++
+ #include <aurora/second_screen.h>
+ 
+ #include <android/native_window.h>
+@@ -22,6 +25,11 @@ ANativeWindow* g_window = nullptr;
+ 
+ extern "C" {
+ 
++JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_SecondScreen_nativeOtherDisplay(JNIEnv*, jclass,
++                                                                                              jboolean there) {
++    SecondScreen::SetOtherDisplay(there == JNI_TRUE);
++}
++
+ JNIEXPORT jboolean JNICALL Java_io_github_hmaprecomp_animalparade_SecondScreen_nativeWanted(JNIEnv*, jclass) {
+     return AuroraSecondScreenEnabled() ? JNI_TRUE : JNI_FALSE;
+ }
