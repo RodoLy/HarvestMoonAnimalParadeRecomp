@@ -132,7 +132,18 @@ for layer_file in "$workspace/$project_dir"/guest_abi/*.inc; do
     target=$workspace/runtime/include/guest_abi/$(basename "$layer_file")
     cmp -s "$layer_file" "$target" || cp -f "$layer_file" "$target"
 done
-if [[ "$rebuild" -eq 1 || ! -f "$shards/shards.cmake" || ! -f "$stamp" || "$(cat "$stamp")" != "$dol_sha" ]]; then
+translated=0
+if [[ -f "$shards/shards.cmake" && -f "$stamp" && "$(cat "$stamp")" == "$dol_sha" ]]; then
+    translated=1
+    # The project (recomp.yml, MAP.txt, the natives' addresses) decides what is translated, so a
+    # newer project file translates again: a new version unpacked over the last one, as in play.sh.
+    newer=$(find "$workspace/$project_dir" -type f -newer "$stamp" | head -n 1)
+    if [[ -n "$newer" ]]; then
+        echo "Project changed ($(basename "$newer")); translating again / El proyecto cambió; se traduce otra vez"
+        translated=0
+    fi
+fi
+if [[ "$rebuild" -eq 1 || "$translated" -eq 0 ]]; then
     step 'Translating your main.dol into C++' 'Traduciendo tu main.dol a C++'
     rm -f "$stamp"
     mkdir -p "$generated"
