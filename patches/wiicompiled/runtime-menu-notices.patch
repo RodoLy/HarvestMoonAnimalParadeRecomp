@@ -1,0 +1,35 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 7c3b13b..85143c9 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -2282,6 +2282,9 @@ void DrawSaveStateNotice() {
+     ImGui::End();
+ }
+ 
++// Where the notice that the menu is open ends (DrawTopBar).
++float g_menuNoticeBottom = 0.0f;
++
+ void DrawFpsOverlay() {
+     AuroraPresentTiming presentTiming{};
+     aurora_get_present_timing(&presentTiming);
+@@ -2298,7 +2301,11 @@ void DrawFpsOverlay() {
+ 
+     const ImGuiIO& io = ImGui::GetIO();
+     constexpr float kMargin = 10.0f;
+-    const float top = g_topBarVisible ? ImGui::GetFrameHeight() + kMargin : kMargin;
++    float top = g_topBarVisible ? ImGui::GetFrameHeight() + kMargin : kMargin;
++    if (g_topBarVisible && (unevenPacing || interpolationInactive)) {
++        // As wide as this, it goes under the notice that the menu is open (DrawTopBar), not over it.
++        top = std::max(top, g_menuNoticeBottom + kMargin);
++    }
+     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - kMargin, top), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+     ImGui::SetNextWindowBgAlpha(0.55f);
+     constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_AlwaysAutoResize |
+@@ -2489,6 +2496,7 @@ void DrawTopBar() {
+             ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(line).x) * 0.5f);
+             ImGui::TextUnformatted(line);
+         }
++        g_menuNoticeBottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
+     }
+     ImGui::End();
+     if (!ImGui::BeginMainMenuBar()) return;

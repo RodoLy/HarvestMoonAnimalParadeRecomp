@@ -463,6 +463,9 @@ explícita en lugar de tramos:
   (`SecondScreen.java` avisa cuando hay una). En una computadora no existe, salvo para
   trabajar en él: con `WIICOMPILED_SECOND_SCREEN_WINDOW=1` en el entorno se abre en una
   segunda ventana.
+- `patches/wiicompiled/runtime-menu-notices.patch`: con F10 abierto en una ventana
+  chica, el aviso de los FPS y la pantalla va debajo del que dice que el menú está
+  abierto, y ya no encima.
 - `patches/wiicompiled/runtime-fps-number.patch`: los FPS de la esquina no se ven hasta
   que se activan, como ya dice el launcher. WiiCompiled los trae activados, y así salían
   al abrir el juego con RecompLauncher o con `play.sh`, que no escriben ese ajuste.
@@ -1719,6 +1722,9 @@ instead of stretches:
   (`SecondScreen.java` says when there is one). A computer does not have it, except to
   work on it: with `WIICOMPILED_SECOND_SCREEN_WINDOW=1` in the environment it opens in a
   second window.
+- `patches/wiicompiled/runtime-menu-notices.patch`: with F10 open in a small window, the
+  notice about the FPS and the screen goes under the one that says the menu is open, and
+  no longer over it.
 - `patches/wiicompiled/runtime-fps-number.patch`: the FPS in the corner are not shown
   until they are turned on, as the launcher already says. WiiCompiled has them on, and so
   they came up when RecompLauncher or `play.sh`, which do not write that setting, opened
