@@ -1,0 +1,597 @@
+diff --git a/runtime/include/aurora_events.h b/runtime/include/aurora_events.h
+index b67d79f..21c5519 100644
+--- a/runtime/include/aurora_events.h
++++ b/runtime/include/aurora_events.h
+@@ -31,6 +31,15 @@ void SetWidePicture(bool enabled);
+ // How much wider than asked a 3D camera of that game should be built while wide picture is on: the
+ // window's shape over 4:3, or 1 when it is off or the camera is not a 4:3 one (a square shadow camera).
+ float WidePictureAspectScale(float requestedAspect);
++// How that game's picture lies in the window, to tell what the mouse or a finger is over. It has two parts, both in the
++// middle of the window: the flat one (the clock, the text boxes) keeps its shape, and the 3D one is as wide as the
++// flat one, or as the window with wide picture on.
++struct GamePicturePlace {
++    float across = 1.0f;       // how many times the window is wider than the flat part
++    float down = 1.0f;         // and taller
++    float worldAcross = 1.0f;  // how many times the 3D part is wider than the flat one
++};
++GamePicturePlace GetGamePicturePlace();
+ // Arms the "keep EGG::Frustum's projection scale" flag on every screen that
+ // renders to a fixed-size offscreen target. Cheap and idempotent; called from
+ // the GX viewport path so it beats bakes that never cross a frame boundary.
+diff --git a/runtime/src/dynamic_aspect.cpp b/runtime/src/dynamic_aspect.cpp
+index 563f8be..c144b4f 100644
+--- a/runtime/src/dynamic_aspect.cpp
++++ b/runtime/src/dynamic_aspect.cpp
+@@ -221,6 +221,28 @@ float WidePictureAspectScale(float requestedAspect) {
+     return scale > 1.01f ? scale : 1.0f;
+ }
+ 
++GamePicturePlace GetGamePicturePlace() {
++    GamePicturePlace place;
++    const float shown = AuroraGetShownAspect(4.0f / 3.0f);
++    if (g_requestedWidePicture.load(std::memory_order_acquire)) {
++        // The frame fills the window. In one that is not wider than the picture, all of it is stretched.
++        const float wider = AuroraGetFrameAspect() / shown;
++        if (wider > 1.01f) {
++            place.across = place.worldAcross = wider;
++        }
++        return place;
++    }
++    u32 width = 0;
++    u32 height = 0;
++    AuroraGetSurfaceSize(&width, &height);
++    if (width != 0 && height != 0) {
++        const float window = static_cast<float>(width) / static_cast<float>(height);
++        place.across = std::max(1.0f, window / shown);
++        place.down = std::max(1.0f, shown / window);
++    }
++    return place;
++}
++
+ void AssertMkwOffscreenScreenBypass() {
+     if (GuestRegion::IsForeignGame()) {
+         return;
+diff --git a/runtime/src/hle/bluetooth/emulated_remote_host.cpp b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
+index 71e163c..a960c9c 100644
+--- a/runtime/src/hle/bluetooth/emulated_remote_host.cpp
++++ b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
+@@ -8,6 +8,7 @@
+ #include "bluetooth/emulated_remote.h"
+ #include "game_mods.h"
+ #include "guest_abi/guest_region.h"
++#include "hle/game_mods/second_player.h"
+ #include "hle/input/touch_controls.h"
+ #include "input_bindings.h"
+ #include "runtime_log.h"
+@@ -53,10 +54,16 @@ GameCubePad ReadGameCubePads() {
+             y = newY;
+         }
+     };
+-    for (const PADStatus& status : statuses) {
++    for (uint32_t port = 0; port < PAD_CHANMAX; ++port) {
++        const PADStatus& status = statuses[port];
+         if (status.err != PAD_ERR_NONE) {
+             continue;
+         }
++        // The one that moves the second player's heart is not the game's.
++        if (SecondPlayer::TakesPort(port)) {
++            SecondPlayer::GiveController(status);
++            continue;
++        }
+         pad.connected = true;
+         pad.buttons |= status.button;
+         further(pad.stickX, pad.stickY, status.stickX, status.stickY);
+@@ -96,7 +103,9 @@ EmulatedInput ReadControls() {
+             input.pointerX = touch.pointerX;
+             input.pointerY = touch.pointerY;
+         }
+-        if (touch.pointerPressed) input.buttons |= RemoteButton::kA;
++        if (SecondPlayer::IsPressOfA(touch.pointerPressed, touch.pointerX, touch.pointerY)) {
++            input.buttons |= RemoteButton::kA;
++        }
+         return input;
+     }
+ 
+@@ -116,7 +125,9 @@ EmulatedInput ReadControls() {
+         input.pointerValid = true;
+         input.pointerX = x / width * 2.0f - 1.0f;
+         input.pointerY = y / height * 2.0f - 1.0f;
+-        if ((mouse & SDL_BUTTON_LMASK) != 0) input.buttons |= RemoteButton::kA;
++        if (SecondPlayer::IsPressOfA((mouse & SDL_BUTTON_LMASK) != 0, input.pointerX, input.pointerY)) {
++            input.buttons |= RemoteButton::kA;
++        }
+         if ((mouse & SDL_BUTTON_RMASK) != 0) input.buttons |= RemoteButton::kB;
+     }
+     return input;
+diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
+index fe458cf..293c847 100644
+--- a/runtime/src/hle/game_mods/hud_at_edges.cpp
++++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
+@@ -38,10 +38,11 @@
+ // The face of the person being tracked (from the Friends page) is not a pane of those layouts: it
+ // is a model the 2D pass draws inside the compass, from the frame's model list +0x30 of the table at
+ // 0x8060C790 (0x80064520 draws a list). That list is not only the compass's: the tool wheel's tools
+-// (at the top middle, with the field's corners on screen) and an item picked up in the rucksack (with
+-// them off) are models of it too. So a model of it moves only while the field's corners are on
+-// screen (this frame or the last one: the layouts and the list are drawn in their own order) and
+-// only when it is in the compass's corner, the bottom left of the screen.
++// (at the top middle, with the field's corners on screen), an item picked up in the rucksack (with
++// them off) and the hearts of the other players (anywhere; second_player.cpp) are models of it too. So
++// a model of it moves only while the field's corners are on screen (this frame or the last one: the
++// layouts and the list are drawn in their own order) and only when it is in the compass's corner, the
++// bottom left of the screen, and is not a heart.
+ //
+ // NW4R panes (lyt::Pane): +0x00 its vtable, +0x04 its place in its parent's list of children (a
+ // ut::LinkList node: next, previous), +0x10 its own list of children (a count, then the list's end
+@@ -52,6 +53,7 @@
+ #include "../gx/gx_frame_trace.h"
+ #include "aurora_events.h"
+ #include "game_mods.h"
++#include "second_player.h"
+ #include "guest_abi/cpu_context.h"
+ #include "guest_function_imports.h"
+ #include "hle_stubs.h"
+@@ -239,7 +241,8 @@ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
+     if (std::fabs(x) < 0.02f) {
+         return;
+     }
+-    if (g_fieldModels && (x > kCompassCornerX || mtx[7] < kCompassCornerY)) {
++    if (g_fieldModels &&
++        (x > kCompassCornerX || mtx[7] < kCompassCornerY || SecondPlayer::IsHeart(mtx[3], mtx[7]))) {
+         return;
+     }
+     const float shift = (factor - 1.0f) / std::fabs(scaleX);
+diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
+index a04b438..e57072c 100644
+--- a/runtime/src/hle/game_mods/mods_menu.cpp
++++ b/runtime/src/hle/game_mods/mods_menu.cpp
+@@ -55,6 +55,11 @@ Mod g_qualityOfLife[] = {
+      "window on a computer, the lower screen of a dual-screen Android device. Nothing changes without one. "
+      "For now only with the US disc.",
+      SecondScreen::SetEnabled, nullptr, nullptr},
++    {"second_player_heart", "Second player's heart",
++     "The heart that a second Wii Remote moved in the original: it follows the mouse, or a finger on the "
++     "screen. Rub people and animals with it, over and over them, and they like you a little more. A tap or a "
++     "click that stays still is A as always.",
++     SecondPlayer::SetEnabled, nullptr, nullptr},
+ };
+ 
+ // The speeds the launcher offers: x1 (the original game) to x5, a quarter at a time.
+@@ -69,6 +74,8 @@ static_assert(std::size(kSpeedNames) == (kHighestPercent - kLowestPercent) / kPe
+ bool g_freeCameraTalk = true;
+ // fast_area_change's setting (ultra_fast_area_change): the old music stops at once.
+ bool g_ultraFast = false;
++// second_player_heart's setting (second_player_heart_controller): a second controller moves the heart.
++bool g_heartWithController = false;
+ 
+ // What Config.toml says, read the first time the menu is drawn ("no_place_sign" was a mod of its own
+ // until 0.2.8 and now turns fast_area_change on).
+@@ -97,6 +104,7 @@ void LoadOnce() {
+     const auto talk = mods.find("free_camera_talk");
+     g_freeCameraTalk = talk == mods.end() || talk->second;
+     g_ultraFast = RuntimeConfigFile::ModEnabled("ultra_fast_area_change");
++    g_heartWithController = RuntimeConfigFile::ModEnabled("second_player_heart_controller");
+ }
+ 
+ void NextStartNote() {
+@@ -146,6 +154,12 @@ void DrawMod(Mod& mod) {
+             RuntimeConfigFile::SetModEnabled("free_camera_talk", g_freeCameraTalk);
+         }
+     }
++    if (std::string(mod.key) == "second_player_heart" && mod.on) {
++        if (ImGui::Checkbox("A second controller moves it, with its left stick", &g_heartWithController)) {
++            RuntimeConfigFile::SetModEnabled("second_player_heart_controller", g_heartWithController);
++            SecondPlayer::SetWithController(g_heartWithController);
++        }
++    }
+     ImGui::Unindent();
+     ImGui::PopID();
+ }
+diff --git a/runtime/src/hle/game_mods/mods_menu.h b/runtime/src/hle/game_mods/mods_menu.h
+index f09f8b4..b811c90 100644
+--- a/runtime/src/hle/game_mods/mods_menu.h
++++ b/runtime/src/hle/game_mods/mods_menu.h
+@@ -20,6 +20,12 @@ namespace SecondScreen {
+ void SetEnabled(bool on);
+ } // namespace SecondScreen
+ 
++namespace SecondPlayer {
++// second_player_heart and its setting, second_player_heart_controller (second_player.cpp).
++void SetEnabled(bool on);
++void SetWithController(bool on);
++} // namespace SecondPlayer
++
+ namespace PlayerSpeed {
+ // faster_walking and faster_actions (player_speed.cpp): on at a speed in percent (100 to 500), or off.
+ void SetWalking(bool on, int percent);
+diff --git a/runtime/src/hle/game_mods/second_player.cpp b/runtime/src/hle/game_mods/second_player.cpp
+new file mode 100644
+index 0000000..1dc64b5
+--- /dev/null
++++ b/runtime/src/hle/game_mods/second_player.cpp
+@@ -0,0 +1,355 @@
++// Harvest Moon: Animal Parade mod "second_player_heart": the second player's heart, without a second Wii Remote.
++// Off unless Config.toml says
++//   [mods]
++//   second_player_heart = true
++//   second_player_heart_controller = true    (a second controller moves it; without this line, the mouse or a finger)
++//
++// On the console somebody else can take another Wii Remote and point it at the screen, though the game's manual does
++// not say so. A heart with "2P" under it goes where they point, and rubbing someone with it, over and over them, makes
++// them like the player a little more.
++//
++// How the game does it. While the player walks around, 0x801DAE4C runs once a frame. For each of the controllers 1 to 3
++// it asks whether it is connected (0x8004B3B8) and where it points (0x8004C760), draws its heart there, and looks for
++// who is under it:
++// - The first time the heart is over someone, they stop and turn to the camera.
++// - Each time that it comes back over them counts, and 15 make a rub (0x8008E160). Three seconds away from them and
++//   it is over.
++// - The first rub of the day only makes them happy. The second gives 5 points of affection, of the 1000 there are,
++//   and then there are no more. The game keeps the count with each character, in the saved game. In the morning it
++//   starts the villagers' again (0x8009B374), but not the animals' nor the pets': those get their 5 points once.
++//
++// So all of it is still there, and only the pointing is missing. This mod answers those two questions for the second
++// player, and only while 0x801DAE4C is the one asking: for everything else in the game there is still a single
++// controller. That matters, because where up to four can play, whoever has one connected is let in and waited for. If
++// a second Wii Remote is really there (F10 > Controller settings), the game goes on using it.
++//
++// The heart shows while something moves it, and goes away 3 seconds after the mouse stops or a moment after the finger
++// is lifted. Left where it was, it would stop everybody who walked past it. In a talk, a scene or one of the game's
++// menus there is none, and the mouse and the finger are the first player's as always.
++
++#include "second_player.h"
++
++#include "aurora_events.h"
++#include "game_mods.h"
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "hle/input/touch_controls.h"
++#include "hle_stubs.h"
++#include "input_bindings.h"
++#include "memory.h"
++#include "mods_menu.h"
++#include "runtime_config.h"
++
++#include <SDL3/SDL_mouse.h>
++#include <SDL3/SDL_video.h>
++#include <aurora/second_screen.h>
++#include <dolphin/pad.h>
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <mutex>
++#include <utility>
++
++// Its own namespace: the runtime is built in unity batches, where another mod's Enabled() can share
++// this file's translation unit.
++namespace SecondPlayer {
++namespace {
++
++using Clock = std::chrono::steady_clock;
++
++constexpr const char* kMod = "second_player_heart";
++constexpr const char* kController = "second_player_heart_controller";
++constexpr uint32_t kUpdateHearts = FOREIGN_GAME_ADDR(801DAE4C);
++constexpr uint32_t kIsConnected = FOREIGN_GAME_ADDR(8004B3B8);
++constexpr uint32_t kWhereItPoints = FOREIGN_GAME_ADDR(8004C760);
++constexpr uint32_t kPlayers = 4;
++constexpr uint32_t kSecondPlayer = 1;  // the game counts them from 0
++constexpr uint32_t kOpenMenu = FOREIGN_GAME_ADDR(805D2358);  // the menu that the game shows, -1 for none
++constexpr uint32_t kInScene = FOREIGN_GAME_ADDR(80124550);   // whether a talk or a scene is going on
++constexpr uint32_t kNoPhoto = FOREIGN_GAME_ADDR(801DE140);   // 0 while a photo is taken: a scene that has hearts
++
++// The hearts of players 2 to 4: x and y are their first two numbers. Each one is drawn as two pieces, the heart and,
++// this far under it, whose it is.
++constexpr uint32_t kHearts = FOREIGN_GAME_ADDR(805D5F6C);
++constexpr uint32_t kHeartSize = 0xAC;
++constexpr uint32_t kHeartCount = 3;
++constexpr float kNameUnderHeart = 52.0f;
++
++constexpr auto kMouseRest = std::chrono::seconds(3);
++constexpr auto kStickRest = std::chrono::seconds(5);
++constexpr float kStickSpeed = 2.2f;  // a second, with the stick all the way: the picture is 2 across
++constexpr float kDeadZone = 0.2f;
++// A controller that was unplugged with its stick pushed is not pushing any more.
++constexpr auto kPadGone = std::chrono::milliseconds(500);
++// A finger that is still where it landed after this long is a press of A, and so is one lifted before that. One that
++// has gone this far is not.
++constexpr auto kStillIsA = std::chrono::milliseconds(300);
++constexpr float kFarForA = 0.045f;  // of the 2 that the window is high
++constexpr auto kTapOfA = std::chrono::milliseconds(120);
++// The game asks every frame where the heart is while it can be moved.
++constexpr auto kAskedLately = std::chrono::milliseconds(250);
++
++std::atomic_bool& Switch() {
++    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kMod)};
++    return on;
++}
++
++std::atomic_bool& ControllerSwitch() {
++    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kController)};
++    return on;
++}
++
++bool Enabled() { return Switch().load(std::memory_order_relaxed); }
++bool WithController() { return ControllerSwitch().load(std::memory_order_relaxed); }
++
++struct Heart {
++    bool shown = false;
++    // From -1 to 1 across the flat part of the picture, where it is drawn, and further at the sides of a wide one.
++    float x = 0.0f;
++    float y = 0.0f;
++};
++Heart g_heart;            // of this frame
++bool g_updating = false;  // 0x801DAE4C is running
++std::array<bool, kPlayers> g_askedToLook{};  // it asked where each player points, to look for who is under the heart
++bool g_playing = false;   // the mod is on, and the player is walking around: there is a place for the heart
++std::atomic<Clock::rep> g_askedAt{0};  // when the game last wanted to know where the second player points then
++
++// `x` and `y` across the window, from -1 to 1.
++Heart PointAt(float x, float y) {
++    const GamePicturePlace place = GetGamePicturePlace();
++    x *= place.across;
++    y *= place.down;
++    // The bars beside the original picture are not part of it.
++    return {.shown = std::fabs(x) <= place.worldAcross && std::fabs(y) <= 1.0f, .x = x, .y = y};
++}
++
++Heart FromMouse() {
++    static float s_x = -1.0f, s_y = -1.0f;
++    static Clock::time_point s_movedAt{};
++    float x = 0.0f, y = 0.0f;
++    SDL_GetMouseState(&x, &y);
++    SDL_Window* window = SDL_GetMouseFocus();
++    int width = 0, height = 0;
++    if (window == nullptr || AuroraSecondScreenHasMouse() || !SDL_GetWindowSize(window, &width, &height) ||
++        width <= 0 || height <= 0) {
++        return {};
++    }
++    const auto now = Clock::now();
++    if (x != s_x || y != s_y) {
++        if (s_x >= 0.0f) {  // not the first time that it is looked at
++            s_movedAt = now;
++        }
++        s_x = x;
++        s_y = y;
++    }
++    if (now - s_movedAt > kMouseRest) {
++        return {};
++    }
++    return PointAt(x / static_cast<float>(width) * 2.0f - 1.0f, y / static_cast<float>(height) * 2.0f - 1.0f);
++}
++
++Heart FromFinger() {
++    const TouchControls::State touch = TouchControls::Read();
++    return touch.pointerValid ? PointAt(touch.pointerX, touch.pointerY) : Heart{};
++}
++
++// The second controller, as it was read last: on another thread, with all of them.
++struct Pad {
++    float x = 0.0f, y = 0.0f;
++    bool pressed = false;
++    Clock::time_point at{};
++};
++std::mutex g_padMutex;
++Pad g_pad;
++
++Heart FromController() {
++    static Heart s_heart;
++    static Clock::time_point s_at{};
++    static Clock::time_point s_usedAt{};
++    Pad pad;
++    {
++        std::lock_guard lock(g_padMutex);
++        pad = g_pad;
++    }
++    const auto now = Clock::now();
++    if (now - pad.at > kPadGone) {
++        pad = {};
++    }
++    const float seconds = std::min(std::chrono::duration<float>(now - s_at).count(), 0.1f);
++    s_at = now;
++    const bool moved = std::hypot(pad.x, pad.y) > kDeadZone;
++    if (moved || pad.pressed) {
++        s_usedAt = now;
++    }
++    if (moved) {
++        const float sides = GetGamePicturePlace().worldAcross;
++        s_heart.x = std::clamp(s_heart.x + pad.x * kStickSpeed * seconds, -sides, sides);
++        s_heart.y = std::clamp(s_heart.y - pad.y * kStickSpeed * 4.0f / 3.0f * seconds, -1.0f, 1.0f);
++    }
++    s_heart.shown = now - s_usedAt < kStickRest;
++    return s_heart;
++}
++
++Heart Now() {
++    if (InputBindings::InputBlocked()) {
++        return {};  // the settings have the controls
++    }
++    if (WithController()) {
++        return FromController();
++    }
++    return TouchControls::Enabled() ? FromFinger() : FromMouse();
++}
++
++// One of the game's questions that takes nothing and answers with a number.
++uint32_t Ask(CpuContext* ctx, uint32_t question) {
++    const CpuContext saved = *ctx;
++    GuestFunctions::BaseTranslation(question)(ctx);
++    const uint32_t answer = ctx->gpr[3];
++    *ctx = saved;
++    return answer;
++}
++
++bool WalkingAround(CpuContext* ctx) {
++    return Memory::Read32(kOpenMenu) == 0xFFFFFFFFu && (Ask(ctx, kInScene) == 0 || Ask(ctx, kNoPhoto) == 0);
++}
++
++float ReadFloat(uint32_t address) {
++    const uint32_t bits = Memory::Read32(address);
++    float value;
++    std::memcpy(&value, &bits, sizeof(value));
++    return value;
++}
++
++void WriteFloat(uint32_t address, float value) {
++    uint32_t bits;
++    std::memcpy(&bits, &value, sizeof(bits));
++    Memory::Write32(address, bits);
++}
++
++} // namespace
++
++void SetEnabled(bool on) { Switch().store(on, std::memory_order_relaxed); }
++void SetWithController(bool on) { ControllerSwitch().store(on, std::memory_order_relaxed); }
++
++bool IsHeart(float x, float y) {
++    for (uint32_t i = 0; i < kHeartCount; ++i) {
++        const uint32_t heart = kHearts + i * kHeartSize;
++        const float top = ReadFloat(heart + 4);
++        if (x == ReadFloat(heart) && (y == top || y == top + kNameUnderHeart)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++bool IsPressOfA(bool held, float x, float y) {
++    static bool s_held = false, s_moved = false;
++    static float s_x = 0.0f, s_y = 0.0f;
++    static Clock::time_point s_since{}, s_tapUntil{};
++    if (!Enabled() || WithController()) {
++        return held;
++    }
++    const auto now = Clock::now();
++    if (held && !s_held) {
++        s_moved = false;
++        s_x = x;
++        s_y = y;
++        s_since = now;
++    }
++    s_moved = s_moved || (held && std::hypot(x - s_x, y - s_y) > kFarForA);
++    const bool lifted = !held && s_held;
++    s_held = held;
++    if (now.time_since_epoch() - Clock::duration(g_askedAt.load(std::memory_order_relaxed)) > kAskedLately) {
++        return held;  // there is no heart now: a talk, a menu
++    }
++    if (lifted && !s_moved && now - s_since < kStillIsA) {
++        s_tapUntil = now + kTapOfA;
++    }
++    return held ? !s_moved && now - s_since >= kStillIsA : now < s_tapUntil;
++}
++
++bool TakesPort(uint32_t port) {
++    if (!Enabled() || !WithController()) {
++        return false;
++    }
++    // The last one of those connected, when there is more than one.
++    uint32_t last = 0, count = 0;
++    for (uint32_t i = 0; i < PAD_CHANMAX; ++i) {
++        if (PADGetIndexForPort(i) >= 0) {
++            last = i;
++            ++count;
++        }
++    }
++    return count > 1 && port == last;
++}
++
++void GiveController(const PADStatus& status) {
++    std::lock_guard lock(g_padMutex);
++    g_pad.x = std::clamp(status.stickX / 100.0f, -1.0f, 1.0f);
++    g_pad.y = std::clamp(status.stickY / 100.0f, -1.0f, 1.0f);
++    g_pad.pressed = status.button != 0;
++    g_pad.at = Clock::now();
++}
++
++} // namespace SecondPlayer
++
++// 0x801DAE4C: the other players' hearts, once a frame.
++extern "C" void AnimalParadeUpdateHearts(CpuContext* ctx) {
++    using namespace SecondPlayer;
++    g_playing = Enabled() && WalkingAround(ctx);
++    g_heart = g_playing ? Now() : Heart{};
++    g_askedToLook.fill(false);
++    g_updating = true;
++    GuestFunctions::BaseTranslation(kUpdateHearts)(ctx);
++    g_updating = false;
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801DAE4C, AnimalParadeUpdateHearts);
++
++// 0x8004B3B8: whether the controller of player r3 is connected.
++extern "C" void AnimalParadeControllerConnected(CpuContext* ctx) {
++    using namespace SecondPlayer;
++    const bool second = g_updating && ctx->gpr[3] == kSecondPlayer;
++    GuestFunctions::BaseTranslation(kIsConnected)(ctx);
++    if (second && g_playing && ctx->gpr[3] == 0) {
++        g_askedAt.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
++        ctx->gpr[3] = g_heart.shown ? 1 : 0;
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8004B3B8, AnimalParadeControllerConnected);
++
++// 0x8004C760: where the controller of player r4 points, as two numbers at r3; whether it does, in r3.
++extern "C" void AnimalParadeControllerPoints(CpuContext* ctx) {
++    using namespace SecondPlayer;
++    const uint32_t at = ctx->gpr[3];
++    const uint32_t player = ctx->gpr[4];
++    GuestFunctions::BaseTranslation(kWhereItPoints)(ctx);
++    if (!g_updating || player >= kPlayers) {
++        return;
++    }
++    // It asks twice: first to look for who is under the heart, and then to draw it.
++    const bool toDraw = std::exchange(g_askedToLook[player], true);
++    // The heart is drawn on the flat part of the picture, of 640 x 480, but who is under it is looked for in the 3D
++    // one, which the game counts as 640 x 448 and is wider with wide picture.
++    const float wider = GetGamePicturePlace().worldAcross;
++    if (ctx->gpr[3] != 0) {
++        // A Wii Remote that is really there: its place is right for the flat part.
++        if (!toDraw && wider > 1.0f) {
++            WriteFloat(at, 320.0f + (ReadFloat(at) - 320.0f) / wider);
++        }
++    } else if (player == kSecondPlayer && g_heart.shown) {
++        if (toDraw) {
++            WriteFloat(at, 320.0f + 320.0f * g_heart.x);
++            WriteFloat(at + 4, 240.0f + 240.0f * g_heart.y);
++        } else {
++            WriteFloat(at, 320.0f + 320.0f * g_heart.x / wider);
++            WriteFloat(at + 4, 224.0f + 224.0f * g_heart.y);
++        }
++        ctx->gpr[3] = 1;
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8004C760, AnimalParadeControllerPoints);
+diff --git a/runtime/src/hle/game_mods/second_player.h b/runtime/src/hle/game_mods/second_player.h
+new file mode 100644
+index 0000000..bf4d924
+--- /dev/null
++++ b/runtime/src/hle/game_mods/second_player.h
+@@ -0,0 +1,24 @@
++#pragma once
++
++// The second player's heart (second_player.cpp, the mod "second_player_heart"): what the rest of the runtime
++// has to know of it, to leave it the finger or the controller that moves it.
++
++#include <cstdint>
++
++struct PADStatus;
++
++namespace SecondPlayer {
++
++// Whether a flat piece that the game places at x, y (of its 640 x 480) is one of the other players' hearts, or the "2P"
++// under it.
++bool IsHeart(float x, float y);
++
++// Whether a finger (or the mouse's left button) that is `held` at x, y of the window, from -1 to 1, is a press of A.
++// It always is, except while it moves the heart: then only when it stays where it was put.
++bool IsPressOfA(bool held, float x, float y);
++
++// Whether the controller on this port moves the heart. The game does not get it then; it goes to GiveController.
++bool TakesPort(uint32_t port);
++void GiveController(const PADStatus& status);
++
++} // namespace SecondPlayer

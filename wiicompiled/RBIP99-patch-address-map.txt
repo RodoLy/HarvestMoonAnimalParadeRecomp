@@ -6,11 +6,13 @@
 # how it was found.
 
 0x80040DF4  0x80040E14  function of the same shape
+0x8004B3B8  0x8004B3DC  function of the same size in the same order (symbols.txt)
 0x8004B464  0x8004B488  function of the same size in the same order (symbols.txt)
 0x8004B5D0  0x8004B5F4  function of the same size in the same order (symbols.txt)
 0x8004B908  0x8004B92C  function of the same size in the same order (symbols.txt)
 0x8004BA68  0x8004BA8C  function of the same size in the same order (symbols.txt)
 0x8004BBA8  0x8004BBCC  function of the same size in the same order (symbols.txt)
+0x8004C760  0x8004C784  function of the same size in the same order (symbols.txt)
 0x8004D470  0x8004D494  function of the same shape
 0x80052778  0x8005279C  function of the same shape
 0x80064520  0x8006454C  function of the same shape
@@ -30,6 +32,7 @@
 0x8010A2E4  0x8010A344  function of the same shape
 0x8010F0B0  0x8010F110  function of the same shape
 0x8010FF04  0x8010FF64  function in the same place
+0x80124550  0x80124630  function of the same size in the same order (symbols.txt)
 0x801259F4  0x80125AD4  function of the same shape
 0x80126B84  0x80126C64  function of the same shape
 0x80129584  0x80129664  0x94 into a function of the same shape
@@ -53,7 +56,9 @@
 0x801CC9C8  0x801CCABC  function of the same size in the same order (symbols.txt)
 0x801DA2EC  0x801DA3E0  function of the same shape
 0x801DA5BC  0x801DA6B0  function of the same shape
+0x801DAE4C  0x801DAF40  function of the same size in the same order (symbols.txt)
 0x801DC000  0x801DC0F4  function of the same shape
+0x801DE140  0x801DE234  function of the same size in the same order (symbols.txt)
 0x8020DA98  0x8020DB8C  function of the same shape
 0x8021D6D4  0x8021D7C8  function of the same shape
 0x80222D4C  0x80222E40  function of the same size in the same order (symbols.txt)
@@ -81,6 +86,7 @@
 0x805B0710  0x805AB490  between 0x805A8074 and 0x805D2228, same shift
 0x805B07E8  0x805AB568  between 0x805A8074 and 0x805D2228, same shift
 0x805D2358  0x805CD0D8  same shift as 0x805D2228 and 0x8060C790 (by hand, not yet checked with port_release.py)
+0x805D5F6C  0x805D0CEC  same shift as 0x805D2228 and 0x8060C790 (by hand, not yet checked with port_release.py)
 0x8060C790  0x80607510  used at the same place by the same code
 0x8060D028  0x80607DA8  used at the same place by the same code
 0x806B3A24  0x806AE7A4  used at the same place by the same code

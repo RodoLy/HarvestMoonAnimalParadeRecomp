@@ -802,6 +802,37 @@
       }
     },
     {
+      "id": "second_player_heart",
+      "label": "Second player's heart",
+      "help": "The heart that a second Wii Remote moved in the original (\"2P\"): rub people and animals with it, over and over them, and they like you a little more. It follows the mouse or, on a touch screen, a finger; or the left stick of a second controller, which then does not move your character. A click or a tap that stays still is A as always. Also in the game's F10 menu.",
+      "group": "Mods",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mods/second_player_heart": "false"
+          }
+        },
+        {
+          "label": "Mouse or finger",
+          "set": {
+            "mods/second_player_heart": "true",
+            "mods/second_player_heart_controller": "false"
+          }
+        },
+        {
+          "label": "Second controller",
+          "set": {
+            "mods/second_player_heart": "true",
+            "mods/second_player_heart_controller": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mods/second_player_heart": "false"
+      }
+    },
+    {
       "id": "save_state_buttons",
       "label": "Save states on the controller",
       "help": "Hold Back / Select / Create / - and press RB / R1 / R to save a state, LB / L1 / L to load it or the D-pad's right to change the slot (F5, F7 and F6 on the keyboard always work). States last until the game closes; loading one counts as a cheat. The buttons are changed in the game's launcher or F10 > Save states.",
