@@ -329,7 +329,8 @@ if [[ -f "$shards/shards.cmake" && -f "$stamp" && "$(cat "$stamp")" == "$dol_sha
     translated=1
     # The project (recomp.yml, MAP.txt, the natives' addresses) decides what is translated, so a
     # newer project file translates again.
-    newer=$(find "$workspace/$project_dir" -type f -newer "$stamp" | head -n 1)
+    # (With many of them, head leaves after the first and find ends with an error that is not one.)
+    newer=$(find "$workspace/$project_dir" -type f -newer "$stamp" | head -n 1) || true
     if [[ -n "$newer" ]]; then
         echo "Project changed ($(basename "$newer")); translating again / El proyecto cambió; se traduce otra vez"
         translated=0
@@ -373,7 +374,7 @@ if [[ -f "$cache" && ! -f "$build/build.ninja" ]]; then
 fi
 if [[ -f "$cache" ]]; then
     changed=$(find "$workspace/runtime" "$workspace/aurora-main/lib" "$workspace/aurora-main/include" \
-        -type f -newer "$cache" 2>/dev/null | head -n 1)
+        -type f -newer "$cache" 2>/dev/null | head -n 1) || true
     if [[ -n "$changed" ]]; then
         echo "Sources changed ($(basename "$changed")); configuring again / Cambió el código; se configura otra vez"
         rm -f "$cache"
