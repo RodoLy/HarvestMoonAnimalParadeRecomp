@@ -458,6 +458,9 @@ explícita en lugar de tramos:
   los corazones sobre el segundo control, y solo a él, así que nada más en el juego
   cree que hay otro conectado. Con la imagen ancha, los corazones se quedan en su
   lugar al pasar por la esquina de la brújula.
+- `patches/wiicompiled/runtime-fps-number.patch`: los FPS de la esquina no se ven hasta
+  que se activan, como ya dice el launcher. WiiCompiled los trae activados, y así salían
+  al abrir el juego con RecompLauncher o con `play.sh`, que no escriben ese ajuste.
 - `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
   (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
   una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
@@ -1706,6 +1709,10 @@ instead of stretches:
   about the second controller, and only that code, so nothing else in the game takes
   another one for connected. With the wide picture, the hearts stay in their place when
   they pass by the compass's corner.
+- `patches/wiicompiled/runtime-fps-number.patch`: the FPS in the corner are not shown
+  until they are turned on, as the launcher already says. WiiCompiled has them on, and so
+  they came up when RecompLauncher or `play.sh`, which do not write that setting, opened
+  the game.
 - `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
   (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
   (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the

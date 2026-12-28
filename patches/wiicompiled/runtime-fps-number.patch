@@ -1,0 +1,13 @@
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index f2ba41c..7c3b13b 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -150,7 +150,7 @@
+ bool g_skipUnreadyPipelines = RuntimeConfigFile::SkipUnreadyPipelines(true);
+ bool g_vsync = RuntimeConfigFile::Vsync();
+ bool g_disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
+-bool g_showFps = RuntimeConfigFile::ShowFps(true);
++bool g_showFps = RuntimeConfigFile::ShowFps(!GuestRegion::IsForeignGame());
+ // The debug overlay is a hidden option: only `[video] debug_options = true` shows it, and without
+ // that it stays off even if debug_overlay was saved as true earlier.
+ const bool g_debugOptions = RuntimeConfigFile::DebugOptions(false);
