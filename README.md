@@ -47,6 +47,7 @@ second, English. Everything below except fast loading is a choice in the launche
 | **HD textures** | Texture packs made for Dolphin take the place of the game's own textures: in the launcher's Options, **Install a texture pack…** and choose the pack's `.zip` or `.7z`. On Android, long-press the app's icon > **HD textures**. It can also be done by hand, and you can save the game's textures to make a pack. [See below](#hd-textures). |
 | **Fast loading** | Always on: the change of area (the fade to black, the loading and the place sign) runs up to eight times faster, as fast as the PC allows, and so do the other black screens. While the screen is black the 3D world behind it is not drawn, so even a slow PC gets through it quickly. Holding **Tab** (or any key or controller button you choose) fast-forwards everything (off by default; turn it on in the launcher or F10). |
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
+| **Second screen** | A mod, off by default (launcher > Mods): the game's rucksack menu and its map stay open on another screen while you keep playing: the lower screen of an AYN Thor, by touch, or a second monitor or window, with the mouse. For now only with the US disc. [See below](#a-second-screen). |
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
 | **Quality of life** | Mods for almost instant area changes, with no fades to black or area sign ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)), no startup logos (straight to the title screen) and for faster walking (×1.25 to ×5, R or LB switches it while playing) and faster actions, fishing included (×1.25 to ×5). See [docs/MODS.md](docs/MODS.md). |
 | **Cheats** | Infinite stamina, money, lumber, stone and feed, and stop time, in the launcher and in F10 (see the questions below). |
@@ -87,6 +88,17 @@ furniture.
 | With the prompts (the original game) | With the mod |
 |---|---|
 | ![1 Help and A Check in the top right corner](docs/images/button-prompts-on.jpg) | ![The same room without them](docs/images/button-prompts-off.jpg) |
+
+## A second screen
+
+With the **Menu on a second screen** mod (launcher > Mods, off by default) the game's rucksack menu and
+its map stay open on another screen while you keep walking and playing on the main one: the game does
+not pause. On a handheld with two screens, such as the AYN Thor, it is the lower one; on a computer,
+the second monitor or a second window. It is used with a finger or with the mouse: drag an item to move
+it or to hold it, throw it away, take only part of a stack, move the map, follow a friend. For now only
+with the US disc. Everything it does: [docs/MODS.md](docs/MODS.md#menu-on-a-second-screen-second_screen_menu).
+
+![The main screen, and the rucksack on the second one](docs/images/second-screen.jpg)
 
 ## Free camera
 

@@ -432,6 +432,8 @@ camera counts as one.
 
 ### Menu on a second screen (`second_screen_menu`)
 
+![The main screen, and the rucksack on the second one](images/second-screen.jpg)
+
 Off by default, in the launcher's Mods tab under Quality of life (also in RecompLauncher, and live
 in the F10 menu). The game's own rucksack menu (its four tabs: Rucksack, Farm, Work, Friends) and the
 game's own map stay open on a second screen while you keep walking and playing on the main one:
@@ -1118,6 +1120,8 @@ hace corre solo mientras el mod está activado. Cómo funciona: [FREE_CAMERA.md]
 cámara cuenta como pared.
 
 ### Menú en una segunda pantalla (`second_screen_menu`)
+
+![La pantalla principal, y la mochila en la segunda](images/second-screen-es.jpg)
 
 Apagado al principio, en la pestaña Mods del launcher, en Calidad de vida (también en
 RecompLauncher, y al momento en el menú F10). El propio menú de la mochila del juego (sus cuatro
