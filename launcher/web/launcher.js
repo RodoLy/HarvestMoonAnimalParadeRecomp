@@ -261,15 +261,28 @@ const OPTS = [
   { key: 'checkUpdates', es: 'Buscar versiones nuevas', en: 'Look for new versions', flag: true, yesNo: true, settings: [false, true],
     hint: { es: 'Al abrir el launcher, pregunta a GitHub si salió una versión nueva y la ofrece en Juego. Solo lee la lista pública de versiones.',
       en: 'When the launcher opens, it asks GitHub whether a new version is out and offers it in Game. It only reads the public list of versions.' } },
-  // Real Wii Remotes ([controller] in Config.toml, as F10 > Controllers keeps them). They show in the
-  // Controls tab, under "Real Wii Remote", not in Options.
-  { key: 'wiiRemotes', controls: true, es: 'Usar Wii Remotes de Nintendo', en: 'Use Nintendo Wii Remotes', flag: true, yesNo: true, settings: [false, true],
+  // Those with "controls" are not in Options but in the Controls tab, under that heading (T.*.sections).
+  // Who plays the second player ([controller] second_player, as F10 > Controller settings keeps it), with
+  // a hint for each value.
+  { key: 'secondPlayer', controls: 'general', es: 'Segundo jugador (corazón «2P»)', en: 'Second player ("2P" heart)',
+    values: { es: ['Nadie', ANDROID ? 'Un dedo' : 'El ratón', 'El segundo control'], en: ['Nobody', ANDROID ? 'A finger' : 'The mouse', 'The second controller'] },
+    settings: ['none', 'pointer', 'controller'],
+    hint: { es: ['En el Wii, otra persona podía mover un corazón rojo, «2P», con un segundo Wii Remote, y acariciar con él a la gente y a los animales para que quisieran más a tu personaje. ◀ ▶ eligen quién lo mueve aquí.',
+        ANDROID ? 'El corazón «2P» sigue a tu dedo. Pásalo quince veces por encima de una persona o un animal y se pone contento; otras quince, y quiere más a tu personaje. Un toque sigue siendo A.'
+          : 'El corazón «2P» sigue al ratón. Pásalo quince veces por encima de una persona o un animal y se pone contento; otras quince, y quiere más a tu personaje. Un clic sin moverte sigue siendo A.',
+        'Con dos controles conectados, el último mueve el corazón «2P» con su stick izquierdo y no hace nada más. Quince pasadas por encima de alguien lo ponen contento; otras quince, y quiere más a tu personaje.'],
+      en: ['On the Wii, somebody else could move a red heart, "2P", with a second Wii Remote, and rub people and animals with it so that they liked your character more. ◀ ▶ choose who moves it here.',
+        ANDROID ? 'The "2P" heart follows your finger. Take it over a person or an animal fifteen times and they are happy; fifteen more, and they like your character more. A tap is A as always.'
+          : 'The "2P" heart follows the mouse. Take it over a person or an animal fifteen times and they are happy; fifteen more, and they like your character more. A click that stays still is A as always.',
+        'With two controllers connected, the last one moves the "2P" heart with its left stick and does nothing else. Fifteen times over somebody make them happy; fifteen more, and they like your character more.'] } },
+  // Real Wii Remotes ([controller] in Config.toml, as F10 > Controllers keeps them).
+  { key: 'wiiRemotes', controls: 'real', es: 'Usar Wii Remotes de Nintendo', en: 'Use Nintendo Wii Remotes', flag: true, yesNo: true, settings: [false, true],
     hint: { es: 'Juega con Wii Remotes de Nintendo de verdad, por Bluetooth (los controles de Xbox, PlayStation y otros no lo necesitan). Para emparejar uno, con el juego abierto presiona su botón rojo SYNC (o 1 y 2). Se aplica al abrir el juego.',
       en: 'Play with real Nintendo Wii Remotes over Bluetooth (Xbox, PlayStation and other controllers do not need this). To pair one, with the game open press its red SYNC button (or 1 and 2). It applies when the game starts.' } },
-  { key: 'wiiAutoPair', controls: true, es: 'Buscarlos automáticamente', en: 'Look for them automatically', flag: true, yesNo: true, settings: [false, true],
+  { key: 'wiiAutoPair', controls: 'real', es: 'Buscarlos automáticamente', en: 'Look for them automatically', flag: true, yesNo: true, settings: [false, true],
     hint: { es: 'Mientras no haya un Wii Remote conectado, el juego sigue buscando uno que esté en modo de emparejamiento. Buscar puede cortar un momento el sonido de unos audífonos Bluetooth.',
       en: 'While no Wii Remote is connected, the game keeps looking for one in pairing mode. Looking can briefly cut the sound of Bluetooth headphones.' } },
-  { key: 'wiiSensorBar', controls: true, es: 'Barra de sensores', en: 'Sensor bar',
+  { key: 'wiiSensorBar', controls: 'real', es: 'Barra de sensores', en: 'Sensor bar',
     values: { es: ['Abajo de la tele', 'Arriba de la tele'], en: ['Below the TV', 'Above the TV'] }, settings: ['below', 'above'],
     hint: { es: 'Dónde está la barra de sensores de tu Wii Remote real. Se aplica la próxima vez que abras el juego.',
       en: 'Where the sensor bar of your real Wii Remote is. It applies the next time the game starts.' } },
@@ -437,12 +450,6 @@ const MODS = [
     summary: { es: 'El menú de la mochila en otra pantalla, táctil, mientras sigues jugando.', en: 'The rucksack menu on another screen, by touch, while you keep playing.' },
     hint: { es: 'El menú de la mochila del juego (Mochila, Granja, Trabajo, Amigos) y el mapa del juego se quedan abiertos en una segunda pantalla mientras sigues caminando y jugando en la principal: el juego no se pausa. En una computadora es una segunda ventana (en el otro monitor, a pantalla completa, si tienes dos) y se usa con el ratón; en Android, la pantalla de abajo de un aparato con dos pantallas (como el AYN Thor) u otra pantalla conectada, y se usa con el dedo. Toca algo para llevar el cursor ahí y elegirlo; toca las flechas junto al nombre de la pestaña o desliza a los lados para cambiar de pestaña (el mapa, con su propio icono, está a la izquierda de la Mochila); toca los iconos de arriba a la derecha para las pestañas de Granja y Amigos; mantén presionado (o el botón derecho del ratón) para regresar. En la Mochila, arrastra un objeto a la casilla de la mano (arriba a la derecha) o tócalo dos veces para que tu personaje lo tome; arrastra lo de la mano afuera para dejarla vacía. Con un objeto levantado, toca la mano para tomarlo o toca fuera de la cuadrícula para regresarlo. En el mapa: toca un lugar para ver qué hay, arrastra para mover el cursor, y − y + para alejar y acercar. Mientras está abierto, los botones del menú y del mapa no abren nada en la pantalla principal. Durante pláticas, eventos y tiendas se cierra y vuelve cuando quedas libre, en la misma pestaña. Sin segunda pantalla no cambia nada. Por ahora solo con el disco de EE. UU. En pruebas.',
       en: 'The game\'s rucksack menu (Rucksack, Farm, Work, Friends) and the game\'s map stay open on a second screen while you keep walking and playing on the main one: the game does not pause. On a computer it is a second window (on the other monitor, full screen, if you have two), used with the mouse; on Android, the lower screen of a dual-screen device (like the AYN Thor) or another display plugged in, used with your finger. Tap something to bring the cursor there and pick it; tap the arrows beside the tab\'s name or swipe sideways to change tabs (the map, with its own icon, is left of the Rucksack); tap the icons at the top right for the tabs of Farm and Friends; press and hold (or the right mouse button) to go back. In the Rucksack, drag an item onto the hand\'s cell (top right) or tap it twice for your character to hold it; drag the hand\'s item out to empty it. With an item taken up, tap the hand to hold it or tap off the grid to put it back. On the map: tap a place to see what is there, drag to move the cursor, and − and + to zoom out and in. While it is open, the menu and map buttons open nothing on the main screen. During talks, events and shops it closes, and comes back when you are free, on the same tab. Without a second screen nothing changes. For now only with the US disc. Being tested.' } },
-  { id: 'second_player_heart', group: 'qol', es: 'Corazón del segundo jugador', en: 'Second player\'s heart',
-    setting: { key: 'second_player_heart_controller', yesNo: true, fallback: false,
-      es: 'Moverlo con un segundo control', en: 'Move it with a second controller' },
-    summary: { es: 'Acaricia a la gente y a los animales con el corazón «2P» del original.', en: 'Rub people and animals with the original\'s "2P" heart.' },
-    hint: { es: 'Acaricia a la gente y a los animales con un corazón rojo, «2P», y le toman un poco más de cariño a tu personaje. En el Wii lo movía otra persona con un segundo Wii Remote; aquí sigue al ratón o, en una pantalla táctil, a tu dedo, mientras caminas. Pásalo por encima de alguien quince veces: eso es una caricia, y la segunda del día le da cariño (a cada animal y mascota, una sola vez, como en el original). Un clic o un toque sin moverte sigue siendo A, y las pláticas y los menús funcionan como siempre. Con el ajuste en Sí y dos controles conectados, lo mueve el stick izquierdo del último, que ya no mueve a tu personaje. En pruebas.',
-      en: 'Rub people and animals with a red heart, "2P", and they like your character a little more. On the Wii somebody else moved it with a second Wii Remote; here it follows the mouse or, on a touch screen, your finger, while you walk around. Take it over somebody fifteen times: that is a rub, and the second one of the day gives affection (to each animal and pet only once, as in the original). A click or a tap that stays still is A as always, and talks and menus work as usual. With the setting on Yes and two controllers connected, the left stick of the last one moves it, and that one no longer moves your character. Being tested.' } },
   // Not a change to the game: it turns on the save states' controller combinations (F10 > Save
   // states; runtime save_states.cpp). Only where the game has save states (state.saveStates).
   { id: 'save_state_buttons', group: 'qol', saveStates: true, es: 'Estados guardados con el control', en: 'Save states on the controller',
@@ -553,7 +560,7 @@ const state = {
   status: 'notPrepared', // 'ready' | 'notPrepared' | 'preparing' | 'failed'
   hasDisc: false, discId: '—', error: '',
   stage: 0, fraction: 0, // the preparation: which step (0 extract, 1 translate, 2 compile) and how far, 0..1
-  options: { picture: 0, interpolation: 0, resolution: 0, antialiasing: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, touchControls: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
+  options: { picture: 0, interpolation: 0, resolution: 0, antialiasing: 0, fullscreen: 0, api: 0, language: 0, fastForward: 0, showFps: 0, touchControls: 0, hdTextures: 0, saveTextures: 0, checkUpdates: 1, secondPlayer: 0, wiiRemotes: 0, wiiAutoPair: 1, wiiSensorBar: 0 },
   controllers: 0,        // how many controllers the system sees (the program counts them)
   pads: [],              // the names of the controllers the page itself sees (the Gamepad API)
   input: 'keys',         // what was used last to move around the page: 'keys' or 'pad'
@@ -653,7 +660,7 @@ function optionRow(o, note) {
     }
   };
   const value = o.flag ? (v ? (o.yesNo ? w.yes : w.on) : (o.yesNo ? w.no : w.off)) : o.values[state.lang][v];
-  const hint = (ANDROID && o.hintAndroid ? o.hintAndroid : o.hint)[state.lang];
+  const text = (ANDROID && o.hintAndroid ? o.hintAndroid : o.hint)[state.lang], hint = Array.isArray(text) ? text[v] : text;
   return { label: o[state.lang], hint: hint + (o.noNote ? '' : note), arrows: true, value,
     tone: o.flag ? (v ? 'on' : 'off') : 'value', change, activate: () => change(1) };
 }
@@ -741,12 +748,14 @@ function rows() {
     // The Android app shows the controller's column alone: no keyboard, fast-forward or real Wii Remotes.
     const c = state.controls, text = ANDROID ? { ...w, ...w.android } : w;
     const toggleKeyboard = () => { c.keyboard = !c.keyboard; send({ cmd: 'setKeyboard', value: c.keyboard }); };
+    const optionsUnder = (section) => OPTS.filter((o) => o.controls === section).map((o) => optionRow(o, ''));
     const list = [{ section: w.sections.general },
       ...(ANDROID ? [] : [{ label: w.useKeyboard, value: c.keyboard ? w.yes : w.no, tone: c.keyboard ? 'on' : 'off', arrows: true, hint: w.keyboardHint,
         change: toggleKeyboard, activate: toggleKeyboard }]),
       // Only while a controller is connected: it already plays with the default buttons, and this
       // changes them one after the other.
       ...(controllerNames().length ? [{ label: w.setupPad, value: w.setupPadStart, tone: 'key', hint: text.setupPadHint, activate: startPadSetup }] : []),
+      ...optionsUnder('general'),
       { label: w.reset, value: ANDROID ? 'OK' : 'Enter', tone: 'key', hint: text.resetHint, activate: () => { send({ cmd: 'resetControls' }); state.toast = w.resetDone; } }];
     let section = '';
     for (const a of ACTIONS) {
@@ -772,10 +781,7 @@ function rows() {
         padMuted: padOff ? w.saveStatePadOff : null,
         activate: () => ((a.padOnly || ANDROID) && padOff ? off() : startCapture(a, padOff ? 'keys' : a.padOnly || ANDROID ? 'pad' : undefined)) });
     }
-    if (ANDROID) return list;
-    list.push({ section: w.sections.real, note: w.realNote });
-    for (const o of OPTS.filter((o) => o.controls)) list.push(optionRow(o, ''));
-    return list;
+    return ANDROID ? list : [...list, { section: w.sections.real, note: w.realNote }, ...optionsUnder('real')];
   }
   if (isModList(state.tab)) {
     // Each group's mods together (on Cheats, only the cheats). Enter turns the chosen one on or off; the arrows change its

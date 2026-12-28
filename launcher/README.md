@@ -74,7 +74,9 @@ fast-forward's to `[speed]`. The game reads both at start, and F10 > Controls ch
 The settings for real Nintendo Wii Remotes over Bluetooth (use them, look for them automatically,
 where the sensor bar is; other controllers, wireless ones too, need none of them) are
 `wii_remotes`, `wii_auto_pair` and `wii_sensor_bar` in `[controller]`, the lines the game's F10
-menu writes; pairing itself happens with the game open (the red SYNC button, or 1 and 2).
+menu writes; pairing itself happens with the game open (the red SYNC button, or 1 and 2). Who plays the
+second player, in General, is `second_player` there too ([docs/SECOND_PLAYER.md](../docs/SECOND_PLAYER.md)).
+These options are in `OPTS` with the section they go in (`controls`).
 
 **Controls on Android.** The tab shows the controller's column alone (no keyboard, fast-forward or real
 Wii Remotes). The buttons come from Java (`LauncherActivity.java`, `hostPress(what, button)`), since the
@@ -162,7 +164,9 @@ F10 > Controles cambia los mismos. Los ajustes de los Wii Remotes de Nintendo po
 demás controles, también los inalámbricos, no necesitan ninguno; usarlos, buscarlos solos,
 dónde está la barra de sensores) son `wii_remotes`, `wii_auto_pair` y `wii_sensor_bar` en
 `[controller]`, las mismas líneas que escribe el menú F10; emparejar se hace con el juego abierto (el
-botón rojo SYNC, o 1 y 2).
+botón rojo SYNC, o 1 y 2). Quién juega como segundo jugador, en General, también está ahí, en
+`second_player` ([docs/SECOND_PLAYER.md](../docs/SECOND_PLAYER.md)). Estas opciones están en `OPTS` con la
+sección en la que van (`controls`).
 
 **Configurar un control.** Un control conectado ya juega con los botones de inicio. Mientras haya
 uno conectado, General muestra *Configurar el control, botón por botón*, que pide cada botón del Wii

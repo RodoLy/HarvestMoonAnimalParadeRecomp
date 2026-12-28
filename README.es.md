@@ -49,12 +49,12 @@ menú **F10** dentro del juego.
 | **Cámara libre** | Un mod, apagado de inicio (launcher > Mods): al aire libre el stick derecho gira la cámara alrededor del personaje por completo y la inclina, R3 la regresa. [Ver abajo](#cámara-libre). |
 | **Amor para todos** | Un mod: cualquiera de los veinte candidatos, con la Diosa y el Rey de la Cosecha, se puede enamorar y casar sin importar el sexo del jugador. [Ver abajo](#amor-para-todos). |
 | **Calidad de vida** | Mods para cambiar de zona casi al instante, sin fundidos a negro ni letrero ([ver abajo](#pantallas-de-carga-más-cortas)), quitar los avisos de botones en el campo ([ver abajo](#una-pantalla-más-limpia)), quitar los logos del inicio (directo a la pantalla de título) y para caminar más rápido (×1.25 a ×5, R o LB lo cambian mientras juegas) y actuar más rápido, también pescar (×1.25 a ×5). Ver [docs/MODS.md](docs/MODS.md). |
-| **Corazón del segundo jugador** | Un mod: en el Wii, un segundo Wii Remote movía un corazón, «2P», para acariciar a la gente y a los animales, y le tomaban un poco más de cariño a tu personaje. Aquí lo mueve el ratón, un dedo o un segundo control. [Cómo funciona](docs/MODS.md#corazón-del-segundo-jugador-second_player_heart). |
 | **Trucos** | Estamina, dinero, madera, piedra y alimento infinitos, y detener el tiempo, en el launcher y en F10 (ver las preguntas abajo). |
 | **Logros** | Recomp Achievements, cuando el juego se abre desde [RecompLauncher](https://recomplauncher.com). [Ver abajo](#logros). |
 | **Seis idiomas** | Inglés de EE. UU. y británico, español, francés, alemán e italiano, con cualquiera de los dos discos (ver abajo). |
 | **Direct3D 12 o Vulkan** | *F10 > Graphics > Graphics API*. *Automatic* elige Direct3D 12. |
 | **Sin Wii Remote** | Un Wii Remote con Nunchuk emulado que se maneja con cualquier control conectado (Xbox, PlayStation y otros) o el teclado; el mouse es el puntero. También se puede emparejar un Wii Remote real. |
+| **Segundo jugador** | Como en el Wii: alguien más acaricia a la gente y a los animales con un corazón rojo, «2P», y le toman un poco más de cariño a tu personaje. En el Wii hacía falta un segundo Wii Remote; aquí lo mueve el ratón, un dedo o un segundo control. Se elige quién en la pestaña Controles del launcher o en *F10 > Controller settings* (de inicio, nadie). [Cómo funciona](docs/SECOND_PLAYER.md). |
 
 | Original (4:3) | Ancha |
 |---|---|
@@ -274,10 +274,11 @@ El launcher prepara y abre el juego y tiene sus ajustes principales: el idioma, 
 interpolación de cuadros, la resolución, el antialiasing, la pantalla completa y la API gráfica. **Controles**
 dice arriba si hay un control conectado (y cuál), y a cada botón del Wii Remote y del Nunchuk, y al
 avance rápido, le da cualquier tecla o botón del control, en dos columnas; ahí mismo se configuran
-los Wii Remotes reales. Está en inglés o en español, y se usa con el mouse, el teclado o un control
-(cruceta, A, B, LB y RB). Cuando sale una versión nueva, la pestaña Juego empieza con **Actualizar a
-la vX**: con un clic la baja, la pone encima de la carpeta (tus partidas y ajustes se quedan) y
-muestra las novedades; sin internet no cambia nada, y *Buscar versiones nuevas* en Opciones lo apaga.
+el segundo jugador y los Wii Remotes reales. Está en inglés o en español, y se usa con el mouse, el
+teclado o un control (cruceta, A, B, LB y RB). Cuando sale una versión nueva, la pestaña Juego
+empieza con **Actualizar a la vX**: con un clic la baja, la pone encima de la carpeta (tus partidas y
+ajustes se quedan) y muestra las novedades; sin internet no cambia nada, y *Buscar versiones nuevas*
+en Opciones lo apaga.
 
 | Juego | Opciones | Controles |
 |---|---|---|

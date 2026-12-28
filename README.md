@@ -49,12 +49,12 @@ second, English. Everything below except fast loading is a choice in the launche
 | **Free camera** | A mod, off by default (launcher > Mods): outdoors the right stick turns the camera all the way around the player and tilts it, R3 puts it back. [See below](#free-camera). |
 | **Romance for everyone** | A mod: any of the twenty marriage candidates, the Harvest Goddess and the Harvest King included, can be courted and married whatever the player's sex. [See below](#romance-for-everyone). |
 | **Quality of life** | Mods for almost instant area changes, with no fades to black or area sign ([see below](#shorter-loading-screens)), no button prompts on the field ([see below](#a-cleaner-screen)), no startup logos (straight to the title screen) and for faster walking (×1.25 to ×5, R or LB switches it while playing) and faster actions, fishing included (×1.25 to ×5). See [docs/MODS.md](docs/MODS.md). |
-| **Second player's heart** | A mod: on the Wii a second Wii Remote moved a heart, "2P", to rub people and animals with, and they liked your character a little more. Here the mouse, a finger or a second controller moves it. [How it works](docs/MODS.md#second-players-heart-second_player_heart). |
 | **Cheats** | Infinite stamina, money, lumber, stone and feed, and stop time, in the launcher and in F10 (see the questions below). |
 | **Achievements** | Recomp Achievements, when the game is started from [RecompLauncher](https://recomplauncher.com). [See below](#achievements). |
 | **Six languages** | US and British English, Spanish, French, German and Italian, from either disc (see below). |
 | **Direct3D 12 or Vulkan** | *F10 > Graphics > Graphics API*. *Automatic* picks Direct3D 12. |
 | **No Wii Remote needed** | An emulated Wii Remote with Nunchuk driven by any connected controller (Xbox, PlayStation and others) or the keyboard; the mouse is the pointer. A real Wii Remote can be paired instead. |
+| **Second player** | As on the Wii: somebody else rubs people and animals with a red heart, "2P", and they like your character a little more. On the Wii that took a second Wii Remote; here the mouse, a finger or a second controller moves it. Choose who in the launcher's Controls tab or in *F10 > Controller settings* (nobody at first). [How it works](docs/SECOND_PLAYER.md). |
 
 | Original (4:3) | Wide |
 |---|---|
@@ -268,11 +268,12 @@ yet.
 The launcher prepares and starts the game and holds its main settings: the language, the
 picture, frame interpolation, resolution, anti-aliasing, fullscreen and the graphics API. **Controls** shows on
 top whether a controller is connected (and which), and gives every Wii Remote and Nunchuk button,
-and fast-forward, any key or controller button, in two columns; real Wii Remotes are set up there
-too. It speaks English or Spanish, and is driven with the mouse, the keyboard or a controller
-(D-pad, A, B, LB and RB). When a new version is out, the Game tab starts with **Update to vX**:
-one click downloads it, puts it over the folder (your saves and settings stay) and shows what's
-new; without internet nothing changes, and *Look for new versions* in Options turns it off.
+and fast-forward, any key or controller button, in two columns; the second player and real Wii
+Remotes are set up there too. It speaks English or Spanish, and is driven with the mouse, the
+keyboard or a controller (D-pad, A, B, LB and RB). When a new version is out, the Game tab starts
+with **Update to vX**: one click downloads it, puts it over the folder (your saves and settings
+stay) and shows what's new; without internet nothing changes, and *Look for new versions* in
+Options turns it off.
 
 | Game | Options | Controls |
 |---|---|---|

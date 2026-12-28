@@ -451,12 +451,13 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-mods-menu-lines.patch`: en *F10 > Mods*, la
   descripción de un mod usa los renglones que necesita. Las largas se salían de la
   ventana.
-- `patches/wiicompiled/runtime-second-player.patch`: el mod *Corazón del segundo
-  jugador* ([MODS.md](MODS.md)): lo que hacía un segundo Wii Remote en el original,
-  con el ratón, un dedo o un segundo control. Contesta las dos preguntas que hace
-  el código de los corazones sobre el segundo control, y solo a él, así que nada más
-  en el juego cree que hay otro conectado. Con la imagen ancha, los corazones se
-  quedan en su lugar al pasar por la esquina de la brújula.
+- `patches/wiicompiled/runtime-second-player.patch`: el segundo jugador
+  ([SECOND_PLAYER.md](SECOND_PLAYER.md)): lo que hacía un segundo Wii Remote en el
+  original, con el ratón, un dedo o un segundo control (`[controller] second_player`,
+  en *F10 > Controller settings*). Contesta las dos preguntas que hace el código de
+  los corazones sobre el segundo control, y solo a él, así que nada más en el juego
+  cree que hay otro conectado. Con la imagen ancha, los corazones se quedan en su
+  lugar al pasar por la esquina de la brújula.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` no deja a un control
   sin jugador. Cuando el jugador 1 (u otro) tiene guardado un control en F10 >
   Controller settings, aurora le quita ese puerto a cualquier otro control que SDL haya
@@ -1687,12 +1688,13 @@ instead of stretches:
   wants to know what is under the mouse needs it.
 - `patches/wiicompiled/runtime-mods-menu-lines.patch`: in *F10 > Mods*, a mod's
   description takes the lines it needs. The long ones went out of the window.
-- `patches/wiicompiled/runtime-second-player.patch`: the mod *Second player's heart*
-  ([MODS.md](MODS.md)): what a second Wii Remote did in the original, with the mouse,
-  a finger or a second controller. It answers the two questions that the hearts' code
-  asks about the second controller, and only that code, so nothing else in the game
-  takes another one for connected. With the wide picture, the hearts stay in their
-  place when they pass by the compass's corner.
+- `patches/wiicompiled/runtime-second-player.patch`: the second player
+  ([SECOND_PLAYER.md](SECOND_PLAYER.md)): what a second Wii Remote did in the original,
+  with the mouse, a finger or a second controller (`[controller] second_player`, in
+  *F10 > Controller settings*). It answers the two questions that the hearts' code asks
+  about the second controller, and only that code, so nothing else in the game takes
+  another one for connected. With the wide picture, the hearts stay in their place when
+  they pass by the compass's corner.
 - `patches/wiicompiled/aurora-unplaced-controllers.patch` leaves no controller
   without a player. When player 1 (or another) has a controller saved in F10 >
   Controller settings, aurora takes that port away from any other controller

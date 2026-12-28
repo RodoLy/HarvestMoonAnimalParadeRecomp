@@ -45,7 +45,9 @@ What it says:
   ("A", "LB", "D-Pad Up"); the game reads those as well as its own ("south", "left_shoulder") and the
   PlayStation ones ("Cross", "L1"), and the launcher writes them the same way. The Nunchuk stick is
   the left stick. Keys are set in the game's F10 menu or the launcher's Controls tab, since the game
-  keeps them in a file of its own (`UserData\keyboard_bindings.dat`).
+  keeps them in a file of its own (`UserData\keyboard_bindings.dat`). Who plays the second player
+  (nobody, the mouse or a finger, or a second controller: [SECOND_PLAYER.md](SECOND_PLAYER.md)) is here
+  too, as `second_player` in `[controller]`.
 - **Language:** the game's text, in any of the six languages (`[console] language` in
   `UserData\Config.toml`, the same line as the launcher's and the F10 menu's).
 - **Settings:** the mods and the cheats, in two groups (Mods and Cheats), each one a line of
@@ -116,7 +118,9 @@ Lo que dice:
   "left_shoulder") y los de PlayStation ("Cross", "L1"), y el launcher los escribe igual. El stick del
   Nunchuk es el stick izquierdo. Las teclas se cambian en el menú F10 del juego o en la pestaña
   Controles del launcher, porque el juego las guarda en un archivo propio
-  (`UserData\keyboard_bindings.dat`).
+  (`UserData\keyboard_bindings.dat`). Quién juega como segundo jugador (nadie, el ratón o un dedo, o un
+  segundo control: [SECOND_PLAYER.md](SECOND_PLAYER.md)) también está aquí, como `second_player` en
+  `[controller]`.
 - **Idioma:** el texto del juego, en cualquiera de los seis idiomas (`[console] language` en
   `UserData\Config.toml`, la misma línea que la del launcher y la del menú F10).
 - **Ajustes:** los mods y los trucos, en dos grupos (Mods y Cheats), cada uno una línea de `[mods]`

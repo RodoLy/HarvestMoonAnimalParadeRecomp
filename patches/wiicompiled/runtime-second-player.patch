@@ -18,6 +18,44 @@ index b67d79f..21c5519 100644
  // Arms the "keep EGG::Frustum's projection scale" flag on every screen that
  // renders to a fixed-size offscreen target. Cheap and idempotent; called from
  // the GX viewport path so it beats bakes that never cross a frame boundary.
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index a690c36..7bf221c 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -87,6 +87,9 @@ struct RuntimeUserConfig {
+     std::optional<int32_t> wiiIrSensitivity;
+     std::optional<int32_t> wiiSpeakerVolume;
+     std::optional<bool> wiiRumble;
++    // Who plays the second player when there is no second remote (hle/input/second_player.cpp): "none", "pointer"
++    // (the mouse, or a finger) or "controller".
++    std::optional<std::string> secondPlayer;
+     // Outside a Steam launch, ask a running Steam client for a game controller layout while
+     // the window has focus instead of its desktop one (buttons bound to mouse and keyboard).
+     std::optional<bool> steamInputOverride;
+@@ -635,6 +638,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
+         config.wiiSpeakerVolume = *value;
+     }
+     config.wiiRumble = FindConfigValue<bool>(document, "controller", "wii_rumble");
++    config.secondPlayer = FindConfigValue<std::string>(document, "controller", "second_player");
+     config.steamInputOverride = FindConfigValue<bool>(document, "controller", "steam_input_override");
+     if (const auto value = FindConfigUint(document, "controller", "steam_input_app_id"); value && *value != 0) {
+         config.steamInputAppId = *value;
+@@ -1198,6 +1202,15 @@ inline bool SetWiiRumbleEnabled(bool value) {
+     return WriteSetting("controller", "wii_rumble", value ? "true" : "false");
+ }
+ 
++inline std::string SecondPlayer(std::string fallback = "none") {
++    return Get().secondPlayer.value_or(std::move(fallback));
++}
++
++inline bool SetSecondPlayer(std::string value) {
++    Mutable().secondPlayer = value;
++    return WriteSetting("controller", "second_player", FormatString(value));
++}
++
+ // Target frame rate for frame interpolation, or 0 to disable it.
+ inline uint32_t FrameInterpolationFps(uint32_t fallback = 0) {
+     return Get().frameInterpolationFps.value_or(fallback);
 diff --git a/runtime/src/dynamic_aspect.cpp b/runtime/src/dynamic_aspect.cpp
 index 563f8be..c144b4f 100644
 --- a/runtime/src/dynamic_aspect.cpp
@@ -52,14 +90,14 @@ index 563f8be..c144b4f 100644
      if (GuestRegion::IsForeignGame()) {
          return;
 diff --git a/runtime/src/hle/bluetooth/emulated_remote_host.cpp b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
-index 71e163c..d476029 100644
+index 71e163c..92abdda 100644
 --- a/runtime/src/hle/bluetooth/emulated_remote_host.cpp
 +++ b/runtime/src/hle/bluetooth/emulated_remote_host.cpp
 @@ -8,6 +8,7 @@
  #include "bluetooth/emulated_remote.h"
  #include "game_mods.h"
  #include "guest_abi/guest_region.h"
-+#include "hle/game_mods/second_player.h"
++#include "hle/input/second_player.h"
  #include "hle/input/touch_controls.h"
  #include "input_bindings.h"
  #include "runtime_log.h"
@@ -104,7 +142,7 @@ index 71e163c..d476029 100644
      }
      return input;
 diff --git a/runtime/src/hle/game_mods/hud_at_edges.cpp b/runtime/src/hle/game_mods/hud_at_edges.cpp
-index fe458cf..293c847 100644
+index fe458cf..75103ab 100644
 --- a/runtime/src/hle/game_mods/hud_at_edges.cpp
 +++ b/runtime/src/hle/game_mods/hud_at_edges.cpp
 @@ -38,10 +38,11 @@
@@ -123,14 +161,14 @@ index fe458cf..293c847 100644
  //
  // NW4R panes (lyt::Pane): +0x00 its vtable, +0x04 its place in its parent's list of children (a
  // ut::LinkList node: next, previous), +0x10 its own list of children (a count, then the list's end
-@@ -52,6 +53,7 @@
- #include "../gx/gx_frame_trace.h"
- #include "aurora_events.h"
+@@ -54,6 +55,7 @@
  #include "game_mods.h"
-+#include "second_player.h"
  #include "guest_abi/cpu_context.h"
  #include "guest_function_imports.h"
++#include "hle/input/second_player.h"
  #include "hle_stubs.h"
+ #include "memory.h"
+ #include "runtime_config.h"
 @@ -239,7 +241,8 @@ void PlaceFlatPiece(float* mtx, float scaleX, float offsetX) {
      if (std::fabs(x) < 0.02f) {
          return;
@@ -141,80 +179,17 @@ index fe458cf..293c847 100644
          return;
      }
      const float shift = (factor - 1.0f) / std::fabs(scaleX);
-diff --git a/runtime/src/hle/game_mods/mods_menu.cpp b/runtime/src/hle/game_mods/mods_menu.cpp
-index a04b438..e57072c 100644
---- a/runtime/src/hle/game_mods/mods_menu.cpp
-+++ b/runtime/src/hle/game_mods/mods_menu.cpp
-@@ -55,6 +55,11 @@ Mod g_qualityOfLife[] = {
-      "window on a computer, the lower screen of a dual-screen Android device. Nothing changes without one. "
-      "For now only with the US disc.",
-      SecondScreen::SetEnabled, nullptr, nullptr},
-+    {"second_player_heart", "Second player's heart",
-+     "The heart that a second Wii Remote moved in the original: it follows the mouse, or a finger on the "
-+     "screen. Rub people and animals with it, over and over them, and they like you a little more. A tap or a "
-+     "click that stays still is A as always.",
-+     SecondPlayer::SetEnabled, nullptr, nullptr},
- };
- 
- // The speeds the launcher offers: x1 (the original game) to x5, a quarter at a time.
-@@ -69,6 +74,8 @@ static_assert(std::size(kSpeedNames) == (kHighestPercent - kLowestPercent) / kPe
- bool g_freeCameraTalk = true;
- // fast_area_change's setting (ultra_fast_area_change): the old music stops at once.
- bool g_ultraFast = false;
-+// second_player_heart's setting (second_player_heart_controller): a second controller moves the heart.
-+bool g_heartWithController = false;
- 
- // What Config.toml says, read the first time the menu is drawn ("no_place_sign" was a mod of its own
- // until 0.2.8 and now turns fast_area_change on).
-@@ -97,6 +104,7 @@ void LoadOnce() {
-     const auto talk = mods.find("free_camera_talk");
-     g_freeCameraTalk = talk == mods.end() || talk->second;
-     g_ultraFast = RuntimeConfigFile::ModEnabled("ultra_fast_area_change");
-+    g_heartWithController = RuntimeConfigFile::ModEnabled("second_player_heart_controller");
- }
- 
- void NextStartNote() {
-@@ -146,6 +154,12 @@ void DrawMod(Mod& mod) {
-             RuntimeConfigFile::SetModEnabled("free_camera_talk", g_freeCameraTalk);
-         }
-     }
-+    if (std::string(mod.key) == "second_player_heart" && mod.on) {
-+        if (ImGui::Checkbox("A second controller moves it, with its left stick", &g_heartWithController)) {
-+            RuntimeConfigFile::SetModEnabled("second_player_heart_controller", g_heartWithController);
-+            SecondPlayer::SetWithController(g_heartWithController);
-+        }
-+    }
-     ImGui::Unindent();
-     ImGui::PopID();
- }
-diff --git a/runtime/src/hle/game_mods/mods_menu.h b/runtime/src/hle/game_mods/mods_menu.h
-index f09f8b4..b811c90 100644
---- a/runtime/src/hle/game_mods/mods_menu.h
-+++ b/runtime/src/hle/game_mods/mods_menu.h
-@@ -20,6 +20,12 @@ namespace SecondScreen {
- void SetEnabled(bool on);
- } // namespace SecondScreen
- 
-+namespace SecondPlayer {
-+// second_player_heart and its setting, second_player_heart_controller (second_player.cpp).
-+void SetEnabled(bool on);
-+void SetWithController(bool on);
-+} // namespace SecondPlayer
-+
- namespace PlayerSpeed {
- // faster_walking and faster_actions (player_speed.cpp): on at a speed in percent (100 to 500), or off.
- void SetWalking(bool on, int percent);
-diff --git a/runtime/src/hle/game_mods/second_player.cpp b/runtime/src/hle/game_mods/second_player.cpp
+diff --git a/runtime/src/hle/input/second_player.cpp b/runtime/src/hle/input/second_player.cpp
 new file mode 100644
-index 0000000..bc90114
+index 0000000..97f6d7c
 --- /dev/null
-+++ b/runtime/src/hle/game_mods/second_player.cpp
-@@ -0,0 +1,363 @@
-+// Harvest Moon: Animal Parade mod "second_player_heart": the second player's heart, without a second Wii Remote.
-+// Off unless Config.toml says
-+//   [mods]
-+//   second_player_heart = true
-+//   second_player_heart_controller = true    (a second controller moves it; without this line, the mouse or a finger)
++++ b/runtime/src/hle/input/second_player.cpp
+@@ -0,0 +1,386 @@
++// Harvest Moon: Animal Parade: the second player, without a second Wii Remote. Config.toml says who plays them, and
++// nobody does without this line; the launcher and F10 > Controller settings write it:
++//   [controller]
++//   second_player = "pointer"       (the mouse, or a finger on a touch screen)
++//   second_player = "controller"    (the last controller, when there is more than one)
 +//
 +// On the console somebody else can take another Wii Remote and point it at the screen, though the game's manual does
 +// not say so. A heart with "2P" under it goes where they point, and rubbing someone with it, over and over them, makes
@@ -230,32 +205,31 @@ index 0000000..bc90114
 +//   and then there are no more. The game keeps the count with each character, in the saved game. In the morning it
 +//   starts the villagers' again (0x8009B374), but not the animals' nor the pets': those get their 5 points once.
 +//
-+// So all of it is still there, and only the pointing is missing. This mod answers those two questions for the second
++// So all of it is still there, and only the pointing is missing. This file answers those two questions for the second
 +// player, and only while 0x801DAE4C is the one asking: for everything else in the game there is still a single
 +// controller. That matters, because where up to four can play, whoever has one connected is let in and waited for. If
-+// a second Wii Remote is really there (F10 > Controller settings), the game goes on using it.
++// a second Wii Remote is really there, the game goes on using it.
 +//
 +// The heart shows while something moves it, and goes away 3 seconds after the mouse stops or a moment after the finger
 +// is lifted. Left where it was, it would stop everybody who walked past it. In a talk, a scene or one of the game's
 +// menus there is none, and the mouse and the finger are the first player's as always.
 +
-+#include "second_player.h"
++#include "hle/input/second_player.h"
 +
 +#include "aurora_events.h"
-+#include "game_mods.h"
 +#include "guest_abi/cpu_context.h"
 +#include "guest_function_imports.h"
 +#include "hle/input/touch_controls.h"
 +#include "hle_stubs.h"
 +#include "input_bindings.h"
 +#include "memory.h"
-+#include "mods_menu.h"
 +#include "runtime_config.h"
 +
 +#include <SDL3/SDL_mouse.h>
 +#include <SDL3/SDL_video.h>
 +#include <aurora/second_screen.h>
 +#include <dolphin/pad.h>
++#include <imgui.h>
 +
 +#include <algorithm>
 +#include <array>
@@ -264,18 +238,20 @@ index 0000000..bc90114
 +#include <cmath>
 +#include <cstdint>
 +#include <cstring>
++#include <iterator>
 +#include <mutex>
++#include <string>
 +#include <utility>
 +
-+// Its own namespace: the runtime is built in unity batches, where another mod's Enabled() can share
-+// this file's translation unit.
 +namespace SecondPlayer {
 +namespace {
 +
 +using Clock = std::chrono::steady_clock;
 +
-+constexpr const char* kMod = "second_player_heart";
-+constexpr const char* kController = "second_player_heart_controller";
++// Who plays the second player, and what Config.toml calls each of them.
++enum class Who { Nobody, Pointer, Controller };
++constexpr const char* kWhoInConfig[] = {"none", "pointer", "controller"};
++
 +constexpr uint32_t kUpdateHearts = FOREIGN_GAME_ADDR(801DAE4C);
 +constexpr uint32_t kIsConnected = FOREIGN_GAME_ADDR(8004B3B8);
 +constexpr uint32_t kWhereItPoints = FOREIGN_GAME_ADDR(8004C760);
@@ -306,18 +282,20 @@ index 0000000..bc90114
 +// The game asks every frame where the heart is while it can be moved.
 +constexpr auto kAskedLately = std::chrono::milliseconds(250);
 +
-+std::atomic_bool& Switch() {
-+    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kMod)};
-+    return on;
++std::atomic<Who>& Chosen() {
++    static std::atomic<Who> chosen{[] {
++        const std::string saved = RuntimeConfigFile::SecondPlayer();
++        for (const Who who : {Who::Pointer, Who::Controller}) {
++            if (saved == kWhoInConfig[static_cast<size_t>(who)]) {
++                return who;
++            }
++        }
++        return Who::Nobody;
++    }()};
++    return chosen;
 +}
 +
-+std::atomic_bool& ControllerSwitch() {
-+    static std::atomic_bool on{RuntimeConfigFile::ModEnabled(kController)};
-+    return on;
-+}
-+
-+bool Enabled() { return Switch().load(std::memory_order_relaxed); }
-+bool WithController() { return ControllerSwitch().load(std::memory_order_relaxed); }
++bool PlayedBy(Who who) { return Chosen().load(std::memory_order_relaxed) == who; }
 +
 +struct Heart {
 +    bool shown = false;
@@ -328,7 +306,7 @@ index 0000000..bc90114
 +Heart g_heart;            // of this frame
 +bool g_updating = false;  // 0x801DAE4C is running
 +std::array<bool, kPlayers> g_askedToLook{};  // it asked where each player points, to look for who is under the heart
-+bool g_playing = false;   // the mod is on, and the player is walking around: there is a place for the heart
++bool g_playing = false;   // somebody plays them, and the first player is walking around: there is a place for the heart
 +std::atomic<Clock::rep> g_askedAt{0};  // when the game last wanted to know where the second player points then
 +
 +bool AskedLately() {
@@ -415,7 +393,7 @@ index 0000000..bc90114
 +    if (InputBindings::InputBlocked()) {
 +        return {};  // the settings have the controls
 +    }
-+    if (WithController()) {
++    if (PlayedBy(Who::Controller)) {
 +        return FromController();
 +    }
 +    return TouchControls::Enabled() ? FromFinger() : FromMouse();
@@ -449,9 +427,6 @@ index 0000000..bc90114
 +
 +} // namespace
 +
-+void SetEnabled(bool on) { Switch().store(on, std::memory_order_relaxed); }
-+void SetWithController(bool on) { ControllerSwitch().store(on, std::memory_order_relaxed); }
-+
 +bool IsHeart(float x, float y) {
 +    for (uint32_t i = 0; i < kHeartCount; ++i) {
 +        const uint32_t heart = kHearts + i * kHeartSize;
@@ -464,14 +439,14 @@ index 0000000..bc90114
 +}
 +
 +bool FollowsTheFinger() {
-+    return Enabled() && !WithController() && AskedLately();
++    return PlayedBy(Who::Pointer) && AskedLately();
 +}
 +
 +bool IsPressOfA(bool held, float x, float y, bool finger) {
 +    static bool s_held = false, s_moved = false;
 +    static float s_x = 0.0f, s_y = 0.0f;
 +    static Clock::time_point s_since{}, s_tapUntil{};
-+    if (!Enabled() || WithController()) {
++    if (!PlayedBy(Who::Pointer)) {
 +        return held;
 +    }
 +    const auto now = Clock::now();
@@ -494,7 +469,7 @@ index 0000000..bc90114
 +}
 +
 +bool TakesPort(uint32_t port) {
-+    if (!Enabled() || !WithController()) {
++    if (!PlayedBy(Who::Controller)) {
 +        return false;
 +    }
 +    // The last one of those connected, when there is more than one.
@@ -516,12 +491,35 @@ index 0000000..bc90114
 +    g_pad.at = Clock::now();
 +}
 +
++void DrawSettings() {
++    const bool touch = TouchControls::Enabled();
++    const char* const names[] = {"Nobody", touch ? "A finger" : "The mouse", "The second controller"};
++    static_assert(std::size(names) == std::size(kWhoInConfig));
++    int chosen = static_cast<int>(Chosen().load(std::memory_order_relaxed));
++    ImGui::SeparatorText("Second player");
++    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 13.0f);
++    if (ImGui::Combo("moves the \"2P\" heart", &chosen, names, static_cast<int>(std::size(names)))) {
++        Chosen().store(static_cast<Who>(chosen), std::memory_order_relaxed);
++        RuntimeConfigFile::SetSecondPlayer(kWhoInConfig[chosen]);
++    }
++    ImGui::PushTextWrapPos(0.0f);
++    ImGui::TextDisabled("As with a second Wii Remote: rub people and animals with the heart, over and over them, and "
++                        "they like you a little more.");
++    if (PlayedBy(Who::Pointer)) {
++        ImGui::TextDisabled(touch ? "A tap is A as always." : "A click that stays still is A as always.");
++    } else if (PlayedBy(Who::Controller)) {
++        ImGui::TextDisabled("With two controllers connected, the last one in the list above moves it with its left "
++                            "stick, and does nothing else.");
++    }
++    ImGui::PopTextWrapPos();
++}
++
 +} // namespace SecondPlayer
 +
 +// 0x801DAE4C: the other players' hearts, once a frame.
 +extern "C" void AnimalParadeUpdateHearts(CpuContext* ctx) {
 +    using namespace SecondPlayer;
-+    g_playing = Enabled() && WalkingAround(ctx);
++    g_playing = !PlayedBy(Who::Nobody) && WalkingAround(ctx);
 +    g_heart = g_playing ? Now() : Heart{};
 +    g_askedToLook.fill(false);
 +    g_updating = true;
@@ -573,16 +571,16 @@ index 0000000..bc90114
 +    }
 +}
 +FOREIGN_GAME_WRAPPER(RBIEE9, 8004C760, AnimalParadeControllerPoints);
-diff --git a/runtime/src/hle/game_mods/second_player.h b/runtime/src/hle/game_mods/second_player.h
+diff --git a/runtime/src/hle/input/second_player.h b/runtime/src/hle/input/second_player.h
 new file mode 100644
-index 0000000..43a8a81
+index 0000000..54bc642
 --- /dev/null
-+++ b/runtime/src/hle/game_mods/second_player.h
-@@ -0,0 +1,27 @@
++++ b/runtime/src/hle/input/second_player.h
+@@ -0,0 +1,30 @@
 +#pragma once
 +
-+// The second player's heart (second_player.cpp, the mod "second_player_heart"): what the rest of the runtime
-+// has to know of it, to leave it the finger or the controller that moves it.
++// The second player's heart ([controller] second_player; second_player.cpp): what the rest of the runtime has to know
++// of it, to leave it the finger or the controller that moves it.
 +
 +#include <cstdint>
 +
@@ -605,16 +603,19 @@ index 0000000..43a8a81
 +bool TakesPort(uint32_t port);
 +void GiveController(const PADStatus& status);
 +
++// Its part of F10 > Controller settings: who plays the second player.
++void DrawSettings();
++
 +} // namespace SecondPlayer
 diff --git a/runtime/src/hle/input/touch_controls.cpp b/runtime/src/hle/input/touch_controls.cpp
-index 17bc0c9..5849a82 100644
+index 17bc0c9..d872ffc 100644
 --- a/runtime/src/hle/input/touch_controls.cpp
 +++ b/runtime/src/hle/input/touch_controls.cpp
 @@ -24,6 +24,7 @@
  
  #include "hle/input/touch_controls.h"
  
-+#include "hle/game_mods/second_player.h"
++#include "hle/input/second_player.h"
  #include "runtime_config.h"
  
  #include <SDL3/SDL_gamepad.h>
@@ -739,3 +740,26 @@ index 17bc0c9..5849a82 100644
          return;
      }
  
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 8ae0d01..f2ba41c 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -1,6 +1,7 @@
+ #include "settings_overlay.h"
+ 
+ #include "hle/gx/gx_frame_trace.h"
++#include "hle/input/second_player.h"
+ #include "hle/input/touch_controls.h"
+ #include "guest_abi/guest_region.h"
+ #include "gx_worker.h"
+@@ -1225,6 +1226,10 @@ void DrawControllerSettings() {
+         DrawKeyboardSettings(port);
+     }
+ 
++    if (GuestRegion::IsForeignGame()) {
++        SecondPlayer::DrawSettings();
++    }
++
+     ImGui::Spacing();
+     controller_mapping_wizard::DrawSetupList();
+     DrawWiiRemoteSetup();

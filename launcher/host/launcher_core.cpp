@@ -260,6 +260,9 @@ const Option kOptions[] = {
     {"wiiRemotes", "controller", "wii_remotes", Option::Bool, "false"},
     {"wiiAutoPair", "controller", "wii_auto_pair", Option::Bool, "true"},
     {"wiiSensorBar", "controller", "wii_sensor_bar", Option::Text, "below"},
+    // Who plays the second player: "none", "pointer" (the mouse, or a finger) or "controller"
+    // (hle/input/second_player.cpp).
+    {"secondPlayer", "controller", "second_player", Option::Text, "none"},
     // The on-screen controller (Android): "auto" shows it on a touch screen and hides it while a
     // controller is in use, "true" always, "false" never (hle/input/touch_controls.h).
     {"touchControls", "input", "touch_controls", Option::Text, "auto"},
@@ -610,7 +613,7 @@ void ResetControls() {
 const char* const kMods[] = {"romance_any_gender",   "no_button_prompts",
                               "fast_area_change",     "skip_startup_logos",
                               "faster_actions",       "faster_walking",         "free_camera",
-                              "second_screen_menu",   "second_player_heart",    "save_state_buttons",
+                              "second_screen_menu",   "save_state_buttons",
                               "cheat_infinite_stamina", "cheat_infinite_money", "cheat_infinite_lumber",
                               "cheat_infinite_stone", "cheat_infinite_feed", "cheat_stop_time",
                               "cheat_villager_affection", "cheat_animal_affection", "cheat_breed_any",
@@ -632,7 +635,7 @@ bool ModSettingAllowed(const std::string& name, int value) {
 // Settings that are a yes or no, in a line of their own in [mods] (true or false); the page knows
 // what each is while its line is missing.
 // ultra_fast_area_change is the setting of fast_area_change: with it on Yes, the old music stops at once.
-const char* const kModYesNo[] = {"free_camera_talk", "ultra_fast_area_change", "second_player_heart_controller"};
+const char* const kModYesNo[] = {"free_camera_talk", "ultra_fast_area_change"};
 // "no_place_sign" was a mod of its own until 0.2.8 and is now part of "fast_area_change": its line,
 // when it says true, still turns that one on, and goes away when the player switches it.
 constexpr const char* kOldNoPlaceSign = "no_place_sign";

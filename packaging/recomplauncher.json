@@ -390,6 +390,35 @@
       }
     },
     {
+      "id": "second_player",
+      "label": "Second player (\"2P\" heart)",
+      "help": "As with a second Wii Remote in the original: rub people and animals with a red heart, over and over them, and they like your character a little more. The mouse or, on a touch screen, a finger moves it (a click or a tap that stays still is A as always), or the left stick of a second controller, which then does nothing else. Also in the game's F10 menu, under Controller settings.",
+      "group": "Controls",
+      "choices": [
+        {
+          "label": "Nobody",
+          "set": {
+            "controller/second_player": "\"none\""
+          }
+        },
+        {
+          "label": "Mouse or finger",
+          "set": {
+            "controller/second_player": "\"pointer\""
+          }
+        },
+        {
+          "label": "Second controller",
+          "set": {
+            "controller/second_player": "\"controller\""
+          }
+        }
+      ],
+      "defaults": {
+        "controller/second_player": "\"none\""
+      }
+    },
+    {
       "id": "romance_any_gender",
       "label": "Romance for everyone",
       "help": "Any bachelor or bachelorette can fall in love with you and marry you, boy or girl.",
@@ -799,37 +828,6 @@
       ],
       "defaults": {
         "mods/second_screen_menu": "false"
-      }
-    },
-    {
-      "id": "second_player_heart",
-      "label": "Second player's heart",
-      "help": "The heart that a second Wii Remote moved in the original (\"2P\"): rub people and animals with it, over and over them, and they like you a little more. It follows the mouse or, on a touch screen, a finger; or the left stick of a second controller, which then does not move your character. A click or a tap that stays still is A as always. Also in the game's F10 menu.",
-      "group": "Mods",
-      "choices": [
-        {
-          "label": "Off",
-          "set": {
-            "mods/second_player_heart": "false"
-          }
-        },
-        {
-          "label": "Mouse or finger",
-          "set": {
-            "mods/second_player_heart": "true",
-            "mods/second_player_heart_controller": "false"
-          }
-        },
-        {
-          "label": "Second controller",
-          "set": {
-            "mods/second_player_heart": "true",
-            "mods/second_player_heart_controller": "true"
-          }
-        }
-      ],
-      "defaults": {
-        "mods/second_player_heart": "false"
       }
     },
     {
