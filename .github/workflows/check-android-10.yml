@@ -1,0 +1,130 @@
+name: Check the app on Android 10
+
+# Opens the app in an emulated Android 10, the oldest one it installs on: the launcher with its page, and the
+# game's screen with a stand-in for the game (tests/android10), which asks Android for what the game asks and
+# is not the same there. No game data is involved. The emulator is a computer's (x86-64), so the app is made
+# for that here; the players' is for ARM64.
+#
+# Abre la app en un Android 10 emulado, el más viejo en el que se instala: el launcher con su página, y la
+# pantalla del juego con una suplente (tests/android10). Aquí no hay datos del juego.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [android-10]
+    paths: ['.github/workflows/check-android-10.yml', 'tests/android10/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WIICOMPILED_URL: https://github.com/patchzyy/wiicompiled.git
+  WIICOMPILED_COMMIT: 46a53daf26f000ec8aa12d89dc55b4ac25cf0859
+  SDL_TAG: release-3.4.10
+  NDK_VERSION: 29.0.14206865
+  BUILD_TOOLS_VERSION: 34.0.0
+
+jobs:
+  android-10:
+    name: The launcher and the game's screen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install the NDK, the emulator and Android 10
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS_VERSION" "platforms;android-34" "platform-tools" "emulator" \
+            "system-images;android-29;default;x86_64" > /dev/null
+          echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-34/android.jar" >> "$GITHUB_ENV"
+          sudo apt-get update > /dev/null && sudo apt-get install -y ninja-build python3-pil > /dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      # The two files of the runtime that Android 10 needs, out of their patch, aurora's Java code and SDL.
+      - name: Get what the stand-in is made of
+        run: |
+          git init -q "$RUNNER_TEMP/pieces"
+          git -C "$RUNNER_TEMP/pieces" apply --include='runtime/src/platform/shared_memory.cpp' \
+            --include='runtime/include/platform/shared_memory.h' --include='runtime/src/platform/android_wait_clock.cpp' \
+            "$GITHUB_WORKSPACE/patches/wiicompiled/runtime-android-10.patch"
+          find "$RUNNER_TEMP/pieces/runtime" -type f
+          git init -q "$RUNNER_TEMP/wc"
+          git -C "$RUNNER_TEMP/wc" remote add origin "$WIICOMPILED_URL"
+          git -C "$RUNNER_TEMP/wc" fetch -q --depth 1 origin "$WIICOMPILED_COMMIT"
+          git -C "$RUNNER_TEMP/wc" checkout -q --detach FETCH_HEAD
+          git -C "$RUNNER_TEMP/wc" submodule update -q --init --depth 1 aurora-main
+          test -f "$RUNNER_TEMP/wc/aurora-main/platforms/android/java/dev/encounter/aurora/AuroraSurface.java"
+          git clone -q --depth 1 --branch "$SDL_TAG" https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/sdl"
+
+      - name: Compile the stand-in and the launcher for the emulator
+        run: |
+          cmake -S tests/android10 -B "$RUNNER_TEMP/standin" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=x86_64 \
+            -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
+            -DRUNTIME="$RUNNER_TEMP/pieces/runtime" -DSDL_SOURCE="$RUNNER_TEMP/sdl" > /dev/null
+          cmake --build "$RUNNER_TEMP/standin" --target main | tail -n 3
+          mkdir -p "$RUNNER_TEMP/apk/lib/x86_64" "$RUNNER_TEMP/apk/assets"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang++" -std=c++17 -O2 \
+            "-DLAUNCHER_VERSION=\"$(tr -d '[:space:]' < VERSION)\"" -shared -fPIC -static-libstdc++ -s -Wl,--no-undefined \
+            -o "$RUNNER_TEMP/apk/lib/x86_64/liblauncher.so" launcher/host/launcher_core.cpp launcher/host/launcher_android.cpp
+
+      - name: Make the app
+        run: |
+          shell="$RUNNER_TEMP/shell"
+          mkdir -p "$shell/classes" "$shell/dex" "$RUNNER_TEMP/game"
+          find "$RUNNER_TEMP/sdl/android-project/app/src/main/java" "$RUNNER_TEMP/wc/aurora-main/platforms/android/java" \
+            android/java -name '*.java' > "$shell/sources.txt"
+          javac -source 1.8 -target 1.8 -Xlint:-options -encoding UTF-8 -bootclasspath "$ANDROID_JAR" \
+            -d "$shell/classes" "@$shell/sources.txt"
+          "$BUILD_TOOLS/d8" --release --min-api 29 --lib "$ANDROID_JAR" --output "$shell/dex" $(find "$shell/classes" -name '*.class')
+          sed -e "s/@VERSION_CODE@/1/" -e "s/@VERSION_NAME@/test/" android/AndroidManifest.xml > "$shell/AndroidManifest.xml"
+          "$BUILD_TOOLS/aapt2" compile --dir android/res -o "$shell/res.zip"
+          "$BUILD_TOOLS/aapt2" link -o "$shell/shell.apk" -I "$ANDROID_JAR" --manifest "$shell/AndroidManifest.xml" "$shell/res.zip"
+          (cd "$shell/dex" && zip -q "$shell/shell.apk" classes.dex)
+          cp -R launcher/web "$RUNNER_TEMP/apk/assets/launcher"
+          (cd "$RUNNER_TEMP/apk" && zip -qrD "$shell/shell.apk" lib assets)
+          echo test > "$RUNNER_TEMP/game/dsp_coef.bin"
+          dotnet run --project tools/ApkPack -c Release -- --shell "$shell/shell.apk" --lib "x86_64=$RUNNER_TEMP/standin/libmain.so" \
+            --assets "$RUNNER_TEMP/game" --key "$RUNNER_TEMP/key.pfx" --out "$RUNNER_TEMP/app.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 29 "$RUNNER_TEMP/app.apk" | head -n 5
+
+      - name: Start Android 10
+        run: |
+          # avdmanager and the emulator look for it in different places on GitHub's machines unless told.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n android10 -k "system-images;android-29;default;x86_64" -d pixel_2
+          nohup "$ANDROID_HOME/emulator/emulator" -avd android10 -no-window -gpu swiftshader_indirect -no-snapshot -no-audio \
+            -no-boot-anim -accel on -memory 3072 > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          emulator=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          for _ in $(seq 1 140); do
+            [[ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" == 1 ]] && break
+            kill -0 "$emulator" 2> /dev/null || break
+            sleep 3
+          done
+          tail -n 15 "$RUNNER_TEMP/emulator.txt"
+          test "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Open the app
+        run: bash tests/android10/run.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/out"
