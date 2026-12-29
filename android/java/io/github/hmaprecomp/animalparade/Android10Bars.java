@@ -2,12 +2,13 @@
 // another way to hide them and to know whether they are out, which is the one the rest of the app uses; this
 // is the one that came before, for the devices that stayed on Android 10.
 //
-// The first to have the app run on Android 10 was julptk111, in a fork of this repository.
+// julptk111 had adapted the app to Android 10 before, in a fork of this repository, and hiding the bars this
+// way comes from there.
 //
 // Las barras de Android (la del reloj y la de atrás, inicio y recientes) en Android 10. Android 11 trajo otra
 // forma de esconderlas y de saber si están a la vista, que es la que usa el resto de la app; esta es la de
-// antes, para los aparatos que se quedaron en Android 10. El primero en hacer correr la app en Android 10 fue
-// julptk111, en una copia (fork) de este repositorio.
+// antes, para los aparatos que se quedaron en Android 10. julptk111 ya había adaptado la app a Android 10 en
+// una copia (fork) de este repositorio, y de ahí viene esconderlas así.
 
 package io.github.hmaprecomp.animalparade;
 

@@ -9,7 +9,7 @@ computer version: it has no game in it. It works with the Windows (x64) package 
 
 What the device needs
 ---------------------
-- 64-bit Android 11 or newer (arm64-v8a) with Vulkan 1.1. This includes a Nintendo Switch with
+- 64-bit Android 10 or newer (arm64-v8a) with Vulkan 1.1. This includes a Nintendo Switch with
   switchroot Android. A recent phone or tablet works best; the game is heavy for older ones.
 - About 6 GB free: 5 for your disc's files and 1 for the app.
 
@@ -67,7 +67,7 @@ versión de computadora: no trae el juego. Funciona con el paquete de Windows (x
 
 Lo que necesita el dispositivo
 ------------------------------
-- Android 11 o más nuevo de 64 bits (arm64-v8a) con Vulkan 1.1. Incluye una Nintendo Switch con
+- Android 10 o más nuevo de 64 bits (arm64-v8a) con Vulkan 1.1. Incluye una Nintendo Switch con
   switchroot Android. Funciona mejor en un teléfono o tableta reciente; el juego es pesado para los
   más viejos.
 - Unos 6 GB libres: 5 para los archivos de tu disco y 1 para la app.

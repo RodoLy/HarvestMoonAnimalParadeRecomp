@@ -251,7 +251,7 @@ Apple (`xcode-select --install`). Los pasos están en [packaging/unix/README.txt
 ## Jugar en Android
 
 1. En [Releases](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/releases), descarga el
-   APK (`HarvestMoonAnimalParade-v0.5.0-android.apk`) e instálalo. Android 11 o más nuevo, de 64 bits, con
+   APK (`HarvestMoonAnimalParade-v0.5.0-android.apk`) e instálalo. Android 10 o más nuevo, de 64 bits, con
    Vulkan; una Nintendo Switch con switchroot Android cuenta.
 2. Ábrelo: empieza con el mismo launcher que en la computadora (ajustes, mods, trucos y packs de
    texturas), que se usa tocando la pantalla o con un control. **Elegir el disco** pide la imagen de
@@ -287,7 +287,7 @@ Con dos pantallas, como en la AYN Thor, la mochila y el mapa pueden quedarse abi
 Cómo se hace el APK a partir de un disco está en
 [packaging/android/README-Android.txt](packaging/android/README-Android.txt) y
 [android/README.md](android/README.md). La versión de Android todavía no se ha probado en muchos
-dispositivos.
+dispositivos, y en Android 10 solo en un emulador y sin el juego.
 
 ### El launcher
 
@@ -340,6 +340,11 @@ vuelve al primero. Un driver de gráficos nuevo también lo vuelve a probar.
 **La imagen se ve borrosa o de baja resolución.** El juego empieza a los 480p de la Wii, como el
 original. Sube la *Resolución* en Opciones del launcher (o en *F10 > Graphics*): 1080p, 1440p o
 4K, según tu pantalla, o *La de la ventana* para que coincida con la ventana.
+
+**El juego va lento en mi celular.** Deja apagados la interpolación de cuadros y el antialiasing, como
+vienen. Si sigue lento, elige *360p* en *Resolución* del launcher (*0.75x* en F10): dibuja poco más de la
+mitad de los puntos del original, así que se ve más borroso y le pesa menos al chip gráfico. Si la
+velocidad no cambia, es el procesador el que no alcanza, y ningún ajuste ayuda con eso.
 
 **El contador de FPS dice 30.** El juego corre a 30 cuadros por segundo, como en la Wii. Activa
 *Frame interpolation* en F10 para ver el doble, el cuádruple o el séxtuple.
