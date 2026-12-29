@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the app (with the game's stand-in) in the emulator that is running, goes through its launcher's tabs,
-# opens its list of files, where the disc is chosen, and then the game's screen, and says how it went. Pictures
+# opens the list of files where the disc is chosen, and then the game's screen, and says how it went. Pictures
 # of all that go to OUT, and also to the log as text (base64).
 #
 # Usage: run.sh APP.apk OUT
@@ -62,17 +62,21 @@ for tab in options mods cheats controls; do
 done
 adb shell input tap 1764 141
 sleep 2
+# "Choose the disc", and then the button of the screen that explains it.
 adb shell input tap 1672 343
 sleep 6
 picture disc
-adb shell dumpsys activity activities | grep -E "mResumedActivity|ResumedActivity:" | head -n 2
-adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q "documentsui"
-check $? "its list of files opens, to choose the disc"
+adb shell input tap 540 665
+sleep 6
+picture files
+adb shell dumpsys activity activities | grep "ResumedActivity" | grep -q "documentsui"
+check $? "Android's list of files opens, to choose the disc"
 adb shell input keyevent KEYCODE_BACK
 sleep 3
-[[ -n "$(adb shell pidof "$package" | tr -d '\r')" ]]
-check $? "the app is still there after closing the list"
-picture back
+adb shell input keyevent KEYCODE_BACK
+sleep 5
+adb shell dumpsys activity activities | grep "ResumedActivity" | grep -q "$package/.LauncherActivity"
+check $? "back in the launcher after closing it"
 adb logcat -d -v brief -s AndroidRuntime:E chromium:* AnimalParade:* | tail -n 40
 adb logcat -d -s AndroidRuntime:E | grep -q "$package"
 [[ $? -ne 0 ]]
