@@ -20,7 +20,7 @@ code, so the app is put together there from their disc. The pieces:
 | `tools/ApkPack/` | Puts the compiled game (`libmain.so`) and its files into the shell and signs the app (APK Signature Scheme v2), with no Java or Android SDK on the player's computer. |
 | `packaging/android/` | The add-on: `build-android.ps1`/`.cmd` (Windows), `build-android.sh` (Linux), the CMake flags, the NDK pruning, its README. |
 | `.github/workflows/package-android.yml` | Builds the shell and the add-ons, and checks them (Android's `apksigner` and `zipalign` on an app ApkPack made; the runtime and aurora compiled with the add-on's own NDK, offline). |
-| `.github/workflows/check-android-10.yml`, `tests/android10/` | Opens the app in an emulated Android 10, which nobody here has a phone with: the launcher's tabs, the list of files where the disc is chosen, and the game's screen with a stand-in for the game that asks Android for what is not the same there. Its log has pictures of all that. |
+| `.github/workflows/check-android-10.yml`, `tests/android10/` | Opens the app in an emulated Android 10, which nobody here has a phone with: the launcher's tabs, the list of files where the disc is chosen, and the game's screen with a stand-in for the game that asks Android for what is not the same there. The same app then goes through an Android 13, where that is done in the newer way. Its log has pictures of all that. |
 
 The runtime side is in `patches/wiicompiled/foreign-game-addresses.patch`: CMake accepts the NDK
 (`MKW_PLATFORM_ANDROID`, the game becomes `libmain.so` with 16 KB pages), `main.cpp` exports
@@ -89,7 +89,8 @@ código del juego, así que la app se arma ahí desde su disco.
 - `.github/workflows/check-android-10.yml` y `tests/android10/`: abren la app en un Android 10
   emulado, porque aquí nadie tiene un teléfono con él: las pestañas del launcher, la lista de archivos
   donde se elige el disco, y la pantalla del juego con una suplente que le pide a Android lo que ahí
-  es distinto. En su registro quedan imágenes de todo eso.
+  es distinto. La misma app pasa también por un Android 13, donde eso se hace de la forma nueva. En su
+  registro quedan imágenes de todo eso.
 
 La parte del runtime está en `patches/wiicompiled/foreign-game-addresses.patch`: CMake acepta el
 NDK, el juego es `libmain.so`, `main.cpp` exporta `SDL_main`, `runtime_config.h` lee

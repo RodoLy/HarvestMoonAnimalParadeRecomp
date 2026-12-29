@@ -2,11 +2,13 @@ name: Check the app on Android 10
 
 # Opens the app in an emulated Android 10, the oldest one it installs on: the launcher with its page, and the
 # game's screen with a stand-in for the game (tests/android10), which asks Android for what the game asks and
-# is not the same there. No game data is involved. The emulator is a computer's (x86-64), so the app is made
-# for that here; the players' is for ARM64.
+# is not the same there. The same app also goes through an Android 13, where most of that is done in the newer
+# way. No game data is involved. The emulator is a computer's (x86-64), so the app is made for that here; the
+# players' is for ARM64.
 #
 # Abre la app en un Android 10 emulado, el más viejo en el que se instala: el launcher con su página, y la
-# pantalla del juego con una suplente (tests/android10). Aquí no hay datos del juego.
+# pantalla del juego con una suplente (tests/android10). La misma app pasa también por un Android 13, donde
+# casi todo eso se hace de la forma nueva. Aquí no hay datos del juego.
 
 on:
   workflow_dispatch:
@@ -29,10 +31,16 @@ env:
   BUILD_TOOLS_VERSION: 34.0.0
 
 jobs:
-  android-10:
-    name: The launcher and the game's screen
+  app:
+    name: The launcher and the game's screen on Android ${{ matrix.android.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        android:
+          - { name: "10", api: 29 }
+          - { name: "13", api: 33 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,11 +55,11 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Install the NDK, the emulator and Android 10
+      - name: Install the NDK, the emulator and Android ${{ matrix.android.name }}
         run: |
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS_VERSION" "platforms;android-34" "platform-tools" "emulator" \
-            "system-images;android-29;default;x86_64" > /dev/null
+            "system-images;android-${{ matrix.android.api }};default;x86_64" > /dev/null
           echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION" >> "$GITHUB_ENV"
           echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-34/android.jar" >> "$GITHUB_ENV"
@@ -107,13 +115,13 @@ jobs:
             --assets "$RUNNER_TEMP/game" --key "$RUNNER_TEMP/key.pfx" --out "$RUNNER_TEMP/app.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 29 "$RUNNER_TEMP/app.apk" | head -n 5
 
-      - name: Start Android 10
+      - name: Start Android ${{ matrix.android.name }}
         run: |
           # avdmanager and the emulator look for it in different places on GitHub's machines unless told.
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n android10 -k "system-images;android-29;default;x86_64" -d pixel_2
-          nohup "$ANDROID_HOME/emulator/emulator" -avd android10 -no-window -gpu swiftshader_indirect -no-snapshot -no-audio \
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n device -k "system-images;android-${{ matrix.android.api }};default;x86_64" -d pixel_2
+          nohup "$ANDROID_HOME/emulator/emulator" -avd device -no-window -gpu swiftshader_indirect -no-snapshot -no-audio \
             -no-boot-anim -accel on -memory 3072 > "$RUNNER_TEMP/emulator.txt" 2>&1 &
           emulator=$!
           adb="$ANDROID_HOME/platform-tools/adb"

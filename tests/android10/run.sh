@@ -33,6 +33,23 @@ print('END PICTURE', sys.argv[2])
 PY
 }
 
+# A finger on the button that says $1, wherever it is.
+press() {
+    adb shell uiautomator dump /sdcard/screen.xml > /dev/null
+    local at
+    at=$(adb exec-out cat /sdcard/screen.xml | python3 -c '
+import re, sys
+for thing in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    if re.search(r"text=\"%s\"" % re.escape(sys.argv[1]), thing, re.I):
+        left, top, right, bottom = map(int, re.findall(r"\d+", re.search(r"bounds=\"([^\"]*)\"", thing).group(1)))
+        print((left + right) // 2, (top + bottom) // 2)
+        break
+' "$1")
+    [[ -n "$at" ]] || { echo "there is no button that says: $1"; return 1; }
+    # shellcheck disable=SC2086
+    adb shell input tap $at
+}
+
 say "the device"
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb shell getprop ro.build.version.release
@@ -66,7 +83,7 @@ sleep 2
 adb shell input tap 1672 343
 sleep 6
 picture disc
-adb shell input tap 540 665
+press "Choose your disc image"
 sleep 6
 picture files
 adb shell dumpsys activity activities | grep "ResumedActivity" | grep -q "documentsui"
