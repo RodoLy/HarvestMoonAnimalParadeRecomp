@@ -1070,6 +1070,39 @@ function renderMods(list, sel) {
 
 // The "What's new" window now on the page (its version and language), or ''.
 let shownWhatsNew = '';
+// A WebView that was never updated, like the one some Android 10 devices still have (Chrome 74), leaves
+// the gaps of a grid but not those of a flex box, and the things in a row stick together. There, each
+// thing gets the gap as a margin.
+const FLEX_GAPS = (() => {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:absolute;display:flex;flex-direction:column;row-gap:1px';
+  box.append(document.createElement('div'), document.createElement('div'));
+  document.body.append(box);
+  const works = box.scrollHeight === 1;
+  box.remove();
+  return works;
+})();
+
+function gapsAsMargins() {
+  for (const box of document.querySelectorAll('[style*="gap:"]')) {
+    const style = getComputedStyle(box), column = style.flexDirection === 'column';
+    if (!style.display.includes('flex')) continue;
+    const side = column ? 'marginTop' : 'marginLeft', gap = parseFloat(column ? style.rowGap : style.columnGap);
+    let first = true;
+    for (const item of box.childNodes) {
+      if (item.nodeType === Node.TEXT_NODE && item.data.trim()) first = false;
+      if (item.nodeType !== Node.ELEMENT_NODE) continue;
+      const own = getComputedStyle(item);
+      if (own.display === 'none' || own.position === 'absolute') continue;
+      if (!first && !item.dataset.spaced && item.style[side] !== 'auto') {
+        item.style[side] = parseFloat(own[side]) + gap + 'px';
+        item.dataset.spaced = 'yes';
+      }
+      first = false;
+    }
+  }
+}
+
 function render() {
   uid = 0;
   const w = t(), tab = state.tab, list = rows();
@@ -1130,6 +1163,7 @@ function render() {
   const whatsNewKey = state.whatsNew ? state.whatsNew.version + '|' + state.lang : '';
   if (whatsNewKey !== shownWhatsNew) { shownWhatsNew = whatsNewKey; $('whatsNew').innerHTML = whatsNewKey ? whatsNewWindow() : ''; }
   $('whatsNew').style.display = state.whatsNew ? 'block' : 'none';
+  if (!FLEX_GAPS) gapsAsMargins();
   applyScroll(false);
   blinkEyes($('stage'));
 
@@ -1563,7 +1597,7 @@ function inlineMarkdown(text) {
 function whatsNewWindow() {
   const w = t(), items = newsItems(state.whatsNew.notes || '', state.lang);
   const pets = ['cow', 'sheep', 'chicken', 'duck', 'chick'];
-  return '<div class="abs" style="inset:0;background:rgba(58,31,8,.55)"></div>' +
+  return '<div class="abs" style="left:0;top:0;right:0;bottom:0;background:rgba(58,31,8,.55)"></div>' +
     '<div class="abs" style="left:190px;top:70px;width:900px;height:560px;box-sizing:border-box;border-radius:22px;background:#a8d830;border:5px solid #3f7d14;box-shadow:0 10px 0 rgba(58,31,8,.35);padding:12px;animation:apRise .5s cubic-bezier(.3,.7,.3,1) both">' +
       '<div style="width:100%;height:100%;box-sizing:border-box;border-radius:14px;background:#fbf8d2;border:3px solid #dff29a;display:flex;flex-direction:column;padding:22px 34px 20px">' +
         '<div style="display:flex;align-items:center;gap:18px">' +
