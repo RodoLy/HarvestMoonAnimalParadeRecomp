@@ -222,8 +222,8 @@ const OPTS = [
     values: { es: ['Desactivada', '60 FPS', '120 FPS', '180 FPS'], en: ['Off', '60 FPS', '120 FPS', '180 FPS'] }, settings: [0, 60, 120, 180],
     hint: { es: 'El juego corre a 30 FPS; esto muestra más cuadros, sin cambiar su velocidad. 120 y 180 piden una pantalla de esos Hz. Con el disco europeo a 50 Hz son 25, y aquí 50, 100 y 150.', en: 'The game runs at 30 FPS; this shows more frames, without changing its speed. 120 and 180 take a screen of that many Hz. With the European disc at 50 Hz it is 25, and here 50, 100 and 150.' } },
   { key: 'resolution', es: 'Resolución', en: 'Resolution',
-    values: { es: ['Original (480p)', 'La de la ventana', '720p', '960p', '1080p', '1440p', '4K'], en: ['Original (480p)', 'The window\'s', '720p', '960p', '1080p', '1440p', '4K'] }, settings: [1, 0, 1.5, 2, 2.5, 3, 5],
-    hint: { es: 'Más resolución se ve más nítido y pide más a la tarjeta gráfica.', en: 'More resolution looks sharper and asks more of the graphics card.' } },
+    values: { es: ['Original (480p)', '360p', 'La de la ventana', '720p', '960p', '1080p', '1440p', '4K'], en: ['Original (480p)', '360p', 'The window\'s', '720p', '960p', '1080p', '1440p', '4K'] }, settings: [1, 0.75, 0, 1.5, 2, 2.5, 3, 5],
+    hint: { es: 'Más resolución se ve más nítido y pide más a la tarjeta gráfica. 360p se ve más borroso que el original: es para un aparato que no alcanza a dibujarlo completo a buena velocidad.', en: 'More resolution looks sharper and asks more of the graphics card. 360p looks blurrier than the original: it is for a device that cannot draw all of it fast enough.' } },
   { key: 'antialiasing', es: 'Antialiasing (MSAA)', en: 'Anti-aliasing (MSAA)',
     values: { es: ['Desactivado', '4x'], en: ['Off', '4x'] }, settings: [1, 4],
     hint: { es: 'Suaviza los bordes dentados de los modelos. Pide más a la tarjeta gráfica, sobre todo con mucha resolución. Se aplica al abrir el juego.',
@@ -838,7 +838,7 @@ function escape() {
 
 const $ = (id) => document.getElementById(id);
 const TONES = { on: '#2f7d12', off: '#a08a4a', value: '#4a2c12', warning: '#c25a00' };
-const glow = (chosen) => chosen ? '<div style="position:absolute;inset:0;border-radius:6px;background:#ffec94;animation:apPulse 1.2s ease-in-out infinite"></div>' : '';
+const glow = (chosen) => chosen ? '<div style="position:absolute;left:0;top:0;right:0;bottom:0;border-radius:6px;background:#ffec94;animation:apPulse 1.2s ease-in-out infinite"></div>' : '';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // The new version, as the Game tab's first and biggest row: what it is, from which version to which,
