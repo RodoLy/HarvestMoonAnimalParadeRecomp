@@ -13,6 +13,11 @@ pytestmark = pytest.mark.skipif(shutil.which("javac") is None, reason="needs a J
 
 # What ScreenRate uses of Android and SDL, with just enough behind it.
 PRETENDED = {
+    "android/os/Build.java": """package android.os;
+public class Build {
+    public static class VERSION { public static int SDK_INT = 34; }
+    public static class VERSION_CODES { public static final int R = 30; }
+}""",
     "android/os/Looper.java": """package android.os;
 public class Looper { public static Looper getMainLooper() { return null; } }""",
     "android/os/Handler.java": """package android.os;
@@ -163,6 +168,9 @@ public class Try {
         chosen = 0; look(); look(); show("turned off");
         chosen = 120; look(); look(); newSurface();
         chosen = 60; look(); look(); show("60 again with a new surface");
+        android.os.Build.VERSION.SDK_INT = 29;
+        newSurface(); chosen = 120; look(); look(); show("120 chosen on Android 10");
+        android.os.Build.VERSION.SDK_INT = 34;
         rate.pause();
         System.out.println("paused: " + (Handler.last.next == null));
         rate.resume(); Display.Mode was = display.now; display.now = null;
@@ -231,6 +239,10 @@ def test_asks_again_for_a_new_surface(said):
 def test_takes_the_wish_back(said):
     assert after(said, "turned off").startswith("surface 0 (2), mode 0")
     assert after(said, "60 again with a new surface").startswith("surface 0 (1), mode 0")
+
+
+def test_android_10_only_has_the_screens_mode(said):
+    assert after(said, "120 chosen on Android 10").startswith("surface 0 (0), mode 2, SDL 120")
 
 
 def test_stops_while_the_game_is_away(said):
