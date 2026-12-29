@@ -173,8 +173,10 @@ final class SecondScreen {
         if (insets == null) {
             return;
         }
-        boolean clock = insets.isVisible(WindowInsets.Type.statusBars());
-        boolean buttons = insets.isVisible(WindowInsets.Type.navigationBars());
+        boolean clock = Android10Bars.NEEDED ? Android10Bars.clock(insets)
+                : insets.isVisible(WindowInsets.Type.statusBars());
+        boolean buttons = Android10Bars.NEEDED ? Android10Bars.buttons(insets)
+                : insets.isVisible(WindowInsets.Type.navigationBars());
         if (!clock && !buttons) {
             if (barsSeen > 0) {
                 WholeScreen.note("Second screen: Android's bars are gone");
@@ -191,7 +193,8 @@ final class SecondScreen {
             SecondScreenBackdrop.open(activity, presentation.getDisplay().getDisplayId());
         } else if (barsSeen == BARS_STAY) {
             WholeScreen.note("Second screen: they stay, so the picture goes in the room they leave");
-            presentation.makeRoom(insets.getInsets(WindowInsets.Type.systemBars()));
+            presentation.makeRoom(Android10Bars.NEEDED ? Android10Bars.room(insets)
+                    : insets.getInsets(WindowInsets.Type.systemBars()));
         }
     }
 

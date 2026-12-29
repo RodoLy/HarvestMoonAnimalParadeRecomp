@@ -246,6 +246,12 @@ try {
     }
 
     if ($Rebuild -and (Test-Path -LiteralPath $build)) { Remove-Item -LiteralPath $build -Recurse -Force }
+    # What an add-on from before v0.5.1 compiled is for Android 11 and up, and its libraries are not here any more.
+    $cache = Join-Path $build 'CMakeCache.txt'
+    if ((Test-Path -LiteralPath $cache -PathType Leaf) -and
+        -not (Select-String -LiteralPath $cache -Pattern '^ANDROID_PLATFORM:[A-Z]*=android-29' -Quiet)) {
+        Remove-Item -LiteralPath $build -Recurse -Force
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $build 'CMakeCache.txt') -PathType Leaf)) {
         Write-Step 'Configuring the Android build' 'Configurando la compilación de Android'
         # The dependencies' sources come with the add-on (Android\BuildWorkspace\Dependencies), so
@@ -254,7 +260,7 @@ try {
             '-S', (Join-Path $workspace 'runtime'), '-B', $build, '-G', 'Ninja',
             "-DCMAKE_MAKE_PROGRAM=$ninja",
             "-DCMAKE_TOOLCHAIN_FILE=$(Join-Path $ndk 'build\cmake\android.toolchain.cmake')",
-            '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-30', '-DANDROID_STL=c++_static',
+            '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-29', '-DANDROID_STL=c++_static',
             '-DCMAKE_BUILD_TYPE=Release',
             "-DFETCHCONTENT_BASE_DIR=$(Join-Path $workspace 'Dependencies')", '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
             "-DMKW_ANDROID_NOD_DIR=$(Join-Path $android 'nod')",

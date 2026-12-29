@@ -12,7 +12,7 @@
     android:versionName="@VERSION_NAME@"
     android:installLocation="auto">
 
-    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
 
     <!-- The picture is drawn with Vulkan 1.1; a device without it cannot run the game. -->
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="false" />

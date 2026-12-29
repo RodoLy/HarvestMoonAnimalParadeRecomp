@@ -16,6 +16,7 @@
 package io.github.hmaprecomp.animalparade;
 
 import android.app.Activity;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -156,6 +157,7 @@ final class ScreenRate {
     private void ask(Display.Mode mode, float chosen) {
         // Android can be told in two ways, and both are used because devices differ in the one they heed: how many
         // pictures a second this surface shows, and which mode the screen should be in while this window is in front.
+        // Android 10 only has the second one.
         float rate = mode != null ? mode.getRefreshRate() : 0f;
         int id = mode != null ? mode.getModeId() : 0;
         Surface surface = game.getHolder().getSurface();
@@ -164,7 +166,9 @@ final class ScreenRate {
             return;
         }
         asked = rate;
-        surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        }
         window.preferredDisplayModeId = id;
         activity.getWindow().setAttributes(window);
         WholeScreen.note(mode != null

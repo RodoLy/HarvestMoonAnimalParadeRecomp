@@ -161,6 +161,10 @@ else
 fi
 
 [[ "$rebuild" -eq 1 ]] && rm -rf "$build"
+# What an add-on from before v0.5.1 compiled is for Android 11 and up, and its libraries are not here any more.
+if [[ -f "$build/CMakeCache.txt" ]] && ! grep -q '^ANDROID_PLATFORM:[A-Z]*=android-29' "$build/CMakeCache.txt"; then
+    rm -rf "$build"
+fi
 if [[ ! -f "$build/CMakeCache.txt" ]]; then
     step 'Configuring the Android build' 'Configurando la compilación de Android'
     # The dependencies' sources come with the add-on, so nothing is downloaded.
@@ -168,7 +172,7 @@ if [[ ! -f "$build/CMakeCache.txt" ]]; then
     "$cmake" -S "$workspace/runtime" -B "$build" -G Ninja \
         -DCMAKE_MAKE_PROGRAM="$ninja" \
         -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-        -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DANDROID_STL=c++_static \
+        -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
         -DCMAKE_BUILD_TYPE=Release \
         -DFETCHCONTENT_BASE_DIR="$workspace/Dependencies" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
         -DMKW_ANDROID_NOD_DIR="$android/nod" \

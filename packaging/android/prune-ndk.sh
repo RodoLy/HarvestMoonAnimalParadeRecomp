@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Copies the parts of an Android NDK that build-android needs, for 64-bit ARM and Android 11
-# (API 30), into a new folder: the compiler, the linker and the archiver, the C and C++ headers and
+# Copies the parts of an Android NDK that build-android needs, for 64-bit ARM and Android 10
+# (API 29), into a new folder: the compiler, the linker and the archiver, the C and C++ headers and
 # libraries for that one target, and the CMake toolchain file. The debugger, the other processors,
 # the other API levels, Python and the sources stay out (about a fifth of the NDK is kept).
 #
-# Copia del NDK de Android solo lo que build-android usa, para ARM de 64 bits y Android 11.
+# Copia del NDK de Android solo lo que build-android usa, para ARM de 64 bits y Android 10.
 #
 # Usage: prune-ndk.sh NDK_DIR OUT_DIR HOST_TAG   (HOST_TAG: windows-x86_64 or linux-x86_64)
 set -euo pipefail
 ndk=$1
 out=$2
 host=$3
-api=30
+api=29
 
 [[ -f "$ndk/build/cmake/android.toolchain.cmake" ]] || { echo "prune-ndk.sh: $ndk is not an NDK" >&2; exit 1; }
 rm -rf "$out"
@@ -44,7 +44,7 @@ find "$prebuilt/lib/clang" -path '*/lib/linux/*' \( -name '*i686*' -o -name '*x8
     -o -name '*armhf*' -o -name '*riscv64*' -o -name '*san*' -o -name '*scudo*' -o -name 'arm' -o -name 'i386' \
     -o -name 'x86_64' -o -name 'riscv64' \) -prune -exec rm -rf {} +
 
-# The C library and the C++ library for aarch64-linux-android at API 30 only.
+# The C library and the C++ library for aarch64-linux-android at API 29 only.
 sysroot=$prebuilt/sysroot/usr/lib
 for triple in arm-linux-androideabi i686-linux-android x86_64-linux-android riscv64-linux-android; do
     rm -rf "${sysroot:?}/$triple"

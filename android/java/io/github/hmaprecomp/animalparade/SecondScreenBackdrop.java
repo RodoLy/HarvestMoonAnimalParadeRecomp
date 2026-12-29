@@ -76,8 +76,9 @@ public final class SecondScreenBackdrop extends Activity {
             return;
         }
         current = this;
-        getWindow().getAttributes().layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        getWindow().getAttributes().layoutInDisplayCutoutMode = Android10Bars.NEEDED
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         View black = new View(this);
         black.setBackgroundColor(Color.BLACK);
         setContentView(black);
@@ -116,6 +117,10 @@ public final class SecondScreenBackdrop extends Activity {
     }
 
     private void hideBars() {
+        if (Android10Bars.NEEDED) {
+            Android10Bars.hide(getWindow());
+            return;
+        }
         WindowInsetsController bars = getWindow().getInsetsController();
         if (bars != null) {
             bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
