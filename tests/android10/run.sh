@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs the app (with the game's stand-in) in the emulator that is running, opens its launcher and then the
-# game's screen, and says how it went. Pictures of both go to OUT, and also to the log as text (base64).
+# Installs the app (with the game's stand-in) in the emulator that is running, goes through its launcher's tabs,
+# opens its list of files, where the disc is chosen, and then the game's screen, and says how it went. Pictures
+# of all that go to OUT, and also to the log as text (base64).
 #
 # Usage: run.sh APP.apk OUT
 set -uo pipefail
@@ -39,9 +40,8 @@ adb shell getprop ro.product.cpu.abilist
 adb shell dumpsys package com.android.webview com.google.android.webview | grep -m 2 versionName
 adb shell settings put global window_animation_scale 0
 adb shell settings put system screen_off_timeout 1800000
-# A second display of the shape of an AYN Thor's, which Android draws in a window over the first.
-adb shell settings put global overlay_display_devices 1240x1080/320
-sleep 3
+# Android's own message the first time an app fills the screen, which would be over the pictures.
+adb shell settings put secure immersive_mode_confirmations confirmed
 
 say "installing"
 adb install -r "$apk"
@@ -54,12 +54,34 @@ sleep 25
 [[ -n "$(adb shell pidof "$package" | tr -d '\r')" ]]
 check $? "the launcher is open"
 picture launcher
+# The arrow at the right of the tabs goes to the next one; it is always at the same place.
+for tab in options mods cheats controls; do
+    adb shell input tap 1764 141
+    sleep 3
+    picture "$tab"
+done
+adb shell input tap 1764 141
+sleep 2
+adb shell input tap 1672 343
+sleep 6
+picture disc
+adb shell dumpsys activity activities | grep -E "mResumedActivity|ResumedActivity:" | head -n 2
+adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q "documentsui"
+check $? "its list of files opens, to choose the disc"
+adb shell input keyevent KEYCODE_BACK
+sleep 3
+[[ -n "$(adb shell pidof "$package" | tr -d '\r')" ]]
+check $? "the app is still there after closing the list"
+picture back
 adb logcat -d -v brief -s AndroidRuntime:E chromium:* AnimalParade:* | tail -n 40
 adb logcat -d -s AndroidRuntime:E | grep -q "$package"
 [[ $? -ne 0 ]]
 check $? "nothing of the launcher's stopped"
 
 say "the game's screen"
+# A second display of the shape of an AYN Thor's, which Android draws in a window over the first.
+adb shell settings put global overlay_display_devices 1240x1080/320
+sleep 3
 adb logcat -c
 adb shell am start -W -n "$package/.GameActivity"
 sleep 10
