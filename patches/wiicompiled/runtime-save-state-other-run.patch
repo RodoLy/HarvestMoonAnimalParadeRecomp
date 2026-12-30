@@ -1,0 +1,22 @@
+diff --git a/runtime/src/save_states.cpp b/runtime/src/save_states.cpp
+index 597c40e..fc9d907 100644
+--- a/runtime/src/save_states.cpp
++++ b/runtime/src/save_states.cpp
+@@ -603,7 +603,16 @@ public:
+                 return value;
+             }
+             if (entry.oldAnchor != 0) {
+-                const uint64_t moved = value - entry.oldAnchor + entry.newAnchor;
++                uint64_t moved = value - entry.oldAnchor + entry.newAnchor;
++                // How far the ends of this stack are from the anchor changes from one run to the next: above
++                // it are the program's arguments and its environment, and a gap that Linux makes of a random
++                // size. What is in use is near the anchor. A word that would go past an end is about that
++                // end (something asked where the stack begins, and kept it), so it goes with it.
++                if (moved < entry.newLow || value == entry.oldLow) {
++                    moved = entry.newLow + (value - entry.oldLow);
++                } else if (moved >= entry.newHigh) {
++                    moved = entry.newHigh - (entry.oldHigh - value);
++                }
+                 if (moved < entry.newLow || moved >= entry.newHigh) {
+                     if (missing_.empty()) {
+                         missing_ = "a thread's stack";

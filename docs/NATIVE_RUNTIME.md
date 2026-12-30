@@ -484,6 +484,10 @@ explícita en lugar de tramos:
   que el personaje deja, para ir leyendo la siguiente, y con ella se iba el pueblo del fondo
   (issue #13). Con la cámara libre, la siguiente se lee ya con la pantalla negra
   ([FREE_CAMERA.md](FREE_CAMERA.md)).
+- `patches/wiicompiled/runtime-save-state-other-run.patch`: en Linux, un estado guardado la
+  vez pasada que se abrió el juego a veces no cargaba («it needs a thread's stack as it was
+  then»), según el hueco al azar que Linux deja en la pila del programa. Al estado le quedaba
+  apuntado dónde empieza esa pila, y ahora eso se pasa a donde empieza la de ahora.
 - `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
   (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
   una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
@@ -1759,6 +1763,10 @@ instead of stretches:
   the player leaves, to start reading the next one, and the town in the background went with
   it (issue #13). With the free camera, the next one is read once the screen is black
   ([FREE_CAMERA.md](FREE_CAMERA.md)).
+- `patches/wiicompiled/runtime-save-state-other-run.patch`: on Linux, a state saved the last
+  time the game was open sometimes did not load ("it needs a thread's stack as it was then"),
+  depending on the random gap that Linux leaves in the program's stack. The state had kept
+  where that stack begins, and now that goes to where the present one does.
 - `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
   (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
   (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the
