@@ -479,6 +479,11 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-save-state-picture-shape.patch`: con la imagen ancha, un
   estado guardado con la ventana de una forma y cargado con la de otra se quedaba con la
   de antes, estirado. Ahora el estado guarda qué proporción pidió cada cámara.
+- `patches/wiicompiled/runtime-next-area.patch`: con la cámara libre, lo que está lejos se
+  queda hasta que la pantalla se pone negra. A medio camino entre dos zonas el juego tira la
+  que el personaje deja, para ir leyendo la siguiente, y con ella se iba el pueblo del fondo
+  (issue #13). Con la cámara libre, la siguiente se lee ya con la pantalla negra
+  ([FREE_CAMERA.md](FREE_CAMERA.md)).
 - `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
   (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
   una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
@@ -1749,6 +1754,11 @@ instead of stretches:
 - `patches/wiicompiled/runtime-save-state-picture-shape.patch`: with the wide picture, a
   state saved with the window in one shape and loaded with it in another stayed in the old
   one, stretched. Now the state keeps which aspect each camera asked for.
+- `patches/wiicompiled/runtime-next-area.patch`: with the free camera, what is far away
+  stays until the screen goes black. Halfway between two areas the game throws away the one
+  the player leaves, to start reading the next one, and the town in the background went with
+  it (issue #13). With the free camera, the next one is read once the screen is black
+  ([FREE_CAMERA.md](FREE_CAMERA.md)).
 - `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
   (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
   (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the

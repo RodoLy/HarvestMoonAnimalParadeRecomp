@@ -1,0 +1,88 @@
+diff --git a/runtime/include/free_camera.h b/runtime/include/free_camera.h
+index 3d9919b..3462b2f 100644
+--- a/runtime/include/free_camera.h
++++ b/runtime/include/free_camera.h
+@@ -3,6 +3,9 @@
+ // The free camera mod (hle/game_mods/free_camera.cpp), for the rest of the port.
+ namespace FreeCamera {
+ 
++// Whether the mod is on.
++bool Enabled();
++
+ // Whether the picture is seen from the player's own camera, turned with the right stick, and not from
+ // the game's.
+ bool Showing();
+diff --git a/runtime/src/hle/game_mods/free_camera.cpp b/runtime/src/hle/game_mods/free_camera.cpp
+index 3665de9..4a384fa 100644
+--- a/runtime/src/hle/game_mods/free_camera.cpp
++++ b/runtime/src/hle/game_mods/free_camera.cpp
+@@ -154,11 +154,6 @@ constexpr uint32_t kIntoTalk = 3;              // 3 into a talk, 4 in it, 5 out
+ constexpr uint32_t kOutOfTalk = 5;
+ constexpr auto kAfterTalk = std::chrono::milliseconds(500);
+ 
+-bool Enabled() {
+-    static const bool enabled = RuntimeConfigFile::ModEnabled("free_camera");
+-    return enabled;
+-}
+-
+ // "free_camera_talk": the game's camera while talking. On unless its line says false.
+ bool GameCameraInTalks() {
+     static const bool on = [] {
+@@ -691,6 +686,11 @@ void TimeTalk() {
+ 
+ } // namespace
+ 
++bool Enabled() {
++    static const bool enabled = RuntimeConfigFile::ModEnabled("free_camera");
++    return enabled;
++}
++
+ bool Showing() {
+     return Enabled() && g_orbit.taken;
+ }
+diff --git a/runtime/src/hle/game_mods/next_area.cpp b/runtime/src/hle/game_mods/next_area.cpp
+new file mode 100644
+index 0000000..45c18d2
+--- /dev/null
++++ b/runtime/src/hle/game_mods/next_area.cpp
+@@ -0,0 +1,40 @@
++// Harvest Moon: Animal Parade: with the free camera, what is far away stays there until the screen goes
++// black.
++//
++// The outdoors is made of areas. Only one of the large ones (the farm, the town, the fields) is in memory
++// at a time, with the paths that lead out of it. What it shows of its neighbors in the distance is a model
++// of its own: seen from the farm, the town at the end of the path belongs to the farm.
++//
++// Every frame, 0x801220EC looks at what kind of ground the player is on. Halfway down a path there is a
++// stretch of kind 4: there the game throws away the area the player comes from, to make room for the next
++// one, and reads it (0x801250FC), but keeps it out of the picture (0x8023CF68). Farther on comes kind 3:
++// the screen goes black, the sign with the area's name comes up, and the player is there. A disc took
++// seconds to read, and this way nobody waited for it. But from one stretch to the other neither area is
++// there: on the way to the town, the town went away, and the sea with it (issue 13). The game's own
++// cameras look down at the player and never show it, not even in a wide picture.
++//
++// The free camera does. So with it the first stretch does nothing: the area the player comes from stays,
++// with all it shows, until the screen is black, and the next one is read then, as when the player comes
++// out of a house. From a disk that takes a moment, and the sign lasts longer.
++
++#include "free_camera.h"
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "hle_stubs.h"
++
++// 0x801250FC (r3 the kind of area, 0 the outdoors; r4 which one): throws away the area the player comes
++// from and starts to read this one.
++extern "C" void AnimalParadeReadNextArea(CpuContext* ctx) {
++    if (!FreeCamera::Enabled()) {
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(801250FC))(ctx);
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 801250FC, AnimalParadeReadNextArea);
++
++// 0x8023CF68 (r3 0), right after it: what is being read waits, out of the picture.
++extern "C" void AnimalParadeHoldNextArea(CpuContext* ctx) {
++    if (!FreeCamera::Enabled()) {
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8023CF68))(ctx);
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8023CF68, AnimalParadeHoldNextArea);

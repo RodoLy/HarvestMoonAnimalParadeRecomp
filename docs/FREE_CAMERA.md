@@ -70,6 +70,12 @@ What was learned building it:
   helped looking toward the sun but, together with this, washed the ground out looking straight
   down, and was taken out. A try before that (leaving out the lights' specular highlights) did
   nothing: the game has none.
+- What is far away: the town seen from the farm is a model that belongs to the farm. Halfway down the
+  path the game throws the farm away, to make room for the town, and does not show the town until the
+  screen has gone black (0x801250FC and 0x8023CF68, when the ground under the player is of kind 4;
+  0x801220EC looks at it every frame). The game's cameras look down and never show it, but a turned one
+  saw the town and the sea go away. With the mod on nothing is thrown away there: the farm stays until
+  the screen is black, and the town is read then (`next_area.cpp`).
 - Talks: with its setting "The game's camera in talks" (`free_camera_talk` in `[mods]`, on unless
   it says false), talking with someone shows the game's own camera, as in the original game, and the
   player's camera comes back where it was when the talk ends. The game's camera system keeps what
@@ -213,6 +219,12 @@ Lo que se aprendió al hacerlo:
   textura 30 para cada modelo; ayudaba mirando hacia el sol, pero junto con esto lavaba el suelo
   mirando directo hacia abajo, y se quitó. Un intento anterior (quitar los brillos especulares de
   las luces) no hizo nada: el juego no tiene.
+- Lo que está lejos: el pueblo que se ve desde la granja es un modelo de la propia granja. A medio
+  camino el juego tira la granja, para hacerle lugar al pueblo, y no muestra el pueblo hasta que la
+  pantalla se puso negra (0x801250FC y 0x8023CF68, cuando el suelo bajo el personaje es del tipo 4;
+  0x801220EC lo mira cada cuadro). Las cámaras del juego miran hacia abajo y nunca lo enseñan, pero una
+  girada veía desaparecer el pueblo y el mar. Con el mod activado ahí no se tira nada: la granja se
+  queda hasta que la pantalla está negra, y el pueblo se lee entonces (`next_area.cpp`).
 - Pláticas: con su ajuste "Al hablar, la cámara del juego" (`free_camera_talk` en `[mods]`,
   encendido salvo que diga false), al hablar con alguien se ve la cámara del propio juego, como en
   el original, y al terminar la plática la cámara del jugador vuelve a donde estaba. El sistema de
