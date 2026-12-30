@@ -1,0 +1,19 @@
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 09032ff..95139a9 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1456,6 +1456,14 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+         }
+         requiredFeatures.push_back(feature);
+       }
++      // Bind groups are made on two threads: the one that records the frame (gfx/resource_cache.cpp) and the
++      // render worker (the EFB copies, the picture shown). Under Direct3D 12, Dawn keeps the samplers of those
++      // groups in a table without a lock (its SamplerHeapCache), and on rare occasions the game stopped there
++      // with an access violation in webgpu_dawn.dll. With this feature Dawn takes its device's lock in every
++      // call but the encoding ones. Its Vulkan makes bind groups without that table.
++      if (feature == wgpu::FeatureName::ImplicitDeviceSynchronization && backend == wgpu::BackendType::D3D12) {
++        requiredFeatures.push_back(feature);
++      }
+ #ifdef TRACY_ENABLE
+       if (feature == wgpu::FeatureName::TimestampQuery) {
+         requiredFeatures.push_back(feature);

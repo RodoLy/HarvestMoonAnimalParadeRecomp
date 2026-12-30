@@ -374,6 +374,14 @@ explícita en lugar de tramos:
   renderer, y «Try it again» borra lo anotado. No detecta un renderer que
   dibuja mal sin fallar (el mundo negro de Adreno, el parpadeo de PowerVR): para
   esos sigue la lista de GPUs de arriba.
+- `patches/wiicompiled/aurora-d3d12-threads.patch`: con Direct3D 12 el juego se cerraba, muy
+  rara vez, con un acceso inválido dentro de `webgpu_dawn.dll` (una vez en unos 180 arranques
+  de la laptop de pruebas). Los «bind groups», que dicen con qué texturas y filtros se dibuja,
+  los hacen dos hilos: el que graba el cuadro y el que lo manda a la tarjeta. Dawn guarda los
+  filtros de Direct3D 12 en una tabla sin candado (`SamplerHeapCache`), y si los dos llegaban a
+  la vez, uno leía memoria que el otro acababa de soltar. Ahora se le pide a Dawn que ponga su
+  candado en cada llamada menos en las de grabar (`ImplicitDeviceSynchronization`), y solo con
+  Direct3D 12: Vulkan no tiene esa tabla. Esa laptop siguió a 60 FPS con tiempo de sobra.
 - `patches/wiicompiled/aurora-slow-frame-causes.patch` y
   `patches/wiicompiled/runtime-slow-frame-causes.patch` dicen en qué se fue el
   tiempo de cada cuadro lento. El aviso `[frame-watch] ... slow frame` (un
@@ -1656,6 +1664,15 @@ instead of stretches:
   again" clears what was written down. It cannot see a renderer that draws
   wrong without failing (Adreno's black world, PowerVR's flashing): those still
   need the GPU list above.
+- `patches/wiicompiled/aurora-d3d12-threads.patch`: with Direct3D 12 the game stopped, very
+  rarely, with an access violation in `webgpu_dawn.dll` (once in about 180 starts of the laptop
+  used for testing). The bind groups, which say with which textures and filters something is
+  drawn, are made by two threads: the one that records the frame and the one that hands it to
+  the graphics card. Dawn keeps Direct3D 12's filters in a table without a lock
+  (`SamplerHeapCache`), and when both got there at once, one read memory that the other had just
+  let go. Now Dawn is asked to take its lock in every call but the recording ones
+  (`ImplicitDeviceSynchronization`), and only with Direct3D 12: Vulkan has no such table. That
+  laptop stayed at 60 FPS with time to spare.
 - `patches/wiicompiled/aurora-slow-frame-causes.patch` and
   `patches/wiicompiled/runtime-slow-frame-causes.patch` tell what each slow
   frame spent its time on. The `[frame-watch] ... slow frame` note (a frame
