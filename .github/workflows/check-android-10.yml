@@ -12,9 +12,6 @@ name: Check the app on Android 10
 
 on:
   workflow_dispatch:
-  push:
-    branches: [android-10]
-    paths: ['.github/workflows/check-android-10.yml', 'tests/android10/**']
 
 permissions:
   contents: read
