@@ -111,6 +111,26 @@ jobs:
             --assets "$RUNNER_TEMP/game" --key "$RUNNER_TEMP/key.pfx" --out "$RUNNER_TEMP/app.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 29 "$RUNNER_TEMP/app.apk" | head -n 5
 
+      # The same with the app's code of the main branch, to see what is different.
+      - name: Make the app as it was
+        run: |
+          git fetch -q --depth 1 origin main
+          mkdir -p "$RUNNER_TEMP/old" && git archive FETCH_HEAD android | tar -x -C "$RUNNER_TEMP/old"
+          shell="$RUNNER_TEMP/shell-old"
+          mkdir -p "$shell/classes" "$shell/dex"
+          find "$RUNNER_TEMP/sdl/android-project/app/src/main/java" "$RUNNER_TEMP/wc/aurora-main/platforms/android/java" \
+            "$RUNNER_TEMP/old/android/java" -name '*.java' > "$shell/sources.txt"
+          javac -source 1.8 -target 1.8 -Xlint:-options -encoding UTF-8 -bootclasspath "$ANDROID_JAR" \
+            -d "$shell/classes" "@$shell/sources.txt"
+          "$BUILD_TOOLS/d8" --release --min-api 29 --lib "$ANDROID_JAR" --output "$shell/dex" $(find "$shell/classes" -name '*.class')
+          sed -e "s/@VERSION_CODE@/1/" -e "s/@VERSION_NAME@/test/" "$RUNNER_TEMP/old/android/AndroidManifest.xml" > "$shell/AndroidManifest.xml"
+          "$BUILD_TOOLS/aapt2" compile --dir "$RUNNER_TEMP/old/android/res" -o "$shell/res.zip"
+          "$BUILD_TOOLS/aapt2" link -o "$shell/shell.apk" -I "$ANDROID_JAR" --manifest "$shell/AndroidManifest.xml" "$shell/res.zip"
+          (cd "$shell/dex" && zip -q "$shell/shell.apk" classes.dex)
+          (cd "$RUNNER_TEMP/apk" && zip -qrD "$shell/shell.apk" lib assets)
+          dotnet run --project tools/ApkPack -c Release -- --shell "$shell/shell.apk" --lib "x86_64=$RUNNER_TEMP/standin/libmain.so" \
+            --assets "$RUNNER_TEMP/game" --key "$RUNNER_TEMP/key.pfx" --out "$RUNNER_TEMP/app-old.apk"
+
       - name: Start Android ${{ matrix.android.name }}
         run: |
           # avdmanager and the emulator look for it in different places on GitHub's machines unless told.
@@ -131,4 +151,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Open the app
-        run: bash tests/android10/second_screen_bars.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/out" now
+        run: |
+          bash tests/android10/second_screen_bars.sh "$RUNNER_TEMP/app-old.apk" "$RUNNER_TEMP/out" old-flat flat
+          bash tests/android10/second_screen_bars.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/out" new-flat flat
+          bash tests/android10/second_screen_bars.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/out" new

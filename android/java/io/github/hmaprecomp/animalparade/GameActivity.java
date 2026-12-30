@@ -99,6 +99,10 @@ public class GameActivity extends SDLActivity {
         if (hasFocus && wholeScreen != null) {
             wholeScreen.look();
         }
+        if (!hasFocus && SecondScreenBackdrop.hasFocus()) {
+            // It is still the game's: what is behind the second screen's picture has it.
+            nativeFocusChanged(true);
+        }
     }
 
     @Override

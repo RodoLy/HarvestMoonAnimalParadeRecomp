@@ -8,14 +8,18 @@
 // they are, and neither the launcher nor the F10 menu lists the mod (hasOther, nativeOtherDisplay).
 //
 // If Android's bars are over that display (an AYN Thor's lower screen has back and home), an activity of the
-// game's goes behind the picture to have them hidden (SecondScreenBackdrop.java). If they stay all the
-// same, the picture goes in the room they leave. The game's log says so.
+// game's goes behind the picture to have them hidden (SecondScreenBackdrop.java), and asks again for as long
+// as they are out. But that device brings them out on its own now and then, over the menu's buttons, which
+// then could not be touched. So where Android has those buttons the picture always ends above their place,
+// whether they are out or not (nativeSetBottomRoom), and no button of the game's is ever under one of
+// Android's. The game's log says what was done.
 //
 // La segunda pantalla: cuando el juego la quiere y hay otra pantalla, una Presentation en ella
 // donde el juego dibuja su menú, y cuyos toques van al juego. Sin otra pantalla no cambia nada, y ni el
 // launcher ni F10 muestran el mod. Si encima salen las barras de Android (atrás e inicio, en la AYN Thor),
-// una actividad del juego va detrás para ocultarlas; y si aun así se quedan, la imagen se acomoda en el
-// espacio que dejan.
+// una actividad del juego va detrás para ocultarlas, y lo vuelve a pedir mientras sigan ahí. Pero esa consola
+// las saca sola de vez en cuando, encima de los botones del menú, que entonces no se podían tocar. Por eso,
+// donde Android tiene esos botones, la imagen termina siempre arriba de su lugar, estén o no a la vista.
 
 package io.github.hmaprecomp.animalparade;
 
@@ -25,9 +29,11 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
@@ -43,16 +49,26 @@ import android.widget.FrameLayout;
 final class SecondScreen {
     private static final String TAG = "AnimalParade";
     private static final long CHECK_EVERY_MS = 500;
-    // How many looks in a row Android's bars may still be there before the picture makes room for them.
+    // While Android's bars are out they are asked to go every so many looks: often at first, and then less.
+    private static final int ASK_EVERY = 4;
+    private static final int ASK_LATER_EVERY = 20;
+    // How many looks in a row they may still be there before the picture makes room for the ones at its sides.
     private static final int BARS_STAY = 6;
-    // The game stopped this soon after something of its own opened on the other display: that is why.
+    // The game stopped this soon after something of its own opened on the other display: that is why. Once can
+    // be anything else.
     private static final long STOPPED_BY_IT_MS = 1500;
+    private static final int STOPPED_ENOUGH = 2;
+    // How tall Android makes the bar with back and home, in dp, for where it does not say.
+    private static final int BUTTONS_HEIGHT_DP = 48;
+    // An AYN Thor's lower screen has them even when Android says nothing is over it.
+    private static final boolean AYN = "AYN".equalsIgnoreCase(Build.MANUFACTURER) || "AYN".equalsIgnoreCase(Build.BRAND);
 
     // aurora/second_screen.h, through runtime/src/platform/android_second_screen.cpp.
     private static native void nativeOtherDisplay(boolean there);
     private static native boolean nativeWanted();
     private static native boolean nativeAvailable();
     private static native void nativeSetSurface(Surface surface, int width, int height);
+    private static native void nativeSetBottomRoom(int pixels);
     private static native void nativeTouch(float x, float y, int phase);
 
     private static final int DOWN = 0;
@@ -67,8 +83,9 @@ final class SecondScreen {
     private int surfaceHeight;
     private boolean running;
     private int barsSeen;
+    private int bottomRoom;
     private long backdropOpened;
-    private boolean backdropStopsGame;
+    private int backdropStops;
 
     private final Runnable check = new Runnable() {
         @Override
@@ -127,9 +144,10 @@ final class SecondScreen {
             manager.unregisterDisplayListener(displays);
         }
         running = false;
-        if (backdropOpened != 0 && SystemClock.uptimeMillis() - backdropOpened < STOPPED_BY_IT_MS) {
+        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        if (backdropOpened != 0 && SystemClock.uptimeMillis() - backdropOpened < STOPPED_BY_IT_MS
+                && power != null && power.isInteractive() && ++backdropStops == STOPPED_ENOUGH) {
             // An Android that keeps one activity going at a time. The game comes first.
-            backdropStopsGame = true;
             WholeScreen.note("Second screen: hiding Android's bars there stops the game, so they stay");
         }
         handler.removeCallbacks(check);
@@ -165,8 +183,9 @@ final class SecondScreen {
         lookAtBars();
     }
 
-    // Android's bars on that display: once they are seen, something of the game's goes behind the picture to
-    // have them hidden, and if they are still there after a while, the picture leaves them their room.
+    // Android's bars on that display: while they are out, something of the game's behind the picture asks for
+    // them to go. The picture keeps clear of the place of back and home all the time, and of the others' if they
+    // stay.
     private void lookAtBars() {
         WindowInsets insets = presentation != null
                 ? presentation.getWindow().getDecorView().getRootWindowInsets() : null;
@@ -177,7 +196,11 @@ final class SecondScreen {
                 : insets.isVisible(WindowInsets.Type.statusBars());
         boolean buttons = Android10Bars.NEEDED ? Android10Bars.buttons(insets)
                 : insets.isVisible(WindowInsets.Type.navigationBars());
-        if (!clock && !buttons) {
+        if (buttons || AYN) {
+            leaveBottomRoom(insets);
+        }
+        boolean firstLook = AYN && backdropOpened == 0;
+        if (!clock && !buttons && !firstLook) {
             if (barsSeen > 0) {
                 WholeScreen.note("Second screen: Android's bars are gone");
             }
@@ -186,15 +209,37 @@ final class SecondScreen {
             return;
         }
         ++barsSeen;
-        if (barsSeen == 1 && !backdropStopsGame) {
-            WholeScreen.note("Second screen: Android's bars are over it:" + (clock ? " the clock's" : "")
-                    + (buttons ? " the buttons'" : "") + ". Going behind the picture to hide them");
+        int every = barsSeen <= ASK_LATER_EVERY ? ASK_EVERY : ASK_LATER_EVERY;
+        if (barsSeen % every == 1 && backdropStops < STOPPED_ENOUGH) {
+            if (barsSeen == 1) {
+                WholeScreen.note("Second screen: Android's bars are over it:" + (clock ? " the clock's" : "")
+                        + (buttons ? " the buttons'" : "") + (clock || buttons ? "" : " none that Android says")
+                        + ". Going behind the picture to hide them");
+            }
             backdropOpened = SystemClock.uptimeMillis();
-            SecondScreenBackdrop.open(activity, presentation.getDisplay().getDisplayId());
-        } else if (barsSeen == BARS_STAY) {
-            WholeScreen.note("Second screen: they stay, so the picture goes in the room they leave");
-            presentation.makeRoom(Android10Bars.NEEDED ? Android10Bars.room(insets)
-                    : insets.getInsets(WindowInsets.Type.systemBars()));
+            SecondScreenBackdrop.open(activity, presentation.getDisplay().getDisplayId(), barsSeen / ASK_EVERY);
+        }
+        if (barsSeen == BARS_STAY) {
+            WholeScreen.note("Second screen: they stay, and are asked again and again to go");
+            Insets bars = Android10Bars.NEEDED ? Android10Bars.room(insets)
+                    : insets.getInsets(WindowInsets.Type.systemBars());
+            presentation.makeRoom(Insets.of(bars.left, bars.top, bars.right, 0));
+        }
+    }
+
+    // The place of back and home at the bottom edge, as tall as Android says or, where it says nothing, as it
+    // usually is. With them at a side there is nothing at the bottom.
+    private void leaveBottomRoom(WindowInsets insets) {
+        Insets place = Android10Bars.NEEDED ? Android10Bars.room(insets)
+                : insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars());
+        boolean atASide = place.bottom == 0 && (place.left > 0 || place.right > 0);
+        float density = presentation.getContext().getResources().getDisplayMetrics().density;
+        int height = atASide ? 0 : Math.max(place.bottom, Math.round(BUTTONS_HEIGHT_DP * density));
+        if (height > bottomRoom) {
+            bottomRoom = height;
+            nativeSetBottomRoom(height);
+            WholeScreen.note("Second screen: the picture ends " + height + " pixels above the bottom edge, where Android's"
+                    + " back and home go (Android says " + place.bottom + ")");
         }
     }
 
@@ -240,6 +285,7 @@ final class SecondScreen {
             presentation = null;
         }
         barsSeen = 0;
+        backdropOpened = 0;
         SecondScreenBackdrop.close();
         dropSurface();
     }
@@ -268,6 +314,8 @@ final class SecondScreen {
             // touching this one would take them from the game. Touches still come here.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                     | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            // The whole display, with the bars or without them: the picture does not change its size with them.
+            Android10Bars.fillBehind(getWindow());
             SurfaceView view = new SurfaceView(getContext());
             view.getHolder().addCallback(new SurfaceHolder.Callback() {
                 @Override

@@ -4,11 +4,14 @@
 # another app on that display) and says each time whether they are drawn, whether the app knows, and whether a
 # finger on their place reaches the game. Pictures of that display go to the log as text (base64).
 #
-# Usage: second_screen_bars.sh APP.apk OUT NAME
+# "flat" makes Android say that those buttons take up nothing, although they are drawn all the same.
+#
+# Usage: second_screen_bars.sh APP.apk OUT NAME [flat]
 set -uo pipefail
 apk=$1
 out=$2
 name=$3
+flat=${4:-}
 package=io.github.hmaprecomp.animalparade
 mkdir -p "$out"
 
@@ -38,6 +41,7 @@ state() {
     say "$name: $1"
     picture "$1"
     adb shell dumpsys window displays > "$out/displays.txt"
+    echo "    on the first display: $(tr -d '\r' < "$out/displays.txt" | sed -n '/mDisplayId=0/,/mDisplayId='"$display"'/p' | grep -m 1 mCurrentFocus | sed 's/^ *//' | cut -c1-140); $(tr -d '\r' < "$out/displays.txt" | grep -m 1 -i "TopFocusedDisplay" | sed 's/^ *//')"
     python3 - "$out/displays.txt" "$display" <<'PY'
 import re, sys
 text = open(sys.argv[1], errors='replace').read().replace('\r', '')
@@ -62,6 +66,13 @@ adb shell settings put global window_animation_scale 1
 adb shell settings put system screen_off_timeout 1800000
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell cmd overlay enable com.android.internal.systemui.navbar.threebutton
+if [[ "$flat" == flat ]]; then
+    adb shell cmd overlay fabricate --target android --name flat android:dimen/navigation_bar_height 0x05 0x1
+    adb shell cmd overlay enable --user 0 com.android.shell:flat
+else
+    adb shell cmd overlay disable --user 0 com.android.shell:flat > /dev/null 2>&1
+fi
+sleep 3
 adb install -r "$apk" > /dev/null || { echo "it does not install"; exit 1; }
 adb shell settings put global overlay_display_devices '1240x1080/320,should_show_system_decorations'
 sleep 12
@@ -74,31 +85,30 @@ state before
 adb shell am start -W -n "$package/.GameActivity" > /dev/null
 sleep 14
 state start
-finger 310 1040; finger 930 1040; finger 620 500; sleep 1
+finger 310 1040; finger 930 1040; finger 310 910; finger 620 500; sleep 1
+adb shell input keyboard keyevent 30; sleep 1
 state fingers
+adb shell input -d 0 tap 1500 800; sleep 3
+adb shell input keyboard keyevent 31; sleep 1
+finger 310 1040; sleep 1
+state main-touched
 adb shell input -d "$display" swipe 620 1072 620 760 150; sleep 1
 state swipe
-sleep 5
-state swipe-later
-finger 620 500; sleep 2
-adb shell input keyevent 223; sleep 5
-adb shell input keyevent 224; sleep 1; adb shell wm dismiss-keyguard; sleep 7
-state wake
-sleep 10
-finger 310 1040; sleep 1
-state wake-later
-adb shell pkill -f com.android.systemui; sleep 18
-state interface
 sleep 6
-finger 310 1040; sleep 1
-state interface-later
-adb shell am start --display "$display" -a android.settings.SETTINGS > /dev/null; sleep 6
+finger 310 910; sleep 1
+state swipe-later
+adb shell input keyevent 223; sleep 5
+adb shell input keyevent 224; sleep 1; adb shell wm dismiss-keyguard; sleep 9
+state wake
+adb shell pkill -f com.android.systemui; sleep 20
+finger 310 1040; finger 310 910; sleep 1
+state interface
+adb shell am start --display "$display" -a android.settings.SETTINGS > /dev/null; sleep 7
+finger 310 1040; finger 310 910; sleep 1
 state other-app
-adb shell input -d "$display" keyevent 3; sleep 6
+adb shell input -d "$display" keyevent 3; sleep 7
+finger 310 1040; finger 310 910; sleep 1
 state home
-adb shell am start -W -n "$package/.GameActivity" > /dev/null; sleep 8
-finger 310 1040; sleep 1
-state back-to-the-game
 adb shell am force-stop "$package"
 adb shell settings delete global overlay_display_devices > /dev/null
 sleep 3

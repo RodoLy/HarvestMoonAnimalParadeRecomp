@@ -48,6 +48,7 @@ constexpr auto kSecondScreenAfter = std::chrono::seconds(4);
 
 std::atomic<bool> g_secondWanted{false};
 std::atomic<ANativeWindow*> g_second{nullptr};
+std::atomic<int> g_bottomRoom{0};
 
 void Say(const char* format, ...) {
     char text[512];
@@ -56,6 +57,21 @@ void Say(const char* format, ...) {
     std::vsnprintf(text, sizeof(text), format, args);
     va_end(args);
     __android_log_write(ANDROID_LOG_INFO, "android10", text);
+}
+
+// The second screen's picture: orange with a white frame, and brown where the game leaves room for Android's buttons.
+bool PaintSecond(ANativeWindow* window) {
+    ANativeWindow_Buffer buffer{};
+    if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return false;
+    const int bottom = buffer.height - g_bottomRoom;
+    auto* line = static_cast<uint32_t*>(buffer.bits);
+    for (int y = 0; y < buffer.height; ++y, line += buffer.stride) {
+        for (int x = 0; x < buffer.width; ++x) {
+            const bool edge = x < 12 || y < 12 || x >= buffer.width - 12 || y >= bottom - 12;
+            line[x] = y >= bottom ? 0xFF204060u : edge ? 0xFFFFFFFFu : 0xFF2080F0u;
+        }
+    }
+    return ANativeWindow_unlockAndPost(window) == 0;
 }
 
 void Check(bool good, const char* what) { Say("%s: %s", good ? "ok" : "WRONG", what); }
@@ -153,6 +169,10 @@ int main(int, char**) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_FINGER_DOWN) Say("a finger at %.2f, %.2f", event.tfinger.x, event.tfinger.y);
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) Say("the game lost the focus");
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) Say("the game has the focus");
+            if (event.type == SDL_EVENT_KEY_DOWN) Say("a key: %s", SDL_GetKeyName(event.key.key));
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) Say("a button");
         }
         g_secondWanted = std::chrono::steady_clock::now() - start > kSecondScreenAfter;
         int w = 0;
@@ -218,21 +238,15 @@ JNIEXPORT void JNICALL APP(SecondScreen_nativeSetSurface)(JNIEnv* env, jclass, j
     }
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
     ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888);
-    ANativeWindow_Buffer buffer{};
-    const bool painted = ANativeWindow_lock(window, &buffer, nullptr) == 0;
-    if (painted) {
-        // Orange with a white frame, for the same reason.
-        auto* line = static_cast<uint32_t*>(buffer.bits);
-        for (int y = 0; y < buffer.height; ++y, line += buffer.stride) {
-            for (int x = 0; x < buffer.width; ++x) {
-                const bool edge = x < 12 || y < 12 || x >= buffer.width - 12 || y >= buffer.height - 12;
-                line[x] = edge ? 0xFFFFFFFFu : 0xFF2080F0u;
-            }
-        }
-        ANativeWindow_unlockAndPost(window);
-    }
+    const bool painted = PaintSecond(window);
     g_second = window;
     Say("%s: the second screen's picture, %dx%d", painted ? "ok" : "WRONG", width, height);
+}
+
+JNIEXPORT void JNICALL APP(SecondScreen_nativeSetBottomRoom)(JNIEnv*, jclass, jint pixels) {
+    g_bottomRoom = pixels;
+    Say("room for Android's buttons at the bottom: %d", pixels);
+    if (ANativeWindow* window = g_second) PaintSecond(window);
 }
 
 JNIEXPORT void JNICALL APP(SecondScreen_nativeTouch)(JNIEnv*, jclass, jfloat x, jfloat y, jint phase) {
