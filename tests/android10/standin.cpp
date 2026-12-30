@@ -24,6 +24,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <functional>
 #include <mutex>
@@ -31,10 +32,17 @@
 #include <tuple>
 
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 namespace {
-constexpr auto kRuns = std::chrono::seconds(40);
+// How long it runs; another check asks for longer (debug.standin.seconds).
+std::chrono::seconds Runs() {
+    char text[PROP_VALUE_MAX] = {};
+    const int length = __system_property_get("debug.standin.seconds", text);
+    const int seconds = length > 0 ? std::atoi(text) : 0;
+    return std::chrono::seconds(seconds > 0 ? seconds : 40);
+}
 // The second screen is asked for a little after the game's own window is up.
 constexpr auto kSecondScreenAfter = std::chrono::seconds(4);
 
@@ -140,7 +148,8 @@ int main(int, char**) {
     const auto start = std::chrono::steady_clock::now();
     int width = 0;
     int height = 0;
-    while (std::chrono::steady_clock::now() - start < kRuns) {
+    const auto runs = Runs();
+    while (std::chrono::steady_clock::now() - start < runs) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_FINGER_DOWN) Say("a finger at %.2f, %.2f", event.tfinger.x, event.tfinger.y);

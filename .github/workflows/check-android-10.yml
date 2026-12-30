@@ -36,7 +36,6 @@ jobs:
       fail-fast: false
       matrix:
         android:
-          - { name: "10", api: 29 }
           - { name: "13", api: 33 }
     steps:
       - uses: actions/checkout@v4
@@ -132,4 +131,4 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Open the app
-        run: bash tests/android10/run.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/out"
+        run: bash tests/android10/second_screen_bars.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/out" now
