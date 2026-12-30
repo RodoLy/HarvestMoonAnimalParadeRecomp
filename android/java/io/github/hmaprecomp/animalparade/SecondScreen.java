@@ -60,8 +60,8 @@ final class SecondScreen {
     private static final int STOPPED_ENOUGH = 2;
     // How tall Android makes the bar with back and home, in dp, for where it does not say.
     private static final int BUTTONS_HEIGHT_DP = 48;
-    // An AYN Thor's lower screen has them even when Android says nothing is over it.
-    private static final boolean AYN = "AYN".equalsIgnoreCase(Build.MANUFACTURER) || "AYN".equalsIgnoreCase(Build.BRAND);
+    // Its lower screen has them, whatever Android says: it draws them now and then without telling the apps.
+    private static final boolean AYN_THOR = "AYN".equalsIgnoreCase(Build.MANUFACTURER) && Build.MODEL.contains("Thor");
 
     // aurora/second_screen.h, through runtime/src/platform/android_second_screen.cpp.
     private static native void nativeOtherDisplay(boolean there);
@@ -83,7 +83,9 @@ final class SecondScreen {
     private int surfaceHeight;
     private boolean running;
     private int barsSeen;
+    // The room left at the bottom, and the display it is for.
     private int bottomRoom;
+    private int roomDisplay = Display.INVALID_DISPLAY;
     private long backdropOpened;
     private int backdropStops;
 
@@ -196,10 +198,10 @@ final class SecondScreen {
                 : insets.isVisible(WindowInsets.Type.statusBars());
         boolean buttons = Android10Bars.NEEDED ? Android10Bars.buttons(insets)
                 : insets.isVisible(WindowInsets.Type.navigationBars());
-        if (buttons || AYN) {
+        if (buttons || AYN_THOR) {
             leaveBottomRoom(insets);
         }
-        boolean firstLook = AYN && backdropOpened == 0;
+        boolean firstLook = AYN_THOR && backdropOpened == 0;
         if (!clock && !buttons && !firstLook) {
             if (barsSeen > 0) {
                 WholeScreen.note("Second screen: Android's bars are gone");
@@ -269,6 +271,11 @@ final class SecondScreen {
     }
 
     private void show(Display display) {
+        if (display.getDisplayId() != roomDisplay) {
+            roomDisplay = display.getDisplayId();
+            bottomRoom = 0;
+            nativeSetBottomRoom(0);
+        }
         try {
             presentation = new MenuPresentation(activity, display);
             presentation.show();
