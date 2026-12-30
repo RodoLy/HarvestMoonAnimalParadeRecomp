@@ -84,6 +84,16 @@ What was learned building it:
   5 comes back out. Found by comparing memory (F8) before, during and after a talk. A first try
   watched for the camera of the talk window's face, which only some talks have.
 
+Before and after v0.5.1, with the free camera and the wide picture: the path to the town, the farm and
+the town's entrance. The red boxes show what was left out (*Culling*, below, says why). The last
+picture is with a very wide window, where it showed the most.
+
+![The path to the town: before, no town and no sea; after, both](images/scenery-town.jpg)
+
+![The farm: before, part of a hill and of the forest is missing; after, nothing is](images/scenery-farm.jpg)
+
+![The town's entrance: before, a house, the stands and the parasols are missing; after, nothing is](images/scenery-town-entrance.jpg)
+
 A first try let the camera fly on its own while the player stood still; the orbit camera replaced
 it. The study from before follows.
 
@@ -233,6 +243,16 @@ Lo que se aprendió al hacerlo:
   en el campo, 3 entra a una plática, 4 la mantiene y 5 sale de ella. Se encontró comparando la
   memoria (F8) antes, durante y después de una plática. Un primer intento buscaba la cámara de la
   cara de la ventana de texto, que solo tienen algunas pláticas.
+
+Antes y después de la v0.5.1, con la cámara libre y la imagen ancha: el camino al pueblo, la granja y la
+entrada del pueblo. En los cuadros rojos está lo que faltaba (*Recorte*, más abajo, dice por qué). La
+última imagen es con una ventana muy ancha, donde más se notaba.
+
+![El camino al pueblo: antes, sin pueblo y sin mar; después, con los dos](images/scenery-town-es.jpg)
+
+![La granja: antes falta parte de un cerro y del bosque; después no falta nada](images/scenery-farm-es.jpg)
+
+![La entrada del pueblo: antes faltan una casa, los puestos y las sombrillas; después no falta nada](images/scenery-town-entrance-es.jpg)
 
 Un primer intento soltaba la cámara para volar sola mientras el personaje se quedaba quieto; la
 cámara orbital lo reemplazó. Sigue el estudio de antes.
