@@ -502,6 +502,10 @@ explícita en lugar de tramos:
   vez pasada que se abrió el juego a veces no cargaba («it needs a thread's stack as it was
   then»), según el hueco al azar que Linux deja en la pila del programa. Al estado le quedaba
   apuntado dónde empieza esa pila, y ahora eso se pasa a donde empieza la de ahora.
+- `patches/wiicompiled/runtime-crash-addresses.patch`: en Windows, cuando el juego se cierra por
+  una falla, el registro dice de dónde venía (cada llamada, como módulo y distancia dentro de él)
+  antes de abrir la ventana del error. Solo se escribía después, con nombres, y si el juego
+  terminaba con la ventana abierta no quedaba nada para buscar la causa.
 - `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
   (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
   una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
@@ -1797,6 +1801,10 @@ instead of stretches:
   time the game was open sometimes did not load ("it needs a thread's stack as it was then"),
   depending on the random gap that Linux leaves in the program's stack. The state had kept
   where that stack begins, and now that goes to where the present one does.
+- `patches/wiicompiled/runtime-crash-addresses.patch`: on Windows, when a failure stops the game,
+  the log says where it came from (each call, as a module and an offset in it) before the error's
+  window opens. It was only written afterwards, with names, and when the game ended with that
+  window open there was nothing left to look for the cause with.
 - `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
   (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
   (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the

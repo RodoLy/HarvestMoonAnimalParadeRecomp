@@ -1,0 +1,44 @@
+diff --git a/runtime/src/main.cpp b/runtime/src/main.cpp
+index eee74a9..e071288 100644
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1176,6 +1176,31 @@ LONG WINAPI UnhandledSehFilter(EXCEPTION_POINTERS* info) {
+     return ReportFatalSehAndExit(info);
+ }
+ 
++// The calls that led there, each as a module and an offset in it. Nothing is loaded or allocated for this, so
++// it reaches the log even with a damaged heap, and before the window that a player may never close (the full
++// trace, with names, comes after it).
++void ReportReturnAddresses() {
++    void* frames[40] = {};
++    const USHORT count = CaptureStackBackTrace(0, static_cast<DWORD>(std::size(frames)), frames, nullptr);
++    std::fputs("[runtime] Return addresses:", stderr);
++    for (USHORT i = 0; i < count && frames[i] != nullptr; ++i) {
++        HMODULE module = nullptr;
++        char modulePath[MAX_PATH] = {};
++        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                               static_cast<LPCSTR>(frames[i]), &module) &&
++            GetModuleFileNameA(module, modulePath, MAX_PATH) != 0) {
++            const char* name = std::strrchr(modulePath, '\\');
++            std::fprintf(stderr, " %s+0x%llX", name != nullptr ? name + 1 : modulePath,
++                         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) -
++                                                         reinterpret_cast<uintptr_t>(module)));
++        } else {
++            std::fprintf(stderr, " 0x%llX", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i])));
++        }
++    }
++    std::fputc('\n', stderr);
++    std::fflush(stderr);
++}
++
+ LONG ReportFatalSehAndExit(EXCEPTION_POINTERS* info) {
+     // Guard against re-entrancy: if we crash while reporting, don't recurse
+     static std::atomic_flag s_inCrashHandler = ATOMIC_FLAG_INIT;
+@@ -1185,6 +1210,7 @@ LONG ReportFatalSehAndExit(EXCEPTION_POINTERS* info) {
+ 
+     // Report the structured exception with detailed information
+     ReportStructuredException(info);
++    ReportReturnAddresses();
+     const auto* record = info->ExceptionRecord;
+     const DWORD code = record != nullptr ? record->ExceptionCode : 0;
+     std::ostringstream popupDetails;
