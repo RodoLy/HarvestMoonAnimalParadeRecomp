@@ -1,0 +1,74 @@
+diff --git a/runtime/src/hle/gx/gx_fifo.cpp b/runtime/src/hle/gx/gx_fifo.cpp
+index 948489b..0e2b489 100644
+--- a/runtime/src/hle/gx/gx_fifo.cpp
++++ b/runtime/src/hle/gx/gx_fifo.cpp
+@@ -1015,6 +1015,7 @@ void SaveStateWriteGx(StateWriter& out) {
+         out.U32(address);
+         out.Pod(meta);
+     }
++    WriteCameraAspectsForSaveState(out);
+ }
+ 
+ void SaveStateReadGx(StateReader& in) {
+@@ -1036,6 +1037,7 @@ void SaveStateReadGx(StateReader& in) {
+         in.Pod(texture.second);
+         textures.push_back(texture);
+     }
++    ReadCameraAspectsForSaveState(in);
+     g_hleGxState = saved;
+     // A generation the mirrors have not seen yet, so they take the restored layout.
+     g_hleGxState.vtxStateGeneration = std::max(generation, saved.vtxStateGeneration);
+diff --git a/runtime/src/hle/gx/gx_internal.h b/runtime/src/hle/gx/gx_internal.h
+index 9e358a9..d17c1e4 100644
+--- a/runtime/src/hle/gx/gx_internal.h
++++ b/runtime/src/hle/gx/gx_internal.h
+@@ -364,6 +364,11 @@ void InvalidateTexObjLoads();
+ // them (the caller holds g_texObjMutex), and building one again as the game set it up (likewise).
+ std::vector<std::pair<uint32_t, TexObjMeta>> TexObjsForSaveState();
+ void ForgetTexObjsForSaveState();
++// The cameras the wide picture widened, for save states (gx_transform.cpp).
++class StateWriter;
++class StateReader;
++void WriteCameraAspectsForSaveState(StateWriter& out);
++void ReadCameraAspectsForSaveState(StateReader& in);
+ void RestoreTexObjForSaveState(uint32_t addr, const TexObjMeta& saved);
+ 
+ // Guest GXTexObj bytes captured on the game thread; while a scope is active on a thread, texobj
+diff --git a/runtime/src/hle/gx/gx_transform.cpp b/runtime/src/hle/gx/gx_transform.cpp
+index 2eae4e0..530a781 100644
+--- a/runtime/src/hle/gx/gx_transform.cpp
++++ b/runtime/src/hle/gx/gx_transform.cpp
+@@ -5,6 +5,7 @@
+ #include "hle_stubs.h"
+ #include "aurora_events.h"
+ #include "hud_at_edges.h"
++#include "save_state_stream.h"
+ 
+ #include <cmath>
+ #include <cstdio>
+@@ -154,6 +155,25 @@ struct CameraAspect {
+ };
+ static std::unordered_map<uint32_t, CameraAspect> g_cameraAspects;
+ 
++// The cameras in a save state's memory keep the aspect they were handed out, for the window of that
++// moment. Loaded in a window of another shape, only this says which aspect each one asked for: without
++// it the picture stayed as wide as the old window, stretched over the new one.
++void WriteCameraAspectsForSaveState(StateWriter& out) {
++    out.U32(static_cast<uint32_t>(g_cameraAspects.size()));
++    for (const auto& [address, aspect] : g_cameraAspects) {
++        out.U32(address);
++        out.Pod(aspect);
++    }
++}
++
++void ReadCameraAspectsForSaveState(StateReader& in) {
++    g_cameraAspects.clear();
++    for (uint32_t count = in.U32(), i = 0; i < count && in.Ok(); ++i) {
++        const uint32_t address = in.U32();
++        in.Pod(g_cameraAspects[address]);
++    }
++}
++
+ // Writes the aspect into a field of the game's camera, but only while that field still holds the
+ // value the camera passed in: then it is that camera's field and not some other memory.
+ static void ReplaceCameraAspect(uint32_t address, float passedIn, float replacement) {

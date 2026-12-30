@@ -476,6 +476,9 @@ explícita en lugar de tramos:
   Ahora `game_mods/scenery.cpp` pregunta si la caja completa de cada pieza puede estar en
   la imagen. Con la imagen y la cámara del original el cono sigue contando, para que se
   vea lo mismo. Que era ese cono lo encontró appectedies (issue #13).
+- `patches/wiicompiled/runtime-save-state-picture-shape.patch`: con la imagen ancha, un
+  estado guardado con la ventana de una forma y cargado con la de otra se quedaba con la
+  de antes, estirado. Ahora el estado guarda qué proporción pidió cada cámara.
 - `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
   (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
   una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
@@ -1743,6 +1746,9 @@ instead of stretches:
   seen. Now `game_mods/scenery.cpp` asks whether the whole box of each piece can be in the
   picture. With the picture and the camera of the original the cone still counts, so that
   it shows the same. That it was that cone was found by appectedies (issue #13).
+- `patches/wiicompiled/runtime-save-state-picture-shape.patch`: with the wide picture, a
+  state saved with the window in one shape and loaded with it in another stayed in the old
+  one, stretched. Now the state keeps which aspect each camera asked for.
 - `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
   (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
   (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the
