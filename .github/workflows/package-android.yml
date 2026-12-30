@@ -81,7 +81,7 @@ jobs:
           cp -R third_party/RecompAchievements "$WIICOMPILED/runtime/third_party/RecompAchievements"
           # The pipelines this game uses, instead of the list WiiCompiled has for another one.
           cp packaging/pipelines/initial_pipeline_cache.db "$WIICOMPILED/runtime/assets/pipeline/initial_pipeline_cache.db"
-          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol runtime-save-states runtime-hud-at-edges runtime-android-opengles runtime-renderer-check runtime-slow-frame-causes runtime-save-state-guest-hold runtime-hud-compass-face runtime-europe runtime-wide-map runtime-more-cheats runtime-second-screen runtime-touch-controls-hide runtime-touch-menu runtime-controller-names runtime-interpolation-fps runtime-menu-stick runtime-second-screen-picked-item runtime-second-screen-mouse runtime-second-screen-throw-away runtime-second-screen-map-buttons runtime-remote-sleep runtime-second-screen-touch runtime-second-screen-field-buttons runtime-second-screen-no-blinks runtime-second-screen-throw-some runtime-android-whole-screen runtime-perf-processor runtime-touch-menu-lists runtime-perf-pictures runtime-cheats-after-saving runtime-resolution-1080p runtime-android-pipeline-list runtime-exact-width runtime-screen-rate runtime-screen-refresh runtime-mods-menu-lines runtime-second-player runtime-macos-jthread translator-yamldotnet runtime-fps-number runtime-second-screen-android runtime-menu-notices runtime-whole-scenery runtime-save-state-picture-shape runtime-next-area runtime-save-state-other-run runtime-crash-addresses; do
+          for patch in skip-calls-outside-ram foreign-game-addresses foreign-game-translator runtime-msaa runtime-nand-android runtime-android-menu runtime-discord-presence-off runtime-recomp-achievements runtime-game-mods-qol runtime-save-states runtime-hud-at-edges runtime-android-opengles runtime-renderer-check runtime-slow-frame-causes runtime-save-state-guest-hold runtime-hud-compass-face runtime-europe runtime-wide-map runtime-more-cheats runtime-second-screen runtime-touch-controls-hide runtime-touch-menu runtime-controller-names runtime-interpolation-fps runtime-menu-stick runtime-second-screen-picked-item runtime-second-screen-mouse runtime-second-screen-throw-away runtime-second-screen-map-buttons runtime-remote-sleep runtime-second-screen-touch runtime-second-screen-field-buttons runtime-second-screen-no-blinks runtime-second-screen-throw-some runtime-android-whole-screen runtime-perf-processor runtime-touch-menu-lists runtime-perf-pictures runtime-cheats-after-saving runtime-resolution-1080p runtime-android-pipeline-list runtime-exact-width runtime-screen-rate runtime-screen-refresh runtime-mods-menu-lines runtime-second-player runtime-macos-jthread translator-yamldotnet runtime-fps-number runtime-second-screen-android runtime-menu-notices runtime-android-10 runtime-resolution-360p runtime-whole-scenery runtime-save-state-picture-shape runtime-next-area runtime-save-state-other-run runtime-crash-addresses; do
             git -C "$WIICOMPILED" apply --verbose "$GITHUB_WORKSPACE/patches/wiicompiled/$patch.patch"
           done
           for patch in aurora-storage-buffer aurora-overrun-layout aurora-interpolation-30fps aurora-wide-picture aurora-thread-load aurora-readback-wait aurora-fifo-batches aurora-copy-filter aurora-wide-finite aurora-msaa-depth-copies aurora-msaa-d3d12 aurora-save-states aurora-adreno-spirv13 aurora-adreno-gles aurora-interpolation-shared-camera aurora-unplaced-controllers aurora-renderer-check aurora-slow-frame-causes aurora-replacement-memory aurora-second-screen aurora-keyboard-with-controller aurora-second-screen-fill aurora-second-screen-mouse aurora-second-screen-shapes aurora-second-screen-one-pass aurora-android-fast-cores aurora-pass-area aurora-pass-clears aurora-present-one-pass aurora-upload-once aurora-copy-formats aurora-left-out-pictures aurora-straight-copies aurora-unread-copies aurora-display-waits aurora-second-screen-size aurora-out-of-view aurora-no-idle-blending aurora-short-alpha-test aurora-hidden-sky aurora-short-vertex-reads aurora-lights-once aurora-joined-vertex-reads aurora-turned-pictures aurora-own-pipeline-list aurora-shared-corners aurora-covered-start aurora-small-uniform-blocks aurora-hidden-draws aurora-copy-values aurora-one-sided-sky-layers aurora-exact-width aurora-faded-sky-layers aurora-shared-blocks aurora-vertex-heads aurora-out-of-view-apart aurora-even-pictures aurora-gl-calls aurora-thor-vulkan aurora-second-screen-steady-shapes aurora-gl-kept aurora-late-pictures aurora-joined-pieces aurora-picture-pace aurora-screen-refresh aurora-shown-aspect aurora-d3d12-threads aurora-snapdragon-renderer; do
@@ -120,7 +120,7 @@ jobs:
           mapfile -t extra < <(grep -v '^[[:space:]]*$' packaging/android/configure-flags.txt)
           cmake -S "$WIICOMPILED/runtime" -B "$RUNNER_TEMP/android-build" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DANDROID_STL=c++_static \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$DEPS" \
             -DMKW_BUILD_PRODUCTS=OFF "${extra[@]}"
           ls "$DEPS"
@@ -132,8 +132,8 @@ jobs:
           rustup target add aarch64-linux-android
           git clone --depth 1 --branch "$NOD_VERSION" https://github.com/encounter/nod.git "$RUNNER_TEMP/nod"
           bin="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android30-clang"
-          export CC_aarch64_linux_android="$bin/aarch64-linux-android30-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android29-clang"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android29-clang"
           export AR_aarch64_linux_android="$bin/llvm-ar"
           cargo build --release --manifest-path "$RUNNER_TEMP/nod/Cargo.toml" -p nod-ffi \
             --target aarch64-linux-android --no-default-features \
@@ -154,7 +154,7 @@ jobs:
           find "$sdl_java" "$WIICOMPILED/aurora-main/platforms/android/java" android/java -name '*.java' > "$shell/sources.txt"
           javac -source 1.8 -target 1.8 -Xlint:-options -encoding UTF-8 -bootclasspath "$ANDROID_JAR" \
             -d "$shell/classes" "@$shell/sources.txt"
-          "$BUILD_TOOLS/d8" --release --min-api 30 --lib "$ANDROID_JAR" --output "$shell/dex" \
+          "$BUILD_TOOLS/d8" --release --min-api 29 --lib "$ANDROID_JAR" --output "$shell/dex" \
             $(find "$shell/classes" -name '*.class')
           # VERSION 1.2.3 with android/BUILD 4 is versionCode 1020304 and versionName "1.2.3 (4)":
           # an app rebuilt for the same version (BUILD one higher) installs over the last one and
@@ -173,7 +173,7 @@ jobs:
           # calls of it (launcher_android.cpp), as liblauncher.so, and its page (launcher/web) as
           # assets/launcher. ApkPack keeps both and adds the game next to them.
           mkdir -p "$shell/apk/lib/arm64-v8a" "$shell/apk/assets"
-          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang++" -std=c++17 -O2 \
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++" -std=c++17 -O2 \
             "-DLAUNCHER_VERSION=\"$(tr -d '[:space:]' < VERSION)\"" -ffunction-sections -fdata-sections -shared -fPIC -static-libstdc++ -s \
             -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
             -o "$shell/apk/lib/arm64-v8a/liblauncher.so" launcher/host/launcher_core.cpp launcher/host/launcher_android.cpp
@@ -188,13 +188,13 @@ jobs:
           check="$RUNNER_TEMP/apk-check"
           mkdir -p "$check/game/wii_bootstrap"
           printf 'int SDL_main(int argc, char **argv) { return 0; }\n' > "$check/main.c"
-          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang" -shared -fPIC \
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" -shared -fPIC \
             -Wl,-z,max-page-size=16384 -o "$check/libmain.so" "$check/main.c"
           echo test > "$check/game/dsp_coef.bin"
           echo test > "$check/game/wii_bootstrap/file.txt"
           dotnet run --project tools/ApkPack -c Release -- --shell "$SHELL_APK" --lib "arm64-v8a=$check/libmain.so" \
             --assets "$check/game" --key "$check/key.pfx" --out "$check/check.apk"
-          "$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 30 "$check/check.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 29 "$check/check.apk"
           "$BUILD_TOOLS/zipalign" -c -v 4 "$check/check.apk" | tail -n 3
           # The launcher stays in the app next to the game.
           unzip -l "$check/check.apk" | grep -E 'lib/arm64-v8a/(libmain|liblauncher)\.so|assets/launcher/(index\.html|launcher\.js)'
@@ -363,7 +363,7 @@ jobs:
           mapfile -t extra < <(grep -v '^[[:space:]]*$' "$ADDON/Android/configure-flags.txt" | tr -d '\r')
           cmake -S "$workspace/runtime" -B "$workspace/build-check" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ADDON/Android/ndk/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DANDROID_STL=c++_static \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
             -DFETCHCONTENT_BASE_DIR="$workspace/Dependencies" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
             -DMKW_ANDROID_NOD_DIR="$ADDON/Android/nod" -DMKW_BUILD_PRODUCTS=OFF "${extra[@]}"
@@ -382,7 +382,7 @@ jobs:
           bin="$ADDON/Android/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mapfile -t objects < <(find "$CHECK_BUILD/CMakeFiles/mkw_android_native_compile.dir" -name '*.o')
           mapfile -t archives < <(find "$CHECK_BUILD" -name '*.a')
-          "$bin/aarch64-linux-android30-clang++" -shared -o "$RUNNER_TEMP/check.so" -static-libstdc++ \
+          "$bin/aarch64-linux-android29-clang++" -shared -o "$RUNNER_TEMP/check.so" -static-libstdc++ \
             "${objects[@]}" -Wl,--start-group "${archives[@]}" -Wl,--end-group \
             -landroid -llog -ldl -lm -Wl,--no-undefined -Wl,--error-limit=0 2> "$RUNNER_TEMP/link.txt" || true
           grep -o "undefined symbol: .*" "$RUNNER_TEMP/link.txt" | sort | uniq -c | sort -rn | head -n 200

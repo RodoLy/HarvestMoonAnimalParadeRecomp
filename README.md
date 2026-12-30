@@ -247,7 +247,7 @@ desktop mode). macOS needs Apple's command line tools (`xcode-select --install`)
 ## Play on Android
 
 1. From [Releases](https://github.com/RodoLy/HarvestMoonAnimalParadeRecomp/releases), download
-   the APK (`HarvestMoonAnimalParade-v0.5.0-android.apk`) and install it. Android 11 or newer, 64-bit,
+   the APK (`HarvestMoonAnimalParade-v0.5.0-android.apk`) and install it. Android 10 or newer, 64-bit,
    with Vulkan; a Nintendo Switch with switchroot Android counts.
 2. Open it: it starts with the same launcher as on a computer (settings, mods, cheats and texture
    packs), worked by touch or with a controller. **Choose the disc** asks for your disc image (.iso,
@@ -282,7 +282,7 @@ With two screens, as on the AYN Thor, the rucksack and the map can stay open on 
 How the APK is made from a disc is in
 [packaging/android/README-Android.txt](packaging/android/README-Android.txt) and
 [android/README.md](android/README.md). The Android version has not been tried on many devices
-yet.
+yet, and on Android 10 only in an emulator and without the game.
 
 ### The launcher
 
@@ -335,6 +335,11 @@ goes back to the first one. A new graphics driver also tries it again.
 **The picture looks blurry or low-resolution.** The game starts at the Wii's 480p, as the
 original. Raise *Resolution* in the launcher's Options (or *F10 > Graphics*): 1080p, 1440p or 4K,
 whichever your screen is, or *The window's* to match the window.
+
+**The game goes slowly on my phone.** Leave frame interpolation and anti-aliasing off, as they come. If it
+is still slow, choose *360p* in the launcher's *Resolution* (*0.75x* in F10): it draws a little over half
+of the original's points, so it is blurrier and lighter for the graphics chip. If the speed does not
+change, it is the processor that cannot keep up, and no setting helps with that.
 
 **The FPS counter says 30.** The game runs at 30 frames per second, as on the Wii. Turn on
 *Frame interpolation* in F10 to see two, four or six times as many.

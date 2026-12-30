@@ -64,7 +64,8 @@ public class GameActivity extends SDLActivity {
             secondScreen = new SecondScreen(this);
         }
         secondScreen.resume();
-        if (wholeScreen == null && mLayout != null) {
+        // On Android 10 SDL's own way is enough: when the bars come out, it asks again by itself.
+        if (wholeScreen == null && mLayout != null && !Android10Bars.NEEDED) {
             wholeScreen = new WholeScreen(this, mLayout);
         }
         if (wholeScreen != null) {

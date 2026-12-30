@@ -148,6 +148,10 @@ public class LauncherActivity extends Activity {
     }
 
     private void hideSystemBars() {
+        if (Android10Bars.NEEDED) {
+            Android10Bars.hide(getWindow());
+            return;
+        }
         WindowInsetsController controller = getWindow().getInsetsController();
         if (controller != null) {
             controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());

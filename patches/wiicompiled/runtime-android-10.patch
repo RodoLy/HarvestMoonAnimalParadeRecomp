@@ -1,0 +1,136 @@
+diff --git a/runtime/cmake/PublicProducts.cmake b/runtime/cmake/PublicProducts.cmake
+index 9157ff9..6a3862f 100644
+--- a/runtime/cmake/PublicProducts.cmake
++++ b/runtime/cmake/PublicProducts.cmake
+@@ -319,6 +319,8 @@ if(MKW_PLATFORM_ANDROID)
+     target_link_libraries(WiiCompiled PRIVATE android log)
+     # 16 KB pages, which newer Android devices use; the library loads on 4 KB ones too.
+     target_link_options(WiiCompiled PRIVATE "LINKER:-z,max-page-size=16384")
++    # Waits that do not depend on the phone's clock (runtime/src/platform/android_wait_clock.cpp).
++    target_link_options(WiiCompiled PRIVATE "LINKER:--wrap=pthread_cond_timedwait")
+     if(MKW_ANDROID_NOD_DIR)
+         target_link_libraries(WiiCompiled PRIVATE "${MKW_ANDROID_NOD_DIR}/lib/libnod.a" z)
+     endif()
+diff --git a/runtime/include/platform/shared_memory.h b/runtime/include/platform/shared_memory.h
+new file mode 100644
+index 0000000..93bae2b
+--- /dev/null
++++ b/runtime/include/platform/shared_memory.h
+@@ -0,0 +1,9 @@
++#pragma once
++
++#include <cstddef>
++
++namespace SharedMemory {
++// Memory with no file behind it that can be mapped in several places at once, "size" bytes long: its
++// descriptor, or -1 with errno saying why.
++int Create(const char* name, size_t size);
++} // namespace SharedMemory
+diff --git a/runtime/src/guest_flat_memory.cpp b/runtime/src/guest_flat_memory.cpp
+index 98f058a..eb363cb 100644
+--- a/runtime/src/guest_flat_memory.cpp
++++ b/runtime/src/guest_flat_memory.cpp
+@@ -14,6 +14,7 @@
+ #include <unordered_map>
+ 
+ #include "memory.h"
++#include "platform/shared_memory.h"
+ #include "ppc_runtime.h"
+ #include "recomp_mod_loader.h"
+ #include "runtime_log.h"
+@@ -580,12 +581,9 @@ void Initialize(const std::vector<RegionRequest>& regions) {
+         // twice below (once here as the always-accessible host view, once per-region as the
+         // guest view whose protection the fault handler controls), the same "one backing store,
+         // two VA aliases" trick CreateFileMapping/MapViewOfFile(3) gives Windows.
+-        section.fd = memfd_create("wiicompiled-guest-ram", MFD_CLOEXEC);
++        section.fd = SharedMemory::Create("wiicompiled-guest-ram", static_cast<size_t>(rounded));
+         if (section.fd < 0) {
+-            throw std::runtime_error(LastErrorText("memfd_create for guest RAM"));
+-        }
+-        if (ftruncate(section.fd, static_cast<off_t>(rounded)) != 0) {
+-            throw std::runtime_error(LastErrorText("ftruncate for guest RAM"));
++            throw std::runtime_error(LastErrorText("shared memory for guest RAM"));
+         }
+         section.hostView = static_cast<uint8_t*>(
+             mmap(nullptr, static_cast<size_t>(rounded), kProtReadWrite, MAP_SHARED, section.fd, 0));
+diff --git a/runtime/src/platform/android_wait_clock.cpp b/runtime/src/platform/android_wait_clock.cpp
+new file mode 100644
+index 0000000..8d36afd
+--- /dev/null
++++ b/runtime/src/platform/android_wait_clock.cpp
+@@ -0,0 +1,32 @@
++// Android: a wait with a time limit counts the time that goes by, and does not look at the phone's clock.
++//
++// The C++ library, compiled for Android 10, turns "wait for up to a millisecond" into "wait until this time
++// of day", because the call that takes a clock of its own came with Android 11. If the phone's clock is set
++// back in between, by hand or by the network, the wait lasts that much longer and the game stands still. The
++// linker sends those waits here (--wrap, in runtime/cmake/PublicProducts.cmake).
++
++#if defined(__ANDROID__)
++
++#include <algorithm>
++#include <cstdint>
++#include <ctime>
++
++#include <pthread.h>
++
++extern "C" int __wrap_pthread_cond_timedwait(pthread_cond_t* condition, pthread_mutex_t* mutex,
++                                             const timespec* until) {
++    constexpr int64_t kSecond = 1'000'000'000;
++    // For whoever asks to wait "forever": the sum below stays within its 64 bits.
++    constexpr int64_t kLongest = 1'000'000'000;
++    timespec clock{};
++    timespec now{};
++    clock_gettime(CLOCK_REALTIME, &clock);
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    const int64_t seconds = std::clamp<int64_t>(static_cast<int64_t>(until->tv_sec) - clock.tv_sec, -1, kLongest);
++    const int64_t left = std::max<int64_t>(seconds * kSecond + until->tv_nsec - clock.tv_nsec, 0);
++    const int64_t end = now.tv_sec * kSecond + now.tv_nsec + left;
++    const timespec limit{static_cast<time_t>(end / kSecond), static_cast<long>(end % kSecond)};
++    return pthread_cond_timedwait_monotonic_np(condition, mutex, &limit);
++}
++
++#endif
+diff --git a/runtime/src/platform/shared_memory.cpp b/runtime/src/platform/shared_memory.cpp
+new file mode 100644
+index 0000000..7f14650
+--- /dev/null
++++ b/runtime/src/platform/shared_memory.cpp
+@@ -0,0 +1,37 @@
++#if defined(__linux__)
++
++#include "platform/shared_memory.h"
++
++#include <cerrno>
++
++#include <sys/mman.h>
++#include <unistd.h>
++
++#if defined(__ANDROID__)
++#include <android/api-level.h>
++#include <android/sharedmem.h>
++#include <sys/syscall.h>
++#endif
++
++int SharedMemory::Create(const char* name, size_t size) {
++#if defined(__ANDROID__)
++    // Android 10 has no memfd_create for apps, but shared memory of its own, whose size is given when it
++    // is made. From Android 11 on it is the same call as on any Linux, by its number because the game is
++    // compiled for Android 10.
++    if (android_get_device_api_level() < 30) {
++        return ASharedMemory_create(name, size);
++    }
++    const int memory = static_cast<int>(syscall(__NR_memfd_create, name, MFD_CLOEXEC));
++#else
++    const int memory = memfd_create(name, MFD_CLOEXEC);
++#endif
++    if (memory >= 0 && ftruncate(memory, static_cast<off_t>(size)) != 0) {
++        const int why = errno;
++        close(memory);
++        errno = why;
++        return -1;
++    }
++    return memory;
++}
++
++#endif

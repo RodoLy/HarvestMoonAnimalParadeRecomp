@@ -472,6 +472,19 @@ explícita en lugar de tramos:
   los corazones sobre el segundo control, y solo a él, así que nada más en el juego
   cree que hay otro conectado. Con la imagen ancha, los corazones se quedan en su
   lugar al pasar por la esquina de la brújula.
+- `patches/wiicompiled/runtime-android-10.patch`: el juego también es para Android 10, al que
+  le faltan dos de las funciones que usaba. La memoria de la Wii sale ahí de la memoria
+  compartida propia de Android (`ASharedMemory_create`, en
+  `runtime/src/platform/shared_memory.cpp`); de Android 11 en adelante es la misma llamada
+  de antes. Y, compilada para Android 10, la biblioteca de C++ cuenta las esperas con límite
+  por la hora del teléfono, así que atrasar su reloj dejaba el juego detenido todo ese rato:
+  el enlazador manda esas esperas a `android_wait_clock.cpp`, que cuenta el tiempo que pasa.
+  La parte de la app está en [android/README.md](../android/README.md), y
+  `.github/workflows/check-android-10.yml` la abre en un Android 10 emulado. julptk111 ya lo
+  había hecho en una copia (fork) de este repositorio.
+- `patches/wiicompiled/runtime-resolution-360p.patch` añade 0.75x a las resoluciones de F10
+  (360p en el launcher): poco más de la mitad de los puntos que dibujaba la Wii, para un
+  aparato que no alcanza a dibujarlos todos. La idea viene de la misma copia.
 - `patches/wiicompiled/runtime-second-screen-android.patch`: el menú en una segunda
   pantalla es solo de Android, y F10 lo muestra solo si el aparato tiene otra pantalla
   (`SecondScreen.java` avisa cuando hay una). En una computadora no existe, salvo para
@@ -1770,6 +1783,19 @@ instead of stretches:
   about the second controller, and only that code, so nothing else in the game takes
   another one for connected. With the wide picture, the hearts stay in their place when
   they pass by the compass's corner.
+- `patches/wiicompiled/runtime-android-10.patch`: the game is for Android 10 too, which does
+  not have two of the functions it used. The Wii's memory comes there from Android's own
+  shared memory (`ASharedMemory_create`, in `runtime/src/platform/shared_memory.cpp`); from
+  Android 11 on it is the same call as before. And, compiled for Android 10, the C++ library
+  counts the waits with a time limit by the phone's time of day, so setting its clock back
+  stopped the game for all that while: the linker sends those waits to
+  `android_wait_clock.cpp`, which counts the time that goes by. The app's side is in
+  [android/README.md](../android/README.md), and `.github/workflows/check-android-10.yml`
+  opens it in an emulated Android 10. julptk111 had already done it in a fork of this
+  repository.
+- `patches/wiicompiled/runtime-resolution-360p.patch` adds 0.75x to the resolutions in F10
+  (360p in the launcher): a little over half of the points the Wii drew, for a device that
+  cannot draw all of them in time. The idea comes from the same fork.
 - `patches/wiicompiled/runtime-second-screen-android.patch`: the menu on a second screen
   is Android's only, and F10 lists it only on a device with another display
   (`SecondScreen.java` says when there is one). A computer does not have it, except to

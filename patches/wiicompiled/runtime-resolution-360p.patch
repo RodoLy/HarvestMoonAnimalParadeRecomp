@@ -1,0 +1,33 @@
+diff --git a/runtime/include/runtime_config.h b/runtime/include/runtime_config.h
+index 7bf221c..85713c5 100644
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -172,7 +172,7 @@ inline std::string Trim(std::string_view text) {
+ }
+ 
+ inline bool IsSupportedResolutionMultiplier(float value) {
+-    static constexpr std::array values{0.0f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
++    static constexpr std::array values{0.0f, 0.75f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f};
+     return std::find(values.begin(), values.end(), value) != values.end();
+ }
+ 
+diff --git a/runtime/src/settings_overlay.cpp b/runtime/src/settings_overlay.cpp
+index 85143c9..5d66b13 100644
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -225,10 +225,11 @@ constexpr uint32_t kBootShaderNoticeThreshold = 100;
+ constexpr auto kBootShaderWaitLimit = std::chrono::minutes(3);
+ 
+ // The game draws 448 lines of its 528-line frame, so 2.5x is the first that fills a 1080p screen (1120
+-// lines) and 5x the first that fills a 4K one (2240 lines for 2160).
+-constexpr std::array<ResolutionItem, 10> kResolutions = {{
+-    {"Auto (window size)", 0.0f}, {"Native (1x)", 1.0f}, {"1.5x", 1.5f}, {"2x", 2.0f}, {"2.5x (1080p)", 2.5f},
+-    {"3x", 3.0f}, {"4x", 4.0f}, {"5x (4K)", 5.0f}, {"6x", 6.0f}, {"8x", 8.0f},
++// lines) and 5x the first that fills a 4K one (2240 lines for 2160). 0.75x is less than the Wii drew: a
++// little over half the points, for a phone or computer that cannot keep up with all of them.
++constexpr std::array<ResolutionItem, 11> kResolutions = {{
++    {"Auto (window size)", 0.0f}, {"0.75x (360p)", 0.75f}, {"Native (1x)", 1.0f}, {"1.5x", 1.5f}, {"2x", 2.0f},
++    {"2.5x (1080p)", 2.5f}, {"3x", 3.0f}, {"4x", 4.0f}, {"5x (4K)", 5.0f}, {"6x", 6.0f}, {"8x", 8.0f},
+ }};
+ 
+ constexpr std::array<uint32_t, 4> kFrameInterpolationTargetFps{0, 60, 120, 180};

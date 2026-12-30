@@ -124,13 +124,19 @@
     {
       "id": "resolution",
       "label": "Resolution",
-      "help": "The game draws at the Wii's 480p unless you pick more. More looks sharper and asks more of the graphics card; 4K fills a 4K screen.",
+      "help": "The game draws at the Wii's 480p unless you pick more. More looks sharper and asks more of the graphics card; 4K fills a 4K screen. 360p looks blurrier than the original: it is for a computer that cannot draw all of it fast enough.",
       "group": "Video",
       "choices": [
         {
           "label": "Original (480p)",
           "set": {
             "video/resolution_multiplier": "1.0"
+          }
+        },
+        {
+          "label": "360p",
+          "set": {
+            "video/resolution_multiplier": "0.75"
           }
         },
         {

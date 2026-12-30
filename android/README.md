@@ -9,16 +9,18 @@ code, so the app is put together there from their disc. The pieces:
 
 | Where | What |
 | --- | --- |
-| `android/AndroidManifest.xml`, `android/res/` | The app: its name, icon, its three screens, Android 11 (API 30) and up. |
-| `android/java/.../LauncherActivity.java`, `launcher/host/launcher_android.cpp` | What opens first: the launcher, the same page as on a computer (`launcher/web`, in the app as `assets/launcher`) in a WebView, with the same settings, mods, cheats and texture packs, kept by the same code (`launcher_core.cpp`, as `liblauncher.so`). It is worked by touch or with a controller (its buttons reach the page through Java, not the WebView's Gamepad API). Its texture pack install unpacks a pack's .zip chosen with Android's picker into `UserData/texture_replacements/<its name>`. "Play" goes on to `SetupActivity`, and the launcher closes first, so nothing of it keeps a controller while the game runs. |
+| `android/AndroidManifest.xml`, `android/res/` | The app: its name, icon, its three screens, Android 10 (API 29) and up. |
+| `android/java/.../LauncherActivity.java`, `launcher/host/launcher_android.cpp` | What opens first: the launcher, the same page as on a computer (`launcher/web`, in the app as `assets/launcher`) in a WebView, with the same settings, mods, cheats and texture packs, kept by the same code (`launcher_core.cpp`, as `liblauncher.so`). It is worked by touch or with a controller (its buttons reach the page through Java, not the WebView's Gamepad API). The WebView can be as old as the device: Android 10 came with Chrome 74, and one that was never updated still has it. The page keeps to what that one knows, and what it lacks (the gaps in a flex box, a letter's outline behind the letter) is done there in another way (`gapsAsMargins` in `launcher.js`, the end of `launcher.css`). Its texture pack install unpacks a pack's .zip chosen with Android's picker into `UserData/texture_replacements/<its name>`. "Play" goes on to `SetupActivity`, and the launcher closes first, so nothing of it keeps a controller while the game runs. |
 | `android/java/.../SetupActivity.java` | Between the launcher and the game: unpacks the game's files (`assets/game`) to `Game/` in the app's folder, writes `portable.txt` and the first `UserData/Config.toml`, and checks for the disc in `Disc/DATA`. Without it, it asks for the player's disc image with Android's file picker and unpacks it there once (`runtime/src/platform/android_disc.cpp`, with nod built for Android in CI). |
 | `android/java/.../GameActivity.java` | The game: SDL's activity with aurora's drawing surface. It tells the runtime where `Game/` is (`WIICOMPILED_GAME_DIR`). |
 | `android/java/.../WholeScreen.java` | Keeps Android's bars off the game. When something brings them back (the device's own panel, its other screen) it asks for them to go, and if they stay, the game moves into the room they leave, so that no touch button ends up under them. It writes what it does in the game's log (`[android]`). |
+| `android/java/.../Android10Bars.java` | Android 10 hides its bars, and says whether they are out, in another way than Android 11 and later: this is that way, for the launcher and the second screen. In the game SDL's own is enough there, so `WholeScreen` is not used. `ScreenRate` leaves out the one thing that came with Android 11. julptk111 had adapted the app to Android 10 before, in a fork of this repository. |
 | `android/java/.../ScreenRate.java` | Asks for a screen as fast as the frame rate the player chose: Android keeps a 120 Hz one at 60 until something asks for more. With 60 FPS or less it asks for nothing. The device's own settings have the last word. It also tells SDL when the screen's speed changes with the game open, which SDL only finds out when it gets its surface. |
 | `android/java/.../SecondScreen.java`, `SecondScreenBackdrop.java` | The game's menu on another display (the mod `second_screen_menu`): a `Presentation` the game draws on. When Android's own buttons are over that display, as on an AYN Thor's lower screen, a black activity of the game's goes behind the picture to have them hidden, because Android lets an activity decide that and not a `Presentation`. It gives the focus back to the game at once. If they stay, the picture goes in the room they leave. |
 | `tools/ApkPack/` | Puts the compiled game (`libmain.so`) and its files into the shell and signs the app (APK Signature Scheme v2), with no Java or Android SDK on the player's computer. |
 | `packaging/android/` | The add-on: `build-android.ps1`/`.cmd` (Windows), `build-android.sh` (Linux), the CMake flags, the NDK pruning, its README. |
 | `.github/workflows/package-android.yml` | Builds the shell and the add-ons, and checks them (Android's `apksigner` and `zipalign` on an app ApkPack made; the runtime and aurora compiled with the add-on's own NDK, offline). |
+| `.github/workflows/check-android-10.yml`, `tests/android10/` | Opens the app in an emulated Android 10, which nobody here has a phone with: the launcher's tabs, the list of files where the disc is chosen, and the game's screen with a stand-in for the game that asks Android for what is not the same there. The same app then goes through an Android 13, where that is done in the newer way. Its log has pictures of all that. |
 
 The runtime side is in `patches/wiicompiled/foreign-game-addresses.patch`: CMake accepts the NDK
 (`MKW_PLATFORM_ANDROID`, the game becomes `libmain.so` with 16 KB pages), `main.cpp` exports
@@ -68,16 +70,27 @@ código del juego, así que la app se arma ahí desde su disco.
   Android deja a 60 una de 120 Hz hasta que algo pide más, y que le avisa a SDL si su velocidad cambia
   con el juego abierto; `SecondScreen`, el menú del juego en otra pantalla, y `SecondScreenBackdrop`, una
   actividad negra que va detrás de él para ocultar ahí los botones de Android, porque Android deja que
-  eso lo decida una actividad y no una `Presentation`).
+  eso lo decida una actividad y no una `Presentation`; y `Android10Bars`, la forma de esconder las
+  barras en Android 10, que es distinta a la de Android 11 en adelante). La app es para Android 10
+  (API 29) o más nuevo; julptk111 ya la había adaptado a Android 10 en una copia (fork) de este
+  repositorio.
   `LauncherActivity` es lo primero que se abre: el launcher, la misma página que en la computadora,
   con los mismos ajustes, mods, trucos y packs de texturas (`launcher_core.cpp` como
   `liblauncher.so`). Se maneja tocando la pantalla o con un control, y se cierra antes de abrir el
-  juego para no quedarse con el control.
+  juego para no quedarse con el control. El WebView puede ser tan viejo como el aparato: Android 10
+  salió con Chrome 74, y uno que nunca se actualizó lo sigue teniendo. La página usa lo que ese
+  conoce, y lo que le falta (los espacios de una caja flex, el contorno detrás de la letra) se hace
+  ahí de otra forma (`gapsAsMargins` en `launcher.js`, el final de `launcher.css`).
 - `tools/ApkPack/`: mete el juego compilado (`libmain.so`) y sus archivos en el cascarón y firma la
   app (esquema v2), sin Java ni el SDK de Android en la computadora del jugador.
 - `packaging/android/`: el complemento: `build-android.ps1`/`.cmd` (Windows), `build-android.sh`
   (Linux), las opciones de CMake, la poda del NDK y su README.
 - `.github/workflows/package-android.yml`: arma el cascarón y los complementos y los revisa.
+- `.github/workflows/check-android-10.yml` y `tests/android10/`: abren la app en un Android 10
+  emulado, porque aquí nadie tiene un teléfono con él: las pestañas del launcher, la lista de archivos
+  donde se elige el disco, y la pantalla del juego con una suplente que le pide a Android lo que ahí
+  es distinto. La misma app pasa también por un Android 13, donde eso se hace de la forma nueva. En su
+  registro quedan imágenes de todo eso.
 
 La parte del runtime está en `patches/wiicompiled/foreign-game-addresses.patch`: CMake acepta el
 NDK, el juego es `libmain.so`, `main.cpp` exporta `SDL_main`, `runtime_config.h` lee
