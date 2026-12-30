@@ -477,7 +477,9 @@ page fades in.
 It shows on the device's other display: the lower screen of an AYN Thor, or a monitor plugged into a
 phone (an `android.app.Presentation`, `SecondScreen.java`). The launcher and F10 list the mod only while
 there is one. Android's own buttons on that display are hidden while the menu is there
-(`SecondScreenBackdrop.java`).
+(`SecondScreenBackdrop.java`), and if something brings them out they go away again at once. To see them,
+slide a finger up from the bottom edge: they stay for three seconds. Where a device does not let them be
+hidden, the menu ends above them for as long as they are out.
 
 To work on it on a computer, start the game with `WIICOMPILED_SECOND_SCREEN_WINDOW=1` in the environment
 and `second_screen_menu = true` under `[mods]` in Config.toml: the menu opens in a second window, F10
@@ -1167,6 +1169,9 @@ icono del mapa, el nombre cambia al momento, la página se desvanece en el fondo
 Sale en la otra pantalla del aparato: la de abajo de una AYN Thor, o un monitor conectado a un teléfono
 (una `android.app.Presentation`, `SecondScreen.java`). El launcher y F10 solo muestran el mod mientras hay
 una. Los botones de Android de esa pantalla se ocultan mientras está el menú (`SecondScreenBackdrop.java`).
+Si algo los saca, se vuelven a ir enseguida. Para verlos, desliza el dedo hacia arriba desde el borde de
+abajo: se quedan tres segundos. Si un aparato no deja ocultarlos, el menú termina arriba de ellos mientras
+estén a la vista.
 
 Para trabajar en él en una computadora, abre el juego con `WIICOMPILED_SECOND_SCREEN_WINDOW=1` en el
 entorno y `second_screen_menu = true` en `[mods]` de Config.toml: el menú se abre en una segunda ventana,

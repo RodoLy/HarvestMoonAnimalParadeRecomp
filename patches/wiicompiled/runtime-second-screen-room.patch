@@ -1,0 +1,16 @@
+diff --git a/runtime/src/platform/android_second_screen.cpp b/runtime/src/platform/android_second_screen.cpp
+index 9b61271..48cd8b4 100644
+--- a/runtime/src/platform/android_second_screen.cpp
++++ b/runtime/src/platform/android_second_screen.cpp
+@@ -53,6 +53,11 @@ JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_SecondScreen_nativ
+     g_window = window;
+ }
+ 
++JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_SecondScreen_nativeSetBottomRoom(JNIEnv*, jclass,
++                                                                                               jint pixels) {
++    AuroraSecondScreenSetBottomRoom(pixels > 0 ? static_cast<uint32_t>(pixels) : 0u);
++}
++
+ JNIEXPORT void JNICALL Java_io_github_hmaprecomp_animalparade_SecondScreen_nativeTouch(JNIEnv*, jclass, jfloat x,
+                                                                                        jfloat y, jint phase) {
+     AuroraSecondScreenPushTouch(x, y, static_cast<AuroraSecondScreenTouchPhase>(phase));

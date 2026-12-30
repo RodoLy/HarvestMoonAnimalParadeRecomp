@@ -16,7 +16,7 @@ code, so the app is put together there from their disc. The pieces:
 | `android/java/.../WholeScreen.java` | Keeps Android's bars off the game. When something brings them back (the device's own panel, its other screen) it asks for them to go, and if they stay, the game moves into the room they leave, so that no touch button ends up under them. It writes what it does in the game's log (`[android]`). |
 | `android/java/.../Android10Bars.java` | Android 10 hides its bars, and says whether they are out, in another way than Android 11 and later: this is that way, for the launcher and the second screen. In the game SDL's own is enough there, so `WholeScreen` is not used. `ScreenRate` leaves out the one thing that came with Android 11. julptk111 had adapted the app to Android 10 before, in a fork of this repository. |
 | `android/java/.../ScreenRate.java` | Asks for a screen as fast as the frame rate the player chose: Android keeps a 120 Hz one at 60 until something asks for more. With 60 FPS or less it asks for nothing. The device's own settings have the last word. It also tells SDL when the screen's speed changes with the game open, which SDL only finds out when it gets its surface. |
-| `android/java/.../SecondScreen.java`, `SecondScreenBackdrop.java` | The game's menu on another display (the mod `second_screen_menu`): a `Presentation` the game draws on. When Android's own buttons are over that display, as on an AYN Thor's lower screen, a black activity of the game's goes behind the picture to have them hidden, because Android lets an activity decide that and not a `Presentation`. It gives the focus back to the game at once. If they stay, the picture goes in the room they leave. |
+| `android/java/.../SecondScreen.java`, `SecondScreenBackdrop.java` | The game's menu on another display (the mod `second_screen_menu`): a `Presentation` the game draws on. When Android's own buttons are over that display, as on an AYN Thor's lower screen, a black activity of the game's goes behind the picture to have them hidden, because Android lets an activity decide that and not a `Presentation`. It gives the focus back to the game at once, and asks again each time they come out. A Thor also tells the apps that these buttons have no height, and then Android says that they are hidden but leaves them there, seen and touched: they only go because two windows that want them hidden take turns, as the file explains. A finger that slides up from the bottom edge shows them for three seconds. If they stay whatever is asked, the menu ends above them until they go. |
 | `tools/ApkPack/` | Puts the compiled game (`libmain.so`) and its files into the shell and signs the app (APK Signature Scheme v2), with no Java or Android SDK on the player's computer. |
 | `packaging/android/` | The add-on: `build-android.ps1`/`.cmd` (Windows), `build-android.sh` (Linux), the CMake flags, the NDK pruning, its README. |
 | `.github/workflows/package-android.yml` | Builds the shell and the add-ons, and checks them (Android's `apksigner` and `zipalign` on an app ApkPack made; the runtime and aurora compiled with the add-on's own NDK, offline). |
@@ -70,7 +70,11 @@ código del juego, así que la app se arma ahí desde su disco.
   Android deja a 60 una de 120 Hz hasta que algo pide más, y que le avisa a SDL si su velocidad cambia
   con el juego abierto; `SecondScreen`, el menú del juego en otra pantalla, y `SecondScreenBackdrop`, una
   actividad negra que va detrás de él para ocultar ahí los botones de Android, porque Android deja que
-  eso lo decida una actividad y no una `Presentation`; y `Android10Bars`, la forma de esconder las
+  eso lo decida una actividad y no una `Presentation` (la Thor además les dice a las apps que esos botones no
+  miden nada, y entonces Android dice que están ocultos pero los deja ahí, a la vista y al tacto: solo se van
+  porque dos ventanas que los quieren ocultos se turnan, como explica el archivo; un dedo que se desliza hacia
+  arriba desde el borde de abajo los muestra tres segundos, y si se quedan pase lo que pase, el menú termina
+  arriba de ellos); y `Android10Bars`, la forma de esconder las
   barras en Android 10, que es distinta a la de Android 11 en adelante). La app es para Android 10
   (API 29) o más nuevo; julptk111 ya la había adaptado a Android 10 en una copia (fork) de este
   repositorio.

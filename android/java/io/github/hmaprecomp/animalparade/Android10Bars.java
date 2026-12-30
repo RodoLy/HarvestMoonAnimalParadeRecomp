@@ -34,6 +34,16 @@ final class Android10Bars {
         window.getDecorView().setSystemUiVisibility(HIDDEN);
     }
 
+    // What the window shows goes behind the bars too, on this Android and on the newer ones.
+    static void fillBehind(Window window) {
+        if (NEEDED) {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        } else {
+            window.setDecorFitsSystemWindows(false);
+        }
+    }
+
     // A window that has not asked for them to be hidden is told how much of each edge they take.
 
     static boolean clock(WindowInsets insets) {

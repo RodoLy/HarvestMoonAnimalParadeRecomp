@@ -1,0 +1,160 @@
+diff --git a/include/aurora/second_screen.h b/include/aurora/second_screen.h
+index cdae5d5..bae2022 100644
+--- a/include/aurora/second_screen.h
++++ b/include/aurora/second_screen.h
+@@ -100,6 +100,12 @@ void AuroraSecondScreenDrawShape(const AuroraSecondScreenShape* shape);
+ void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint32_t height);
+ // Android: a touch on that view, in its pixels.
+ void AuroraSecondScreenPushTouch(float x, float y, AuroraSecondScreenTouchPhase phase);
++// Android: how much of the display's height, from its bottom edge up, may have Android's own buttons over it (an AYN
++// Thor's lower screen has back and home there). The picture ends above it, so that no button of the game's is ever
++// under one of Android's, and its border goes on down to the edge. It is made for the menu, whose picture has a wide
++// border at the top and at the bottom: most of that goes, and the rest gets hardly any smaller. 0 for the whole
++// height.
++void AuroraSecondScreenSetBottomRoom(uint32_t pixels);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/lib/gfx/second_screen.cpp b/lib/gfx/second_screen.cpp
+index 3a00a4e..8a0ac63 100644
+--- a/lib/gfx/second_screen.cpp
++++ b/lib/gfx/second_screen.cpp
+@@ -48,6 +48,8 @@ std::atomic_uint32_t g_height = 0;
+ webgpu::Viewport g_shownAt{};
+ uint32_t g_shownWidth = 0;
+ uint32_t g_shownHeight = 0;
++// The height kept clear at the bottom (AuroraSecondScreenSetBottomRoom).
++std::atomic_uint32_t g_bottomRoom = 0;
+ // The texture the render worker got from the surface, to present once the frame is submitted.
+ wgpu::Texture g_acquired;
+ 
+@@ -226,8 +228,8 @@ void open_window() noexcept {
+ // full height by stretching the picture this much at most; past that it keeps its shape, with bars.
+ constexpr float kMaxStretch = 1.3f;
+ 
+-webgpu::Viewport fill_height(webgpu::Viewport shown, uint32_t surfaceHeight) noexcept {
+-  const auto full = static_cast<float>(surfaceHeight);
++webgpu::Viewport fill_height(webgpu::Viewport shown, uint32_t height) noexcept {
++  const auto full = static_cast<float>(height);
+   if (shown.height > 0.f && shown.height < full && full <= shown.height * kMaxStretch) {
+     shown.top = 0.f;
+     shown.height = full;
+@@ -340,18 +342,44 @@ void draw(const wgpu::CommandEncoder& encoder, bool paused) noexcept {
+   };
+   const auto pass = encoder.BeginRenderPass(&descriptor);
+   if (picture.texture && picture.sampler) {
+-    g_shownAt = fill_height(webgpu::calculate_present_viewport(g_configuration.width, g_configuration.height,
+-                                                               picture.size.width, picture.size.height),
+-                            g_configuration.height);
+-    g_shownWidth = g_configuration.width;
+-    g_shownHeight = g_configuration.height;
+-    if (g_shownAt.width > 0.f && g_shownAt.height > 0.f) {
++    const uint32_t width = g_configuration.width;
++    const uint32_t height = g_configuration.height;
++    const uint32_t end = height - std::min(g_bottomRoom.load(std::memory_order_relaxed), height / 4);
++    auto shown = fill_height(
++        webgpu::calculate_present_viewport(width, height, picture.size.width, picture.size.height), height);
++    g_shownAt = shown;
++    // It would go into the room that has to be left: it is made to end above it. It goes without most of the border it
++    // has at the top and at the bottom, so that the rest gets hardly any smaller. (The place of a touch counts from
++    // the whole picture.)
++    const bool trimmed = shown.top + shown.height > static_cast<float>(end);
++    if (trimmed) {
++      constexpr float kFrom = webgpu::screen_turn::kTrimmedFrom;
++      constexpr float kPart = webgpu::screen_turn::kTrimmedTo - kFrom;
++      const auto lines = static_cast<uint32_t>(static_cast<float>(picture.size.height) * kPart);
++      shown = fill_height(webgpu::calculate_present_viewport(width, end, picture.size.width, lines), end);
++      g_shownAt = shown;
++      g_shownAt.height = shown.height / kPart;
++      g_shownAt.top = shown.top - g_shownAt.height * kFrom;
++    }
++    g_shownWidth = width;
++    g_shownHeight = height;
++    if (shown.width > 0.f && shown.height > 0.f) {
+       pass.SetPipeline(paused ? webgpu::g_CopyGreyPipeline : webgpu::g_CopyPipeline);
+       pass.SetBindGroup(0, webgpu::create_copy_bind_group(picture), 0, nullptr);
+-      const auto at =
+-          webgpu::screen_turn::turned(g_shownAt, {g_configuration.width, g_configuration.height}, g_quarters);
++      const webgpu::screen_turn::Size screen{width, height};
++      const auto at = webgpu::screen_turn::turned(shown, screen, g_quarters);
+       pass.SetViewport(at.left, at.top, at.width, at.height, 0.f, 1.f);
+-      pass.Draw(3, 1, webgpu::screen_turn::first_vertex(g_quarters));
++      pass.Draw(3, 1, trimmed ? webgpu::screen_turn::first_trimmed_vertex(g_quarters)
++                              : webgpu::screen_turn::first_vertex(g_quarters));
++      if (trimmed && shown.top + shown.height >= static_cast<float>(end)) {
++        // The room goes on with the picture's own border, so that it looks like part of it.
++        auto band = shown;
++        band.top = shown.top + shown.height;
++        band.height = static_cast<float>(height) - band.top;
++        const auto bandAt = webgpu::screen_turn::turned(band, screen, g_quarters);
++        pass.SetViewport(bandAt.left, bandAt.top, bandAt.width, bandAt.height, 0.f, 1.f);
++        pass.Draw(3, 1, webgpu::screen_turn::first_band_vertex(g_quarters));
++      }
+     }
+   }
+   pass.End();
+@@ -442,4 +470,6 @@ void AuroraSecondScreenSetNativeWindow(void* nativeWindow, uint32_t width, uint3
+ 
+ void AuroraSecondScreenPushTouch(float x, float y, AuroraSecondScreenTouchPhase phase) { push_touch(x, y, phase); }
+ 
++void AuroraSecondScreenSetBottomRoom(uint32_t pixels) { g_bottomRoom.store(pixels, std::memory_order_relaxed); }
++
+ } // extern "C"
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 424638c..932251a 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -478,7 +478,10 @@ bool enable_normal_buffer() {
+ }
+ 
+ void create_copy_pipeline() {
+-  const std::string source = std::string{turnShaderSource} + R"""(
++  const std::string source = std::string{turnShaderSource} +
++                             fmt::format("\nconst trimmed_from: f32 = {};\nconst trimmed_to: f32 = {};\n",
++                                         screen_turn::kTrimmedFrom, screen_turn::kTrimmedTo) +
++                             R"""(
+ @group(0) @binding(0)
+ var efb_sampler: sampler;
+ @group(0) @binding(1)
+@@ -500,11 +503,21 @@ var<private> uvs: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
+     vec2(2.0, 0.0),
+ );
+ 
++// What is shown of the picture's height, from here to there: all of it; in the band under it, the border it has along
++// its top edge; and all but most of its border (screen_turn.hpp). Each has the vertices of the four turns.
++var<private> parts: array<vec2<f32>, 3> = array<vec2<f32>, 3>(
++    vec2(0.0, 1.0),
++    vec2(0.045, 0.004),
++    vec2(trimmed_from, trimmed_to),
++);
++
+ @vertex
+ fn vs_main(@builtin(vertex_index) vtxIdx: u32) -> VertexOutput {
+     var out: VertexOutput;
+-    out.pos = vec4<f32>(turned(pos[vtxIdx % 3u], vtxIdx / 3u), 0.0, 1.0);
++    out.pos = vec4<f32>(turned(pos[vtxIdx % 3u], (vtxIdx / 3u) % 4u), 0.0, 1.0);
+     out.uv = uvs[vtxIdx % 3u];
++    let part = parts[vtxIdx / 12u];
++    out.uv.y = mix(part.x, part.y, out.uv.y);
+     return out;
+ }
+ 
+diff --git a/lib/webgpu/screen_turn.hpp b/lib/webgpu/screen_turn.hpp
+index de0ee6f..e2f692e 100644
+--- a/lib/webgpu/screen_turn.hpp
++++ b/lib/webgpu/screen_turn.hpp
+@@ -58,4 +58,14 @@ constexpr Viewport turned(const Viewport& part, Size size, Quarters quarters) no
+ // each turn.
+ constexpr uint32_t first_vertex(Quarters quarters) noexcept { return quarters * 3; }
+ 
++// The same for two other things that g_CopyPipeline and g_CopyGreyPipeline can draw: a band under the picture, made of
++// the border it has along its top edge, and the picture without most of its border at the top and at the bottom.
++constexpr uint32_t first_band_vertex(Quarters quarters) noexcept { return 12 + quarters * 3; }
++constexpr uint32_t first_trimmed_vertex(Quarters quarters) noexcept { return 24 + quarters * 3; }
++
++// What is left of the picture's height in the second one, from here to there (18 and 437.5 of the Wii's 448 lines: the
++// menu of the second screen has its first thing at 24, and its last one ends at 434).
++constexpr float kTrimmedFrom = 0.0402f;
++constexpr float kTrimmedTo = 0.9766f;
++
+ } // namespace aurora::webgpu::screen_turn

@@ -671,6 +671,14 @@ explícita en lugar de tramos:
   no se dibuja con más líneas de las que esa pantalla tiene. Iba al tamaño de la del
   juego: a 3x eran 2211 x 1584 para la pantalla de abajo de una AYN Thor, de 1240 x 1080.
   Ahora son 1508 x 1080, menos de la mitad de los píxeles, y se ve igual.
+- `patches/wiicompiled/aurora-second-screen-room.patch` y
+  `patches/wiicompiled/runtime-second-screen-room.patch`: para cuando los botones de Android se
+  quedan encima de los del menú en la segunda pantalla. En la de abajo de una AYN Thor, atrás e
+  inicio estaban encima de Sostener y Tirar, a veces sin verse, y se llevaban los toques. La app los
+  quita (`SecondScreen.java`, `SecondScreenBackdrop.java`), y el menú ocupa toda la pantalla. Pero si
+  en otro aparato llevan cinco segundos ahí y no se van, la imagen termina arriba de ellos
+  (`AuroraSecondScreenSetBottomRoom`), y el borde dorado del menú sigue hasta abajo. Lo que cede es
+  casi puro borde, el que le sobra arriba y abajo: el menú se hace un 4 % menos alto y no un 10 %.
 - `patches/wiicompiled/aurora-out-of-view.patch`: lo que queda fuera de la imagen ya no se
   manda a la tarjeta. El juego le deja eso a ella: en la granja, entre dos y siete de cada
   diez dibujos quedan detrás de la cámara o más allá de los lados, y hay que preparar cada
@@ -1981,6 +1989,15 @@ instead of stretches:
   drawn with no more lines than that screen has. It went at the size of the game's own: at
   3x that was 2211 x 1584 for the lower screen of an AYN Thor, which is 1240 x 1080. Now
   it is 1508 x 1080, less than half the pixels, and looks the same.
+- `patches/wiicompiled/aurora-second-screen-room.patch` and
+  `patches/wiicompiled/runtime-second-screen-room.patch`: for when Android's buttons stay over the
+  menu's on the second screen. On an AYN Thor's lower one, back and home were over Hold and Throw
+  Away, at times without being seen, and took the touches. The app takes them away
+  (`SecondScreen.java`, `SecondScreenBackdrop.java`), and the menu has the whole screen. But if on
+  another device they have been there for five seconds and do not go, the picture ends above them
+  (`AuroraSecondScreenSetBottomRoom`), and the menu's golden border goes on down to the edge. What
+  gives way is almost only border, the spare one it has at the top and at the bottom: the menu gets
+  4% less tall and not 10%.
 - `patches/wiicompiled/aurora-out-of-view.patch`: what is out of the picture is no longer
   handed to the graphics card. The game leaves that to it: on the farm, two to seven of
   every ten draws are behind the camera or past the sides, and each has to be prepared for
