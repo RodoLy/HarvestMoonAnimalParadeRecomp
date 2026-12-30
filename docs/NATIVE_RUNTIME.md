@@ -369,11 +369,17 @@ explícita en lugar de tramos:
   cierre del driver) o Dawn avisa que perdió el dispositivo, el renderer queda
   como «falló», y la siguiente elección automática lo salta y sigue con el
   siguiente (en Android, de Vulkan a OpenGL ES; en Windows, de Direct3D 12 a
-  Vulkan). Un driver nuevo lo vuelve a probar. Si ningún otro arranca, vuelve
+  Vulkan, menos en una PC con Snapdragon). Un driver nuevo lo vuelve a probar. Si ningún otro arranca, vuelve
   al que saltó. F10 > Graphics dice por qué Automática no usa su primer
   renderer, y «Try it again» borra lo anotado. No detecta un renderer que
   dibuja mal sin fallar (el mundo negro de Adreno, el parpadeo de PowerVR): para
   esos sigue la lista de GPUs de arriba.
+- `patches/wiicompiled/aurora-snapdragon-renderer.patch`: en una PC con Snapdragon, si
+  Direct3D 12 falla una vez, la elección automática ya no pasa a Vulkan, que en una Adreno
+  X1-45 con el driver de septiembre de 2026 no dibuja ni un cuadro («vkQueueSubmit failed»):
+  se queda en Direct3D 12. Elegir Vulkan a mano sigue dando Vulkan. Y en todas las
+  plataformas, un renderer anotado como «falló» al que se regresó deja de estarlo cuando ya
+  dibujó sus 300 cuadros, así que una falla de una sola vez no se recuerda para siempre.
 - `patches/wiicompiled/aurora-d3d12-threads.patch`: con Direct3D 12 el juego se cerraba, muy
   rara vez, con un acceso inválido dentro de `webgpu_dawn.dll` (una vez en unos 180 arranques
   de la laptop de pruebas). Los «bind groups», que dicen con qué texturas y filtros se dibuja,
@@ -1658,12 +1664,19 @@ instead of stretches:
   the note is cleared. If the game ended before that (a driver crash) or Dawn
   reports a lost device, the renderer is marked "failed", and the next
   automatic choice passes it over for the next one (on Android, Vulkan to
-  OpenGL ES; on Windows, Direct3D 12 to Vulkan). A new driver tries it again.
+  OpenGL ES; on Windows, Direct3D 12 to Vulkan, but not on a Snapdragon PC). A
+  new driver tries it again.
   If no other renderer starts, it goes back to the one it passed over.
   F10 > Graphics says why Automatic is not on its first renderer, and "Try it
   again" clears what was written down. It cannot see a renderer that draws
   wrong without failing (Adreno's black world, PowerVR's flashing): those still
   need the GPU list above.
+- `patches/wiicompiled/aurora-snapdragon-renderer.patch`: on a Snapdragon PC, when Direct3D 12
+  fails once, the automatic choice no longer goes on to Vulkan, which on an Adreno X1-45 with
+  the driver of September 2026 does not draw a single frame ("vkQueueSubmit failed"): it stays
+  on Direct3D 12. Choosing Vulkan by hand still gets Vulkan. And on every platform, a renderer
+  marked "failed" that was gone back to stops being so once it has drawn its 300 frames, so a
+  failure that happened only once is not remembered forever.
 - `patches/wiicompiled/aurora-d3d12-threads.patch`: with Direct3D 12 the game stopped, very
   rarely, with an access violation in `webgpu_dawn.dll` (once in about 180 starts of the laptop
   used for testing). The bind groups, which say with which textures and filters something is

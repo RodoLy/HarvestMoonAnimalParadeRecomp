@@ -1,0 +1,88 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 05d7e6c..dc52410 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -342,8 +342,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+           selectedBackend = skippedBackend;
+           windowCreated = true;
+           if (skipReason == webgpu::SkipReason::Remembered) {
++            webgpu::watch_renderer_start();
+             g_rendererNote = fmt::format(
+-                "Every renderer stopped the game on this GPU before, so Automatic is back on {}.",
++                "{} stopped the game on this GPU before, but no other renderer works on it, so Automatic is back on it.",
+                 backend_name(skippedBackend));
+             g_rendererNoteCanRetry = true;
+           } else {
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 95139a9..424638c 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1118,6 +1118,9 @@ void renderer_frame_drawn() {
+   std::lock_guard lock(g_rendererCheckMutex);
+   if (++g_framesWatched >= FramesToTrustRenderer) {
+     g_watchingStart = false;
++    // One that stopped the game before and draws it now: that time is forgotten, and the next start takes it
++    // first again.
++    std::erase(g_failedRenderers, g_automaticRenderer);
+     write_renderer_check();
+   }
+ }
+@@ -1137,6 +1140,12 @@ void forget_renderer_failures() {
+   write_renderer_check();
+ }
+ 
++static bool is_qualcomm(const wgpu::AdapterInfo& info) noexcept {
++  constexpr uint32_t PciVendorId = 0x5143;
++  constexpr uint32_t AcpiVendorId = 0x4D4F4351; // "QCOM"
++  return info.vendorID == PciVendorId || info.vendorID == AcpiVendorId;
++}
++
+ uint32_t adreno_model(const wgpu::AdapterInfo& info) noexcept {
+   if (info.device.IsUndefined()) {
+     return 0;
+@@ -1322,6 +1331,19 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     g_adapter = {};
+     return false;
+   }
++#ifdef _WIN32
++  // Snapdragon PCs: on an Adreno X1-45 with Qualcomm's Windows driver of September 2026, Vulkan does not draw a
++  // single picture (vkQueueSubmit fails and the device is lost). When Direct3D 12 had stopped the game once, the
++  // automatic choice went on to it and the game could not start. It stays on Direct3D 12 instead. Choosing
++  // Vulkan by name still gets Vulkan.
++  if (automatic && backend == wgpu::BackendType::Vulkan && is_qualcomm(g_adapterInfo)) {
++    Log.warn("{} under Vulkan does not start with this driver; the automatic choice passes it over", adapterName);
++    g_lastSkipReason = SkipReason::KnownGpu;
++    g_adapterInfo = {};
++    g_adapter = {};
++    return false;
++  }
++#endif
+ #ifdef ANDROID
+   // Adreno 7xx phones (Poco F4 GT and F5, Galaxy S22, 7s Gen 2 phones...) draw the 3D world black
+   // under Vulkan, while the HUD, particles and map still show (issues #15, #16): the automatic
+@@ -1525,10 +1547,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu, bool automatic) {
+     // black while the HUD and particles, which have no lights, still drew. Dawn turned SPIR-V 1.4
+     // off on Adreno 7xx after the version aurora uses (https://crbug.com/566593641); without it,
+     // Tint copies the struct member by member. Any Qualcomm GPU under Vulkan gets the same.
+-    constexpr uint32_t QualcommPciVendorId = 0x5143;
+-    constexpr uint32_t QualcommAcpiVendorId = 0x4D4F4351; // "QCOM"
+-    if (g_backendType == wgpu::BackendType::Vulkan &&
+-        (g_adapterInfo.vendorID == QualcommPciVendorId || g_adapterInfo.vendorID == QualcommAcpiVendorId)) {
++    if (g_backendType == wgpu::BackendType::Vulkan && is_qualcomm(g_adapterInfo)) {
+       disableToggles.push_back("use_spirv_1_4");
+       Log.info("Qualcomm GPU under Vulkan: SPIR-V 1.4 off (Adreno struct copy bug)");
+     }
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 441e6f7..5d0a28e 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -106,7 +106,8 @@ extern SkipReason g_lastSkipReason;
+ void load_renderer_check(const std::filesystem::path& file);
+ // The automatic choice started the renderer now in use: watch its first frames.
+ void watch_renderer_start();
+-// A frame was drawn; after enough of them the renderer is trusted.
++// A frame was drawn; after enough of them the renderer is trusted, and a time that it stopped the game before
++// is forgotten.
+ void renderer_frame_drawn();
+ // The game ended cleanly or went to the background while its first frames were watched.
+ void renderer_start_survived();
