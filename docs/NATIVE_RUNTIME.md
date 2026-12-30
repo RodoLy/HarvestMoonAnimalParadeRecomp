@@ -469,6 +469,13 @@ explícita en lugar de tramos:
 - `patches/wiicompiled/runtime-fps-number.patch`: los FPS de la esquina no se ven hasta
   que se activan, como ya dice el launcher. WiiCompiled los trae activados, y así salían
   al abrir el juego con RecompLauncher o con `play.sh`, que no escriben ese ajuste.
+- `patches/wiicompiled/runtime-whole-scenery.patch`: qué piezas del escenario se
+  dibujan. El juego pregunta si el centro de cada una cae en un cono fijo, hecho para su
+  cámara y para la imagen 4:3. Con la imagen ancha o la cámara libre faltaban piezas a
+  los lados y a lo lejos, y aun así dibujaba unas cuatro veces más de las que se ven.
+  Ahora `game_mods/scenery.cpp` pregunta si la caja completa de cada pieza puede estar en
+  la imagen. Con la imagen y la cámara del original el cono sigue contando, para que se
+  vea lo mismo. Que era ese cono lo encontró appectedies (issue #13).
 - `patches/wiicompiled/translator-yamldotnet.patch`: el traductor lee sus ajustes
   (`recomp.yml`) con YamlDotNet 18.1.2 en lugar de la 15.1.2. A la vieja se le encontró
   una falla (CVE-2026-142212: un YAML hecho a propósito la hace caer), y desde que NuGet
@@ -1729,6 +1736,13 @@ instead of stretches:
   until they are turned on, as the launcher already says. WiiCompiled has them on, and so
   they came up when RecompLauncher or `play.sh`, which do not write that setting, opened
   the game.
+- `patches/wiicompiled/runtime-whole-scenery.patch`: which pieces of the scenery are
+  drawn. The game asks whether the middle of each one is inside a fixed cone, made for its
+  own camera and the 4:3 picture. With the wide picture or the free camera, pieces were
+  missing at the sides and far away, and even so it drew some four times as many as can be
+  seen. Now `game_mods/scenery.cpp` asks whether the whole box of each piece can be in the
+  picture. With the picture and the camera of the original the cone still counts, so that
+  it shows the same. That it was that cone was found by appectedies (issue #13).
 - `patches/wiicompiled/translator-yamldotnet.patch`: the translator reads its settings
   (`recomp.yml`) with YamlDotNet 18.1.2 instead of 15.1.2. A flaw was found in the old one
   (CVE-2026-142212: a YAML made for it crashes it), and since NuGet has it on its list the

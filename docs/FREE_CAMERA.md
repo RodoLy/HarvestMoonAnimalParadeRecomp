@@ -99,7 +99,10 @@ it. The study from before follows.
   the last point before the picture is drawn: a camera written here is what the player sees.
 - **Culling.** The game decides what is on screen from the same camera (0x80064638 builds the
   frustum from tan(fovy / 2) · aspect). The wide picture had to widen it too, or the sides of
-  the picture stayed empty.
+  the picture stayed empty. The scenery goes by something else: 0x8023CCB4 marks the pieces of an
+  area to draw with a fixed cone (0x8023AB14) that ends 190 ahead, before the landscape a turned
+  camera sees does. `runtime/src/hle/game_mods/scenery.cpp` asks about each piece's whole box
+  against the camera instead.
 
 ### Two ways to do it
 
@@ -240,7 +243,10 @@ cámara orbital lo reemplazó. Sigue el estudio de antes.
   último paso antes de dibujar: una cámara escrita ahí es lo que se ve.
 - **Recorte.** El juego decide qué está en pantalla con la misma cámara (0x80064638 arma el campo
   de visión con tan(fovy / 2) · proporción). La imagen ancha tuvo que ensancharlo también, o los
-  lados de la imagen quedaban vacíos.
+  lados de la imagen quedaban vacíos. El escenario va por otro lado: 0x8023CCB4 marca las piezas de
+  una zona que se dibujan con un cono fijo (0x8023AB14) que termina a 190 hacia adelante, antes que
+  el paisaje que ve una cámara girada. `runtime/src/hle/game_mods/scenery.cpp` pregunta en su lugar
+  por la caja completa de cada pieza contra la cámara.
 
 ### Dos maneras de hacerlo
 

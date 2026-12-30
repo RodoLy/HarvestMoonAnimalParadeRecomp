@@ -1,0 +1,291 @@
+diff --git a/runtime/include/free_camera.h b/runtime/include/free_camera.h
+new file mode 100644
+index 0000000..3d9919b
+--- /dev/null
++++ b/runtime/include/free_camera.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++// The free camera mod (hle/game_mods/free_camera.cpp), for the rest of the port.
++namespace FreeCamera {
++
++// Whether the picture is seen from the player's own camera, turned with the right stick, and not from
++// the game's.
++bool Showing();
++
++} // namespace FreeCamera
+diff --git a/runtime/src/hle/game_mods/free_camera.cpp b/runtime/src/hle/game_mods/free_camera.cpp
+index 6e90250..3665de9 100644
+--- a/runtime/src/hle/game_mods/free_camera.cpp
++++ b/runtime/src/hle/game_mods/free_camera.cpp
+@@ -89,6 +89,7 @@
+ #include "animal_parade_player.h"
+ #include "animal_parade_release.h"
+ #include "controller_button_names.h"
++#include "free_camera.h"
+ #include "game_mods.h"
+ #include "hle/input/touch_controls.h"
+ #include "guest_abi/cpu_context.h"
+@@ -689,6 +690,11 @@ void TimeTalk() {
+ }
+ 
+ } // namespace
++
++bool Showing() {
++    return Enabled() && g_orbit.taken;
++}
++
+ } // namespace FreeCamera
+ 
+ // 0x80052778 (the camera in r3): the engine makes the picture's view from a camera. Every layer of
+@@ -714,7 +720,7 @@ FOREIGN_GAME_WRAPPER(RBIEE9, 80052778, AnimalParadeCameraView);
+ // 0x80249048: the sun's glare over the picture (see above). Skipped while the mod holds the camera.
+ extern "C" void AnimalParadeSunGlare(CpuContext* ctx) {
+     using namespace FreeCamera;
+-    if (Enabled() && g_orbit.taken) {
++    if (Showing()) {
+         return;
+     }
+     GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(80249048))(ctx);
+diff --git a/runtime/src/hle/game_mods/scenery.cpp b/runtime/src/hle/game_mods/scenery.cpp
+new file mode 100644
+index 0000000..fa64aac
+--- /dev/null
++++ b/runtime/src/hle/game_mods/scenery.cpp
+@@ -0,0 +1,236 @@
++// Harvest Moon: Animal Parade: which pieces of the scenery are drawn. Nothing to turn on.
++//
++// An area is made of hundreds of pieces (a stretch of ground, a wall, some leaves). Every frame, before
++// an area is drawn (0x8023C2C4), 0x8023CCB4 (r3 the area) marks the pieces to draw. It asks 0x8023AB14
++// about each one: is the middle of its box inside a cone that opens in front of the camera? There are
++// two cones, of five numbers each: how far to the left and to the right, how far ahead and behind, and
++// how much it widens with the distance:
++//   0x804AEEB8    -25, 25, -190, 15, 0.4           most pieces
++//   0x804AEECC    -250, 250, -10000, 70, 1.5       an area's large ones
++// They were made for the game's own cameras, which look down at the player, in a 4:3 picture. Far from
++// the camera the wide picture is wider than the first cone, and the free camera sees past its 190:
++// pieces came and went at the sides and in the distance. And the cones hold much more than the picture
++// does: at the farm the game draws some 700 pieces to show 160.
++//
++// So here each piece's whole box is asked about, not its middle, and what it is asked is whether any of
++// it can be in the picture, or in a little more than the picture (see kSpareSides). With the wide
++// picture or the free camera, those are the pieces drawn, and none is missing. With the picture as the
++// original has it, the game's cones still have their say, so it shows what the original shows. In both
++// cases what cannot be seen is no longer drawn.
++//
++// That the cone is what leaves the pieces out was found by appectedies for animal-parade-remarched
++// (issue 13 of this repository).
++
++#include "aurora_events.h"
++#include "free_camera.h"
++#include "guest_abi/cpu_context.h"
++#include "guest_function_imports.h"
++#include "hle_stubs.h"
++#include "memory.h"
++
++#include <bit>
++#include <cmath>
++#include <cstdint>
++
++namespace Scenery {
++namespace {
++
++// The table of the frame's model lists and, further on in it, the camera of the picture.
++constexpr uint32_t kModelLists = FOREIGN_GAME_ADDR(8060C790);
++constexpr uint32_t kPictureCamera = 0x7C;
++
++// The engine's camera (AA_CCamera).
++constexpr uint32_t kCameraAngle = 0x1A8;     // how much it sees from top to bottom, in radians
++constexpr uint32_t kCameraAspect = 0x1AC;
++constexpr uint32_t kCameraView = 0x1C8;      // which of its two matrices is the view (0x800530E8):
++constexpr uint32_t kCameraViewOne = 0x3C0;   // this one when it is 1,
++constexpr uint32_t kCameraViewOther = 0x2C0; // this one when it is not
++
++// An area.
++constexpr uint32_t kAreaPlace = 0x5C;        // its place in the world
++constexpr uint32_t kAreaGroups = 0x1A8;      // its groups of pieces: +4 their bytes, +8 the first one
++
++// A group: the pieces that move together.
++constexpr uint32_t kGroupSize = 0xD0;
++constexpr uint32_t kGroupPlace = 0x38;       // its place in the area
++constexpr uint32_t kGroupPieces = 0xC4;      // its pieces' bytes, and then the first one
++constexpr uint32_t kGroupLarge = 0xCC;       // 0 when they are asked about with the first cone
++
++// A piece.
++constexpr uint32_t kPieceSize = 0x88;
++constexpr uint32_t kPieceDrawn = 0x00;
++constexpr uint32_t kPieceLowest = 0x04;      // the box around it: its lowest corner
++constexpr uint32_t kPieceHighest = 0x10;     // and its highest one
++
++struct Cone {
++    float left, right, ahead, behind, widens;
++};
++constexpr Cone kCone{-25.0f, 25.0f, -190.0f, 15.0f, 0.4f};
++constexpr Cone kLargeCone{-250.0f, 250.0f, -10000.0f, 70.0f, 1.5f};
++
++// How much more than the picture counts as the picture. A camera that turns brings pieces in from the
++// side, and the pictures frame interpolation makes in between are seen from halfway: a piece has to be
++// drawn a frame before it shows. The free camera turns almost 5 degrees in one of the game's frames.
++constexpr float kSpareSides = 1.25f;    // times as wide
++constexpr float kSpareUpright = 1.15f;  // and as tall: cameras tilt more slowly
++constexpr float kSpareAround = 1.0f;    // and this much more on every side
++
++bool Read(uint32_t address, uint32_t& value) {
++    return MemoryInline::TryReadMappedScalar(address, value);
++}
++
++bool Read(uint32_t address, float& value) {
++    uint32_t bits = 0;
++    if (!Read(address, bits)) {
++        return false;
++    }
++    value = std::bit_cast<float>(bits);
++    return true;
++}
++
++// A 3x4 matrix, as the game keeps them.
++struct Matrix {
++    float at[3][4];
++};
++
++bool Read(uint32_t address, Matrix& matrix) {
++    for (auto& row : matrix.at) {
++        for (float& value : row) {
++            if (!Read(address, value)) {
++                return false;
++            }
++            address += 4;
++        }
++    }
++    return true;
++}
++
++// What takes a point through `second` and then through `first`.
++Matrix operator*(const Matrix& first, const Matrix& second) {
++    Matrix both;
++    for (int row = 0; row < 3; ++row) {
++        const float* const by = first.at[row];
++        for (int column = 0; column < 4; ++column) {
++            both.at[row][column] = by[0] * second.at[0][column] + by[1] * second.at[1][column] +
++                                   by[2] * second.at[2][column] + (column == 3 ? by[3] : 0.0f);
++        }
++    }
++    return both;
++}
++
++struct Camera {
++    Matrix view;
++    // How far to the side, and up, the picture reaches at a distance of 1.
++    float sides;
++    float upright;
++};
++
++bool Read(uint32_t address, Camera& camera) {
++    uint32_t which = 0;
++    float angle = 0.0f, aspect = 0.0f;
++    if (!Read(address + kCameraAngle, angle) || !Read(address + kCameraAspect, aspect) ||
++        !Read(address + kCameraView, which) ||
++        !Read(address + (which == 1 ? kCameraViewOne : kCameraViewOther), camera.view)) {
++        return false;
++    }
++    camera.upright = std::tan(angle * 0.5f) * kSpareUpright;
++    camera.sides = std::tan(angle * 0.5f) * aspect * kSpareSides;
++    return camera.upright > 0.0f && camera.sides > 0.0f;
++}
++
++// A piece's box: its middle as the camera sees it (x to the right, y up, z toward the camera from what
++// it looks at), and half its size along its own sides.
++struct Box {
++    float middle[3];
++    float half[3];
++};
++
++// How far a box reaches from its middle in the direction (x, y, z) of the camera.
++float Reach(const Matrix& toCamera, const Box& box, float x, float y, float z) {
++    float reach = 0.0f;
++    for (int side = 0; side < 3; ++side) {
++        reach += box.half[side] *
++                 std::fabs(x * toCamera.at[0][side] + y * toCamera.at[1][side] + z * toCamera.at[2][side]);
++    }
++    return reach;
++}
++
++// Whether any of the box can be in the picture. The picture ends at four planes that open from the
++// camera, and at the camera itself: a box is out when all of it is on the far side of one of them.
++bool InPicture(const Camera& camera, const Matrix& toCamera, const Box& box) {
++    const float x = box.middle[0], y = box.middle[1], z = box.middle[2];
++    if (z - Reach(toCamera, box, 0.0f, 0.0f, 1.0f) > kSpareAround) {
++        return false;
++    }
++    const float aside = kSpareAround * std::sqrt(1.0f + camera.sides * camera.sides);
++    const float above = kSpareAround * std::sqrt(1.0f + camera.upright * camera.upright);
++    return x + z * camera.sides - Reach(toCamera, box, 1.0f, 0.0f, camera.sides) <= aside &&
++           -x + z * camera.sides - Reach(toCamera, box, -1.0f, 0.0f, camera.sides) <= aside &&
++           y + z * camera.upright - Reach(toCamera, box, 0.0f, 1.0f, camera.upright) <= above &&
++           -y + z * camera.upright - Reach(toCamera, box, 0.0f, -1.0f, camera.upright) <= above;
++}
++
++// The game's own question (0x8023AB14).
++bool InCone(const Cone& cone, const Box& box) {
++    const float x = box.middle[0], z = box.middle[2];
++    const float wider = cone.widens * std::fabs(z);
++    return z < cone.behind && z > cone.ahead && x > cone.left - wider && x < cone.right + wider;
++}
++
++// Marks the pieces of an area. False when something is not as the game keeps it.
++bool MarkPieces(uint32_t area) {
++    uint32_t cameraAt = 0, groups = 0, groupBytes = 0, group = 0;
++    Camera camera;
++    Matrix place;
++    if (!Read(kModelLists + kPictureCamera, cameraAt) || !Read(cameraAt, camera) || !Read(area + kAreaPlace, place) ||
++        !Read(area + kAreaGroups, groups) || !Read(groups + 0x4, groupBytes) || !Read(groups + 0x8, group)) {
++        return false;
++    }
++    const bool asTheOriginal = WidePictureAspectScale(4.0f / 3.0f) <= 1.0f && !FreeCamera::Showing();
++    const Matrix areaToCamera = camera.view * place;
++    for (const uint32_t end = group + groupBytes; group < end; group += kGroupSize) {
++        uint32_t pieceBytes = 0, piece = 0, large = 0;
++        if (!Read(group + kGroupPieces, pieceBytes) || !Read(group + kGroupPieces + 0x4, piece) ||
++            !Read(group + kGroupLarge, large) || !Read(group + kGroupPlace, place)) {
++            return false;
++        }
++        const Matrix toCamera = areaToCamera * place;
++        const Cone& cone = large == 0 ? kCone : kLargeCone;
++        for (const uint32_t last = piece + pieceBytes; piece < last; piece += kPieceSize) {
++            Box box;
++            float middle[3];
++            uint32_t wasDrawn = 0;
++            for (uint32_t side = 0; side < 3; ++side) {
++                float lowest = 0.0f, highest = 0.0f;
++                if (!Read(piece + kPieceLowest + 4 * side, lowest) || !Read(piece + kPieceHighest + 4 * side, highest)) {
++                    return false;
++                }
++                middle[side] = (lowest + highest) * 0.5f;
++                box.half[side] = (highest - lowest) * 0.5f;
++            }
++            for (int row = 0; row < 3; ++row) {
++                const float* const by = toCamera.at[row];
++                box.middle[row] = by[0] * middle[0] + by[1] * middle[1] + by[2] * middle[2] + by[3];
++            }
++            const uint32_t drawn = InPicture(camera, toCamera, box) && (!asTheOriginal || InCone(cone, box)) ? 1 : 0;
++            if (!Read(piece + kPieceDrawn, wasDrawn)) {
++                return false;
++            }
++            if (drawn != wasDrawn) {
++                Memory::Write32(piece + kPieceDrawn, drawn);
++            }
++        }
++    }
++    return true;
++}
++
++} // namespace
++} // namespace Scenery
++
++// 0x8023CCB4 (r3 an area), for each area in sight, every frame before it is drawn.
++extern "C" void AnimalParadeMarkScenery(CpuContext* ctx) {
++    if (!Scenery::MarkPieces(ctx->gpr[3])) {
++        GuestFunctions::BaseTranslation(FOREIGN_GAME_ADDR(8023CCB4))(ctx);
++    }
++}
++FOREIGN_GAME_WRAPPER(RBIEE9, 8023CCB4, AnimalParadeMarkScenery);

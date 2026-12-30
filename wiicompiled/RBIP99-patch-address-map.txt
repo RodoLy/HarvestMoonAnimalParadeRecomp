@@ -64,6 +64,7 @@
 0x80222D4C  0x80222E40  function of the same size in the same order (symbols.txt)
 0x8022304C  0x80223140  function of the same shape
 0x802231A0  0x80223294  function of the same size in the same order (symbols.txt)
+0x8023CCB4  0x8023CDA8  function of the same size in the same order (symbols.txt)
 0x80249048  0x8024913C  function of the same shape
 0x8024EBB8  0x8024ECAC  function of the same size in the same order (symbols.txt)
 0x8024F2A0  0x8024F394  function of the same size in the same order (symbols.txt)
